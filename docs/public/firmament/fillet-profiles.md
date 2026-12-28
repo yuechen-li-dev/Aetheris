@@ -15,6 +15,9 @@ are complete executable examples. [The angled plate](../../../fixtures/Regressio
 shows convex corners that are not right angles. These rim finishes preserve
 the sharp vertical stock corners; they do not round every edge of the body.
 
+A round that leaves nothing of a face says so; `mayConsume` accepts it. See
+[When a finish uses a face up](../reference/language/solids-and-features.md).
+
 The [traced frame rim](../../../fixtures/Regression/Fillet/BrepBench/frame-rim-lobe-into-reverse-arc.firmament)
 uses `Round(5mm)` between Concept guides to shape the XY dip, reverse arc
 and southeast corner. The dip consumes the short traced flank of its `Slot2`

@@ -986,12 +986,47 @@ A chamfer needs the same clearance as a fillet of that size. A hole close to
 the rim can therefore refuse a chamfer that would only just miss it. The error
 gives the largest size that is accepted.
 
+**When a finish uses a face up.** A large enough round leaves nothing of a
+narrow face. These build:
+
+- a full round: a rib, slot floor, ring or round boss rounded at half its width;
+- a wall shorter than the round, which then runs on to the plane the wall
+  stands on;
+- a flat between two rounded edges that is too narrow for the ball;
+- a short edge of the cap, or a short edge or a slanted wall where a fillet
+  ends. No face goes here, so nothing is reported.
+
+A lost face is a warning that names it and the size below which it survives:
+
+```text
+Crest (R3) uses up Rib.Top, which survives below 3 mm. To accept this, add mayConsume: [Rib.Top].
+```
+
+`mayConsume` lists faces the finish may use up. It is a permission, so a
+Template can build one size that uses the face up and another that does not:
+
+```firmament
+EdgeFinish<Fillet> Crest { on: Rib.Top; target: Boundary; radius: 3mm; mayConsume: [Rib.Top] }
+```
+
+Faces are named `Operation.Top`, `.Bottom`, `.Floor` or `.Wall`. It works on
+`where:`, cap and `ConvexEdges` finishes. See the
+[full-round rib](../../../../fixtures/Regression/Fillet/full-round-rib.firmament).
+
+It is an error, whatever `mayConsume` says, when a datum, a dimension, a
+Region or another finish still refers to the lost face. Use a smaller size, or
+refer to a face that remains. A face left less than 0.1 mm wide is a warning
+too: keep more of it, or use the size that uses it up exactly.
+
+A round larger than half the width of what it rounds is refused, since no ball
+of that size touches both sides. A wall shorter than the round is also refused
+where the material ends below it, as on the rim of a thin plate.
+
 The cap must resolve to one face. `Boundary` selects its outer loop. A
 compatible pocket floor round uses cylinders at straight walls and tori at
 circular walls. If a concave round equals the radius of a circular wall corner
 with tangent continuations and a sweep below 180°, the floor contact reduces
-to one vertex and the fillet there is spherical. Hidden or ambiguous caps and radii that consume
-the floor are rejected. These finishes can be planned together with junction
+to one vertex and the fillet there is spherical. Hidden or ambiguous caps are rejected. These finishes can be planned together with junction
 fillets, subject to the same shared-edge and clearance rules.
 See the [CTC-04 plate](../../../../fixtures/Regression/Decompile/ctc-04.firmament).
 

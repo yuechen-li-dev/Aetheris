@@ -57,6 +57,12 @@ public static class UniformRounding
     /// edge one radius from it, so the 45 degree chamfer of that setback has the same boundary, and the clearance
     /// proved for the ball covers it.</remarks>
     internal static KernelResult<BrepBody> RoundSelectedEdges(BrepBody body, Func<EdgeCandidate, double?> radiusOf, double? sourceRound, Func<EdgeId, bool>? flat = null)
+        => RoundSelectedEdges(body, radiusOf, sourceRound, flat, consume: false, out _);
+
+    /// <remarks><paramref name="consume"/> lets the rounding use faces up (a full round, a riser shorter than the radius);
+    /// <paramref name="outcome"/> then says which, and what it left only a sliver of.</remarks>
+    internal static KernelResult<BrepBody> RoundSelectedEdges(BrepBody body, Func<EdgeCandidate, double?> radiusOf, double? sourceRound, Func<EdgeId, bool>? flat,
+        bool consume, out LocalRounding.Outcome outcome)
     {
         ArgumentNullException.ThrowIfNull(body);
         ArgumentNullException.ThrowIfNull(radiusOf);
@@ -68,8 +74,8 @@ public static class UniformRounding
             chosen.Add(r); return r * scale;
         }
         // Each chosen radius is checked against the construction tolerance as it is chosen.
-        LocalRounding.Outcome Attempt(double k) { scale = k; chosen.Clear(); return LocalRounding.Round(body, k, LocalRounding.Pass.Selected, trusted: false, Select, sourceRound, flat); }
-        var outcome = Attempt(1);
+        LocalRounding.Outcome Attempt(double k) { scale = k; chosen.Clear(); return LocalRounding.RoundSelected(body, Select, sourceRound, flat, consume); }
+        outcome = Attempt(1);
         if (chosen.Any(r => !double.IsFinite(r) || r <= 0)) return Failure("uniform-rounding-radius-invalid", "radius must be finite and positive");
         if (outcome.Body is not null)
             return chosen.Count > 0 ? KernelResult<BrepBody>.Success(outcome.Body) : Failure("uniform-rounding-selection-empty", "no edge of the body matches the selection");
@@ -79,6 +85,9 @@ public static class UniformRounding
         var radii = chosen.ToArray();
         var (lo, hi) = (0d, 1d);
         for (var i = 0; i < 30; i++) { var mid = 0.5 * (lo + hi); if (Attempt(mid).Body is not null) lo = mid; else hi = mid; }
+        // The limit itself can fit where nothing just beside it does: a full round.
+        if (consume && radii.Length == 1 && double.Round(hi * radii[0], 4) is var limit && limit < radii[0] && Attempt(limit / radii[0]) is { Body: not null, Consumed.Count: > 0 })
+            return Failure(refusal.Code, $"{refusal.Message}; the largest that fits is {limit:G6} mm, which uses a face up whole");
         return Failure(refusal.Code, radii.Length == 1
             ? $"{refusal.Message}; the largest that fits is under {hi * radii[0]:G6} mm"
             : $"{refusal.Message}; scaled together, the radii fit below {string.Join(", ", radii.Select(r => $"{hi * r:G6} mm (for {r:G6})"))}");

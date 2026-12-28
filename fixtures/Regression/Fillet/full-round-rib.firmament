@@ -1,0 +1,17 @@
+// A rib rounded over its whole width: the fillets from both sides meet and Rib.Top is used up.
+// The low boss is shorter than its round, which runs down into the plate.
+Model FullRoundRib {
+    units: mm
+    Profile PlateOutline = Rect2 { center: [0mm, 0mm]; size: [60mm, 40mm] }
+    Profile RibOutline = Rect2 { center: [0mm, -8mm]; size: [40mm, 6mm] }
+    Profile BossOutline = Circle2 { center: [0mm, 10mm]; diameter: 12mm }
+    Compose Body {
+        Base Plate { profile: PlateOutline; from: 0mm; to: 10mm; role: Stock }
+        Boss Rib { on: Top; profile: RibOutline; height: 8mm }
+        Boss Button { on: Top; profile: BossOutline; height: 2mm }
+    }
+    Modify Body {
+        EdgeFinish<Fillet> Crest { on: Rib.Top; target: Boundary; radius: 3mm; mayConsume: [Rib.Top] }
+        EdgeFinish<Fillet> Crown { on: Button.Top; target: Boundary; radius: 3mm; mayConsume: [Button.Wall] }
+    }
+}

@@ -34,6 +34,9 @@ internal static class JunctionFilletRoute
 
     internal abstract record Finish(string Name, double Radius, FirmamentV2SourceSpan Span)
     {
+        /// <summary>Faces the author accepts losing to this finish, as <c>Rib.Top</c>.</summary>
+        public IReadOnlyList<string> MayConsume { get; init; } = [];
+
         internal sealed record Convex(string Name, double Radius, FirmamentV2SourceSpan Span, double? SourceRound = null)
             : Finish(Name, Radius, Span);
         internal sealed record Between(string Name, double Radius, FirmamentV2SourceSpan Span, Operand Left, Operand Right)
@@ -45,7 +48,16 @@ internal static class JunctionFilletRoute
     internal sealed record MouthChamfer(string Name, string Pocket, double Distance, FirmamentV2SourceSpan Span);
 
     internal sealed record Request(string Stripped, IReadOnlyList<Finish> Finishes, IReadOnlyList<MouthChamfer> MouthChamfers,
-        IReadOnlyList<(string Message, FirmamentV2SourceSpan Span)> Errors, string? Host);
+        IReadOnlyList<(string Message, FirmamentV2SourceSpan Span)> Errors, string? Host)
+    {
+        /// <summary>Where the source names a face of a Compose operation outside the Compose itself.</summary>
+        public IReadOnlyList<FaceUse> FaceUses { get; init; } = [];
+    }
+
+    /// <summary>A declaration that refers to a face (<c>Rib.Top</c>), such as a datum, a dimension or another finish.</summary>
+    internal sealed record FaceUse(string Face, string Kind, string Name, FirmamentV2SourceSpan Span);
+
+    private static readonly string[] FaceMembers = ["Top", "Bottom", "Floor", "Wall"];
 
     /// <summary>Collects junction and cap fillets and pocket mouth chamfers for deferred finishing.</summary>
     internal static Request? Find(string source)
@@ -100,10 +112,13 @@ internal static class JunctionFilletRoute
                 continue;
             }
             var convex = convexFinishes.Contains(finish);
-            string[] allowed = convex ? ["Target", "Radius", "Kind", "Unsafe"] : cap is null ? ["Where", "Radius", "Kind"] : ["On", "Face", "Target", size, "Kind"];
+            string[] allowed = convex ? ["Target", "Radius", "Kind", "Unsafe", "MayConsume"] : cap is null ? ["Where", "Radius", "Kind", "MayConsume"] : ["On", "Face", "Target", size, "Kind", "MayConsume"];
             var extra = fields.Select(f => f.Name.Text).FirstOrDefault(f => !allowed.Any(n => FirmamentSyntaxFields.SameField(f, n)));
             var duplicate = cap is null && !convex ? null : allowed.FirstOrDefault(n => fields.Count(f => FirmamentSyntaxFields.SameField(f.Name.Text, n)) > 1);
-            if (kind != "Fillet" && !capChamfer)
+            var mayConsume = MayConsume(finish);
+            if (mayConsume is null)
+                errors.Add(($"{Code}-may-consume-invalid:{name}: mayConsume takes a list of faces the finish may use up, such as mayConsume: [Rib.Top, Rib.Wall].", finish.Span));
+            else if (kind != "Fillet" && !capChamfer)
                 errors.Add(($"{Code}-kind:{name}: 'where' selects edges for EdgeFinish<Fillet> only; '{name}' is {(kind is null ? "missing its kind" : $"a {kind}")}.", finish.Span));
             else if (where is null && cap is null && !convex)
                 errors.Add(($"{Code}-where-invalid:{name}: 'where' takes a junction: write where: A meets B, where A and B are Compose operations by name or 'role Name' for every operation with that role.", finish.Span));
@@ -119,16 +134,16 @@ internal static class JunctionFilletRoute
                 if (mode is CallSyntax { Target: ReferenceSyntax { Name.Text: "Spindle" },
                         Arguments: [{ Name: null, Default: null, Value: var sourceRound }] }
                     && TryLength(sourceRound, out var r) && r > 0 && r < radius && finishes.Length == 1)
-                    found.Add(new Finish.Convex(name, radius, finish.Span, r));
+                    found.Add(new Finish.Convex(name, radius, finish.Span, r) { MayConsume = mayConsume });
                 else
                     errors.Add(($"{Code}-spindle-invalid:{name}: use unsafe: Spindle(sourceRound) on a single ConvexEdges finish with 0 < sourceRound < radius.", finish.Span));
             }
             else if (convex)
-                found.Add(new Finish.Convex(name, radius, finish.Span));
+                found.Add(new Finish.Convex(name, radius, finish.Span) { MayConsume = mayConsume });
             else if (cap is not null)
-                found.Add(new Finish.Boundary(name, radius, finish.Span, cap, rim.Profile ?? WallProfile(finish), capChamfer));
+                found.Add(new Finish.Boundary(name, radius, finish.Span, cap, rim.Profile ?? WallProfile(finish), capChamfer) { MayConsume = mayConsume });
             else
-                found.Add(new Finish.Between(name, radius, finish.Span, new(where!.Left.Name.Text, where.Left.Role), new(where.Right.Name.Text, where.Right.Role)));
+                found.Add(new Finish.Between(name, radius, finish.Span, new(where!.Left.Name.Text, where.Left.Role), new(where.Right.Name.Text, where.Right.Role)) { MayConsume = mayConsume });
         }
         // Remove the finishes, last first; a Modify left empty goes with them.
         var removals = new List<FirmamentV2SourceSpan>();
@@ -147,7 +162,32 @@ internal static class JunctionFilletRoute
             for (var i = span.Start; i < span.Start + span.Length; i++)
                 if (stripped[i] is not ('\r' or '\n')) stripped[i] = ' ';
         var host = declarations.FirstOrDefault(d => d.Type.Name.Text == "Modify" && d.Body?.Statements.Any(s => finishes.Contains(s)) == true)?.Name?.Text;
-        return new(new string(stripped), found, mouthChamfers, errors, host);
+        return new(new string(stripped), found, mouthChamfers, errors, host) { FaceUses = Uses() };
+
+        // A face as authored, Rib.Top or face(Rib.Top), as Rib.Top.
+        static string? FaceName(ExpressionSyntax? expression) => expression switch
+        {
+            CallSyntax { Target: ReferenceSyntax { Name.Text: "face" }, Arguments: [{ Name: null, Value: MemberSyntax inner }] } => FaceName(inner),
+            MemberSyntax { Target: ReferenceSyntax, Member.Text: var member } named when FaceMembers.Contains(member) => FirmamentSyntaxValues.Reference(named),
+            _ => null
+        };
+
+        static IReadOnlyList<string>? MayConsume(DeclarationSyntax finish)
+        {
+            if (Field(finish, "MayConsume") is not { } value) return [];
+            if (value is not SequenceSyntax { Items: { Count: > 0 } items }) return null;
+            var names = items.Select(item => item.Name is null ? FaceName(item.Value) : null).ToArray();
+            return names.Contains(null) ? null : names!;
+        }
+
+        FaceUse[] Uses() => [.. FirmamentSyntaxTraversal.Expressions(document).OfType<MemberSyntax>()
+            .Select(member => (Face: FaceName(member), member.Span))
+            .Where(use => use.Face is not null)
+            .Select(use => (use.Face, use.Span, Owners: declarations.Where(d => Holds(d.Span, use.Span)).OrderBy(d => d.Span.Length).ToArray()))
+            .Where(use => use.Owners.Length > 0 && !use.Owners.Any(d => d.Type.Name.Text == "Compose")
+                && use.Owners[0].Body?.Statements.OfType<FieldSyntax>().Any(f => FirmamentSyntaxFields.SameField(f.Name.Text, "MayConsume") && Holds(f.Span, use.Span)) != true)
+            .Select(use => new FaceUse(use.Face!, use.Owners[0].Type.Name.Text, use.Owners[0].Name?.Text ?? use.Owners[0].Type.Name.Text, use.Span))];
+        static bool Holds(FirmamentV2SourceSpan outer, FirmamentV2SourceSpan inner) => outer.Start <= inner.Start && outer.Start + outer.Length >= inner.Start + inner.Length;
 
         bool TryLength(ExpressionSyntax? expression, out double length)
         {
@@ -233,12 +273,13 @@ internal static class JunctionFilletRoute
         if (body is null) return Refuse(request, "the body before finishing could not be read back: " + string.Join("; ", imported.Diagnostics.Select(d => d.Message)));
         var result = Apply(request, parsed, new(body, artifact.ExportedFeatureId, artifact.RuntimeBody,
             artifact.RuntimeCorrespondence, step => artifact with { StepText = step }));
-        return result.IsSuccess ? KernelResult<FirmamentStepExportResult>.Success(result.Value, unfinished.Diagnostics) : result;
+        return result.IsSuccess ? KernelResult<FirmamentStepExportResult>.Success(result.Value, unfinished.Diagnostics.Concat(result.Diagnostics)) : result;
     }
 
     internal static KernelResult<FirmamentStepExportResult> Apply(Request request, FirmamentV2ParseResult parsed, BodyInput input)
     {
         var body = input.Body;
+        var warnings = new List<KernelDiagnostic>();
         // The Compose operations as the build bound them (the regex reader is the fallback for sources the V2 parser
         // does not bind).
         var composition = parsed.BoundComposition ?? PrismaticProfileCompositionParser.Parse(parsed.BoundSource ?? request.Stripped);
@@ -249,6 +290,8 @@ internal static class JunctionFilletRoute
             || !feature.PlanarCapAdditions.Any(addition => AtClippedAddition(between, addition))).ToArray();
         if (rounds.Length > 0 && DraftedSectionStack.HasVaryingSections(feature))
         {
+            if (rounds.FirstOrDefault(finish => finish.MayConsume.Count > 0) is { } accepting)
+                return Refuse(accepting, "mayConsume needs a constant-section Compose; no finish uses up a face of a varying one.");
             if (rounds.OfType<Finish.Convex>().FirstOrDefault() is { } convex)
                 return Refuse(convex, "ConvexEdges requires a constant-section Compose.");
             if (request.Finishes.OfType<Finish.Boundary>().FirstOrDefault() is { } boundary)
@@ -328,7 +371,13 @@ internal static class JunctionFilletRoute
                     capEdges.Add(finish, edges);
                 }
             }
+            var named = rounds.Any(finish => finish.MayConsume.Count > 0) ? FirmamentBuildAndExport.ComposeOperationCapFaces(feature, body, selectionCorrespondence) : null;
+            foreach (var finish in rounds)
+                if (finish.MayConsume.FirstOrDefault(face => !named!.ContainsKey($"face({face})")
+                        && !(face.EndsWith(".Wall", StringComparison.Ordinal) && feature.Operations.Any(o => o.Name == face[..^5]))) is { } unknown)
+                    return Refuse(finish, $"mayConsume names '{unknown}', which is not a face of Compose {feature.Name}");
             var claimed = rounds.ToDictionary(finish => finish, _ => 0);
+            var finishOf = new Dictionary<EdgeId, Finish>();
             var touching = sides.ToDictionary(s => s.Finish, _ => (Left: 0, Right: 0));
             var offered = 0;
             Finish? conflict = null;
@@ -341,7 +390,7 @@ internal static class JunctionFilletRoute
                 offered++;
                 void Claim(Finish finish)
                 {
-                    first ??= finish;
+                    first ??= finish; finishOf[edge.Edge] = first;
                     if (first.Radius != finish.Radius || IsChamfer(first) != IsChamfer(finish)) conflict = finish;
                     radius ??= finish.Radius;
                     claimed[finish]++;
@@ -358,7 +407,7 @@ internal static class JunctionFilletRoute
                 foreach (var (finish, edges) in capEdges)
                     if (edges.Contains(edge.Edge)) Claim(finish);
                 return radius;
-            }, convexRounds.FirstOrDefault()?.SourceRound, chamfered.Contains);
+            }, convexRounds.FirstOrDefault()?.SourceRound, chamfered.Contains, consume: true, out var outcome);
             if (conflict is not null) return Refuse(conflict, "an edge it selects is also selected by another finish of a different size or kind");
             // Edges are offered before anything is built, so a finish that claimed none is reported as such even when
             // the construction refuses later; a refusal before any edge was offered is reported as itself.
@@ -370,6 +419,13 @@ internal static class JunctionFilletRoute
             if (convexRounds.FirstOrDefault(finish => claimed[finish] == 0) is { } emptyRound)
                 return Refuse(emptyRound, "the body has no sharp convex edges.");
             if (!rounded.IsSuccess) return Refuse(rounds[0], string.Join("; ", rounded.Diagnostics.Select(d => d.Message)), all: rounds);
+            if (outcome.Consumed.Count > 0 || outcome.Slivers.Count > 0)
+            {
+                var lost = Losses(request, body, feature, composition.Profiles, outcome, finishOf,
+                    FirmamentBuildAndExport.ComposeOperationCapFaces(feature, body, selectionCorrespondence));
+                if (lost.Any(d => d.Severity == KernelDiagnosticSeverity.Error)) return KernelResult<FirmamentStepExportResult>.Failure(lost);
+                warnings.AddRange(lost);
+            }
             // Faces the construction left split on one surface go back together before export.
             body = BrepSplitFaceMerge.Merge(rounded.Value);
         }
@@ -408,7 +464,7 @@ internal static class JunctionFilletRoute
                 FirmamentBuildAndExport.ComposeOperationCapFaces(feature, body, correspondence), feature).ToArray();
         }
         var step = Step242Exporter.ExportBody(body, pmi, new Step242ExportOptions { ProductName = input.FeatureId });
-        if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
+        if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure([.. step.Diagnostics, .. warnings]);
         var export = input.Complete(step.Value);
         return KernelResult<FirmamentStepExportResult>.Success(export with
         {
@@ -419,8 +475,70 @@ internal static class JunctionFilletRoute
             // Retained CIR described the body before filleting; it no longer holds.
             Cir = null,
             MaterializedFeatures = [.. export.MaterializedFeatures, .. receipts],
-        });
+        }, warnings);
     }
+
+    /// <summary>
+    /// Says which faces the finishes used up or left only a sliver of. A face nothing refers to is a warning, silenced by
+    /// <c>mayConsume</c>; one that a datum, a dimension, an interface or another finish still names is an error.
+    /// </summary>
+    private static KernelDiagnostic[] Losses(Request request, BrepBody body, PrismaticProfileCompositionFeature feature, IReadOnlyDictionary<string, ResolvedProfile2D> profiles,
+        LocalRounding.Outcome outcome, IReadOnlyDictionary<EdgeId, Finish> finishOf, IReadOnlyDictionary<string, int[]> caps)
+    {
+        static string N(double value) => value.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+        static string At(Point3D p) => $"a face at ({N(p.X)}, {N(p.Y)}, {N(p.Z)})";
+        static string Size(Finish finish) => IsChamfer(finish) ? $"{N(finish.Radius)} mm" : $"R{N(finish.Radius)}";
+        string? Name(FaceId id, SurfaceGeometry surface, Point3D on)
+        {
+            if (caps.FirstOrDefault(cap => cap.Value.Contains(id.Value)).Key is { } cap) return cap["face(".Length..^1];
+            var owners = feature.Axis != "+Z" || surface.Plane is { } plane && double.Abs(plane.Normal.ToVector().Z) > 1e-9 ? []
+                : feature.Operations.Where(o => profiles.TryGetValue(o.ProfileReference, out var p) && (p.ConstructionPlane is not { } at || WorldXy(at))
+                    && new Prism(p, double.Min(o.From, o.To), double.Max(o.From, o.To)).Holds(on, surface)).ToArray();
+            return owners is [var owner] ? owner.Name + ".Wall" : null;
+        }
+        // An operation's wall is several faces: whether one of them is still there.
+        var used = outcome.Consumed.Select(x => x.Face).ToHashSet();
+        bool Remains(string name) => name.EndsWith(".Wall", StringComparison.Ordinal) && body.Topology.Faces.Any(face =>
+        {
+            if (used.Contains(face.Id) || !body.TryGetFaceSurfaceGeometry(face.Id, out var surface) || surface is null) return false;
+            var points = face.LoopIds.SelectMany(loop => body.Topology.GetLoop(loop).CoedgeIds).Select(id => body.Topology.GetEdge(body.Topology.GetCoedge(id).EdgeId))
+                .SelectMany(edge => new[] { edge.StartVertexId, edge.EndVertexId }).Select(v => body.TryGetVertexPoint(v, out var p) ? p : (Point3D?)null).OfType<Point3D>().ToArray();
+            if (points.Length == 0) return false;
+            var on = points[0] + points.Aggregate(Vector3D.Zero, (v, p) => v + (p - points[0])) * (1d / points.Length);
+            if (surface.Cylinder is { } cylinder)
+            {
+                var axis = cylinder.Axis.ToVector(); var radial = (on - cylinder.Origin) - axis * (on - cylinder.Origin).Dot(axis);
+                if (radial.Length < 1e-9) radial = (points[0] - cylinder.Origin) - axis * (points[0] - cylinder.Origin).Dot(axis);
+                on = cylinder.Origin + axis * (on - cylinder.Origin).Dot(axis) + radial * (cylinder.Radius / radial.Length);
+            }
+            return Name(face.Id, surface, on) == name;
+        });
+        var found = new List<KernelDiagnostic>();
+        foreach (var group in outcome.Consumed.Select(used => (used.SurvivesBelow, Finish: finishOf[used.Edge], Name: Name(used.Face, used.Surface, used.On), Place: At(used.On)))
+                     .GroupBy(x => x.Finish))
+        {
+            var finish = group.Key; var size = Size(finish);
+            var faces = group.GroupBy(x => x.Name ?? x.Place).Select(x => (Face: x.Key, Named: x.First().Name is not null, Below: x.Min(y => y.SurvivesBelow), Part: Remains(x.Key))).ToArray();
+            FaceUse? User(string face) => request.FaceUses.FirstOrDefault(use => use.Face == face && !(use.Kind == "EdgeFinish" && use.Name == finish.Name));
+            foreach (var (face, _, below, part) in faces)
+                if (!part && User(face) is { } user)
+                    found.Add(Error($"firmament-finish-consumes-used-face:{finish.Name}: {finish.Name} ({size}) uses up {face}, which {user.Kind} {user.Name} refers to. The face survives below {N(below)} mm; use a smaller size, or refer to a face that remains.", finish.Span));
+            var unstated = faces.Where(x => !finish.MayConsume.Contains(x.Face) && (x.Part || User(x.Face) is null)).ToArray();
+            if (unstated.Length == 0) continue;
+            var accepted = finish.MayConsume.Concat(unstated.Where(x => x.Named).Select(x => x.Face)).ToArray();
+            found.Add(Warning($"firmament-finish-consumes-face:{finish.Name}: {finish.Name} ({size}) uses up {string.Join(" and ", unstated.Select(x => $"{(x.Part ? "part of " : "")}{x.Face}, which survives below {N(x.Below)} mm"))}."
+                + (unstated.All(x => x.Named) ? $" To accept this, add mayConsume: [{string.Join(", ", accepted)}]." : ""), finish.Span));
+        }
+        foreach (var sliver in outcome.Slivers)
+        {
+            var finish = finishOf[sliver.Edge]; var name = Name(sliver.Face, sliver.Surface, sliver.On) ?? At(sliver.On);
+            var message = $"{finish.Name} leaves only a sliver of {name}, {(sliver.Width < 1e-3 ? "under 0.001" : N(sliver.Width))} mm wide. Use a smaller size to keep the face, or the size that uses it up exactly.";
+            found.Add(sliver.Width < 1e-5 ? Error($"firmament-finish-sliver:{finish.Name}: {message}", finish.Span) : Warning($"firmament-finish-sliver:{finish.Name}: {message}", finish.Span));
+        }
+        return [.. found];
+    }
+
+    private static KernelDiagnostic Warning(string message, FirmamentV2SourceSpan span) => Error(message, span) with { Severity = KernelDiagnosticSeverity.Warning };
 
     internal static bool AtClippedAddition(Finish.Between finish, PrismaticPlanarCapAddition addition)
     {

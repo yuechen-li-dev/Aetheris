@@ -165,8 +165,8 @@ public sealed class AssemblyRegionPortTests
     [Theory]
     [InlineData("Region TopFace; Region Shank; Region Everything;", "Region Missing;", "assembly-port-region-unknown")]
     [InlineData("Region Shank { faces: [Body.Side(\"profile:P.Outer.Outline_Curve\")] }", "Region Shank { faces: [Body.Side(\"profile:P.Outer.Nope\")] }", "assembly-port-region-empty")]
-    [InlineData("Region Everything;\n", "Region Everything; Region TopFace;\n", "assembly-port-duplicate-name")]
-    [InlineData("Region Everything;\n", "Region Everything; Note Lost;\n", "assembly-port-publication-unknown")]
+    [InlineData("Region Everything;", "Region Everything; Region TopFace;", "assembly-port-duplicate-name")]
+    [InlineData("Region Everything;", "Region Everything; Note Lost;", "assembly-port-publication-unknown")]
     public void PublicationErrorsNameTheRegion(string from, string to, string code)
     {
         Assert.Contains(from, Part);

@@ -8,7 +8,8 @@ namespace Aetheris.Kernel.Firmament.Tests.Assembly;
 public sealed class AssemblyContactTests
 {
     private static readonly string HingePath = Path.Combine(FixtureRoot(), "fixtures", "Canonical", "AssemblyInterfaces", "hinge-contacts.firmament");
-    private static readonly string Hinge = File.ReadAllText(HingePath).ReplaceLineEndings("\n");
+    private static readonly string HingeSource = File.ReadAllText(HingePath);
+    private static readonly string Hinge = HingeSource.ReplaceLineEndings("\n");
 
     private static string FixtureRoot()
     {
@@ -69,7 +70,7 @@ public sealed class AssemblyContactTests
         Assert.Equal(40 * 20 - double.Pi * 5.2 * 5.2, c["ArmOnBracket"].AreaMm2, .3);
         Assert.Null(c["ArmOnBracket"].Mate);
         Assert.All(c.Values, x => Assert.NotNull(x.SourceSpan));
-        Assert.StartsWith("Interface<Contact> ArmOnBracket", Hinge[c["ArmOnBracket"].SourceSpan!.Start..], StringComparison.Ordinal);
+        Assert.StartsWith("Interface<Contact> ArmOnBracket", HingeSource[c["ArmOnBracket"].SourceSpan!.Start..], StringComparison.Ordinal);
         Assert.Empty(AssemblyContactFinder.Find(r).Undeclared);
     }
 

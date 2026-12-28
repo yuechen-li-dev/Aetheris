@@ -30,7 +30,7 @@ public sealed class AssemblyMemberTests
             </Assembly>
             Interface<Contact> Weld { {{weld}} }
         }
-        """;
+        """.ReplaceLineEndings("\n");
 
     private static AssemblyM1CompilationResult Compile(string source, string? path = null)
     {

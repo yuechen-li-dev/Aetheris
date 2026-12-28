@@ -83,7 +83,7 @@ public sealed class AssemblyClosureTests
     [InlineData("b: Engine.Piston.Pin.Frame; }", "b: Engine.Piston.Pin.Frame; state: -40mm; }", "assembly-closure-derived-write")]
     public void Admission_RejectsWithNamedDiagnostic(string find, string replace, string code)
     {
-        var text = File.ReadAllText(Path());
+        var text = File.ReadAllText(Path()).ReplaceLineEndings("\n");
         Assert.Contains(find, text);
         var compiled = Compile(text.Replace(find, replace));
         Assert.False(compiled.IsSuccess);
@@ -94,7 +94,7 @@ public sealed class AssemblyClosureTests
     public void Motion_RejectsTrackInputThatReadsADerivedCoordinate()
     {
         // Track inputs run on time or angle; the rod angle is the derived coordinate an input could read.
-        var text = File.ReadAllText(Path()).Replace("Motion Turn {", """
+        var text = File.ReadAllText(Path()).ReplaceLineEndings("\n").Replace("Motion Turn {", """
             Keyframes<Angle,Angle> Follow {
               interpolation: Linear
               Keyframe Low { at: -180deg; value: 0deg }

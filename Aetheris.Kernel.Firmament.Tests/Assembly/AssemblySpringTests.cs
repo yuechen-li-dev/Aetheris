@@ -76,7 +76,7 @@ public sealed class AssemblySpringTests
         "assembly-spring-conflict")]
     public void Admission_RejectsWithNamedDiagnostic(string find, string replace, string code)
     {
-        var text = File.ReadAllText(Path());
+        var text = File.ReadAllText(Path()).ReplaceLineEndings("\n");
         Assert.Contains(find, text);
         var compiled = Compile(text.Replace(find, replace));
         Assert.False(compiled.IsSuccess);

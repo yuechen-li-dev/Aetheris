@@ -8,7 +8,7 @@ namespace Aetheris.Kernel.Firmament.Tests;
 [Trait("Suite", "Assembly")]
 public sealed class Path3Tests
 {
-    private static string Fixture(string name) => File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/Paths/" + name));
+    private static string Fixture(string name) => File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/Paths/" + name)).ReplaceLineEndings("\n");
     private static readonly string Tube = Fixture("bent-tube.firmament"), Lines = Fixture("coolant-lines.firmasm");
 
     private static AssemblyM1CompilationResult Compile(string source) => new AssemblyM1Pipeline().Compile(source, "lines.firmasm");

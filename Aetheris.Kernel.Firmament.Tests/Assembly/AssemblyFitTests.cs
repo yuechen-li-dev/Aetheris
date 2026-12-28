@@ -7,7 +7,7 @@ namespace Aetheris.Kernel.Firmament.Tests.Assembly;
 [Trait("Suite", "Assembly")]
 public sealed class AssemblyFitTests
 {
-    private static readonly string Example = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "../../../../fixtures/Canonical/AssemblyInterfaces/press-fit.firmament"));
+    private static readonly string Example = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "../../../../fixtures/Canonical/AssemblyInterfaces/press-fit.firmament")).ReplaceLineEndings("\n");
 
     private static AssemblyM1CompilationResult Compile(params (string From, string To)[] edits)
     {

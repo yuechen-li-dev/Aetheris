@@ -112,7 +112,7 @@ public sealed class AssemblyRouteTests : IDisposable
         var room = Room(Post, path); var result = Routed(room, between: ("Over_", "Down"));
         Assert.DoesNotContain("Corner Old", result.Source); Assert.Contains("Corner Up { at: A.Port.At(0mm, 0mm, 100mm) } // a riser", result.Source);
         // The new corners stand between the two, on lines of their own. Up and Down are taken.
-        Assert.Matches(@"radius: 60mm \}\n( +Corner [A-Z][a-z]+\d? \{ at: Point3\(.*\n)+ +Corner Down ", result.Source);
+        Assert.Matches(@"radius: 60mm \}\r?\n( +Corner [A-Z][a-z]+\d? \{ at: Point3\(.*\r?\n)+ +Corner Down ", result.Source);
         Assert.DoesNotMatch(@"\n\s*\n", result.Source![..result.Source!.IndexOf("Require", StringComparison.Ordinal)]);
         Assert.InRange(result.LeastMm!.Value, 20, 60); Built(result.Source!);
         Assert.Contains("'Down' has to come before 'Up'", Route(room, between: ("Down", "Up")).Error);

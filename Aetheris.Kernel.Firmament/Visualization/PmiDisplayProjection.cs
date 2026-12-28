@@ -235,6 +235,39 @@ public static class PmiDisplayProjection
             return found;
         }
         static string FeatureKey(Step242SemanticPmiInspectionItem item) { var t = item.Target["compose:".Length..]; var hash = t.IndexOf('#'); return hash < 0 ? t : t[..hash]; }
+        // A location between two features, or from an inner face, is drawn between its ends like a distance.
+        foreach (var item in projected.Where(i => i.DimensionKind?.StartsWith("location between", StringComparison.Ordinal) == true).ToArray())
+        {
+            projected.Remove(item);
+            var ends = Connected(Patches(item));
+            var words = item.DimensionKind!.Split(' ');
+            if (ends.Length != 2) { unlocated.Add(item); continue; }
+            var flat = ends.FirstOrDefault(e => e.All(p => body.GetFaceSurface(p.FaceId).Plane is not null) && OneNormal(e));
+            var (a, b) = (Middle(ends[0]), Middle(ends[1]));
+            var run = words.Length > 2 && words[2] is "X" ? new Vector3D(1, 0, 0) : words.Length > 2 && words[2] is "Y" ? new Vector3D(0, 1, 0) : words.Length > 2 && words[2] is "Z" ? new Vector3D(0, 0, 1)
+                : flat is not null ? body.GetFaceSurface(flat[0].FaceId).Plane!.Value.Normal.ToVector() : new Vector3D(b.X - a.X, b.Y - a.Y, 0);
+            between.Add((item, run, flat == ends[0] ? [.. ends[0].SelectMany(p => p.Positions)] : [a], flat == ends[1] ? [.. ends[1].SelectMany(p => p.Positions)] : [b]));
+        }
+        bool OneNormal(DisplayFaceMeshPatch[] faces) => faces.All(f => body.GetFaceSurface(f.FaceId).Plane!.Value.Normal.ToVector().Cross(body.GetFaceSurface(faces[0].FaceId).Plane!.Value.Normal.ToVector()).Length < 1e-7);
+        // The middle of a hole or pocket, at its mouth.
+        static Point3D Middle(DisplayFaceMeshPatch[] faces)
+        {
+            var at = faces.SelectMany(f => f.Positions).ToArray();
+            return new((at.Min(p => p.X) + at.Max(p => p.X)) / 2, (at.Min(p => p.Y) + at.Max(p => p.Y)) / 2, at.Max(p => p.Z));
+        }
+        // The walls of one feature share edges; those of two do not.
+        DisplayFaceMeshPatch[][] Connected(DisplayFaceMeshPatch[] faces)
+        {
+            var edges = faces.ToDictionary(f => f, f => body.Topology.GetFace(f.FaceId).LoopIds.SelectMany(l => body.Topology.GetLoop(l).CoedgeIds).Select(c => body.Topology.GetCoedge(c).EdgeId).ToHashSet());
+            var groups = new List<List<DisplayFaceMeshPatch>>();
+            foreach (var face in faces)
+            {
+                var touching = groups.Where(g => g.Any(o => edges[o].Overlaps(edges[face]))).ToArray();
+                foreach (var g in touching) groups.Remove(g);
+                groups.Add([.. touching.SelectMany(g => g), face]);
+            }
+            return [.. groups.Select(g => g.ToArray())];
+        }
         var locations = new List<(int Owner, Vector3D Normal, double DatumOffset, Point3D Point, bool Boxed)>();
         foreach (var item in projected.Where(i => i.DimensionKind?.StartsWith("location ", StringComparison.Ordinal) == true))
         {
@@ -402,6 +435,7 @@ public static class PmiDisplayProjection
             var text = PmiDrafting.Number(item.Value!.Value) + (item.TolerancePlus is { } plus && item.ToleranceMinus is { } minus
                 ? (Math.Abs(plus - minus) < 1e-12 ? $" ±{PmiDrafting.Number(plus)}" : $" +{PmiDrafting.Number(plus)}/-{PmiDrafting.Number(minus)}") : "");
             if (fromModel.Contains(item.EntityId)) text = $"({text})";
+            if (item.DimensionKind?.EndsWith(" basic", StringComparison.Ordinal) == true) text = $"[{text}]";
             var (canvas, plane) = layout.Between(normal, a, b, text);
             var anchor = plane.At(canvas.Lines[0][0].X, canvas.Lines[0][0].Y);
             output[item.EntityId] = new PmiDisplayAnnotation("pmi:" + item.EntityId, "Dimension", item.Name, text, item.Value, item.TolerancePlus, item.ToleranceMinus,

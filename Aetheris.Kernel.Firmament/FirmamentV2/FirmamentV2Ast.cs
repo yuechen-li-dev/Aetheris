@@ -352,6 +352,8 @@ public sealed record FirmamentV2BoundPmiRecord(FirmamentV2PmiKind Kind, string N
     public bool Callout { get; init; }
     /// <summary>A <c>Location</c> written <c>origin: face(..) to: feature</c>; <c>basic: true</c> makes it theoretically exact.</summary>
     public string? From { get; init; }
+    /// <summary>The axis a <c>Location</c> between two features is measured along; null for the straight distance.</summary>
+    public string? Along { get; init; }
     public bool Basic { get; init; }
     /// <summary>How a <c>Reference</c> names what it measures: <c>between</c>, <c>target</c> or <c>edge</c>.</summary>
     public string? ReferenceForm { get; init; }

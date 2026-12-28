@@ -290,6 +290,12 @@ export interface QuoteDecision {
   }[];
 }
 export class Aetheris {
+  /** A dimensioned plan view in a text DXF as a parametric part. `source` is null when the drawing cannot be read as one part; `problems` says why. */
+  readDxf(text: string, name: string, thickness: number, options?: {
+    layer?: string; /** For a drawing that does not state its unit. */ millimetresPerUnit?: number;
+    /** ISO 2768-1 class for sizes without their own tolerance. */ generalTolerance?: 'f' | 'm' | 'c' | 'v'; /** Datum letter of the back face. */ backDatum?: string
+  }): Promise<{ source: string | null; layers: string[]; /** Null when the drawing does not state it. */ millimetresPerUnit: number | null; problems: string[];
+    findings: { kind: 'LeftOut' | 'NotDimensioned' | 'Refused'; message: string }[] }>;
   draftFea(source: string): Promise<{ source: string; generated: boolean }>;
   solveFea(source: string): Promise<FeaResult>;
   capabilityStudy(capability: CapabilityStudy): Promise<CapabilityResult>;

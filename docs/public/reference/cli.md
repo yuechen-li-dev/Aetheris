@@ -9,6 +9,7 @@ Commands use `aetheris` unless a separate executable is shown. The optional `aet
 | `validate <file> [--json]` | Check admission; generic mechanical validation includes in-memory geometry preflight |
 | `frontend-shadow <file> [--json] [--ast] [--validate] [--benchmark]` | Developer-only original-source structural evidence and bounded production comparison |
 | `build <file> [--output path] [--json]` | Materialize and export exact STEP AP242 |
+| `dxf <drawing.dxf> --thickness <length> [--out part.firmament] [--json]` | Write a [dimensioned plan view](../firmament/dxf.md#a-dimensioned-drawing-as-a-part) as a parametric part |
 | `inspect <firmament-or-step> [--json]` | Inspect source semantics or route STEP to analysis |
 | `inspect <file.firmament> --ir <feature,stack,brep\|all>` | Print the stages between source and STEP as text |
 | `build <file.firmament> --usd <part.usda> [--include-source]` | Also save the part as OpenUSD with its exact B-rep |

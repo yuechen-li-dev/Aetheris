@@ -1,3 +1,5 @@
+using Aetheris.Kernel.Core.Math;
+
 namespace Aetheris.Kernel.Core.Step242;
 
 public abstract record Step242SemanticPmi(string FeatureId)
@@ -40,6 +42,10 @@ public sealed record Step242SemanticPmiDimension(
     public (string From, string To)? Location { get; init; }
     /// <summary>For a location, the faces at each end; <see cref="Step242SemanticPmi.GeometricFaceIds"/> holds both.</summary>
     public (IReadOnlyList<int> From, IReadOnlyList<int> To)? LocationFaces { get; init; }
+    /// <summary>For a location measured along one direction and not straight between its ends.</summary>
+    public Vector3D? Along { get; init; }
+    /// <summary>Theoretically exact: a tolerance frame controls the feature, not this size.</summary>
+    public bool Basic => DimensionKind.EndsWith(" basic", StringComparison.Ordinal);
 }
 
 public sealed record Step242SemanticPmiDatum(

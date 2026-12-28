@@ -76,6 +76,7 @@ the built geometry, so it cannot disagree with the part:
 | `boss.Height`, `boss.Diameter`, `boss.Length`, `boss.Width`, `boss.Radius` | Boss height above its support; round or rectangular size; corner radius |
 | `pocket.Depth`, `pocket.Diameter`, `pocket.Length`, `pocket.Width`, `pocket.Radius` | Pocket depth to its floor; size; corner radius |
 | `finish.Distance` | An equal-distance 45° chamfer (`EdgeFinish<Chamfer>`) |
+| `Outline.Corner.Radius` | Radius of the round segment `Corner` of the Profile `Outline` |
 | `Shank`, `face(Body.Side("profile:..."))`, `Seat` | Diameter of one round face: a Region, a selector or a hole |
 
 `Length` runs along X and `Width` along Y, as `Rect2` writes `size: [x, y]`. A list
@@ -85,9 +86,22 @@ with `dimension:` and a toleranced `Static`, or use `tolerance: PlusMinus(..)`.
 Omitting both lets the part's [general tolerance policy](#general-tolerances)
 supply an allowance. A free-text note alone leaves the limits unresolved.
 
-**`Location`** runs from an axis face (`origin: face(-X)`) to a hole axis or to the
-centre of a boss or pocket (`to: left`). `basic: true` makes it theoretically exact
-(drawn boxed) and admits no tolerance.
+**`Location`** places a hole axis, or the centre of a boss or pocket, from another one
+or from any flat face. The compiler measures it on the finished part:
+
+```firmament
+Location Edge   { origin: face(-X) to: mountA }
+Location Pitch  { origin: mountA to: mountB along: X dimension: pitch }
+Location Offset { origin: face(Body.Side("profile:Outline.Outer.Step")) to: mountB }
+```
+
+- From a face, the distance is measured square to that face.
+- Between two features, `along: X`, `Y` or `Z` gives the direction. Without it, the
+  distance runs straight from centre to centre.
+- `basic: true` makes it theoretically exact (drawn boxed) and admits no tolerance.
+
+Between two faces, use `Distance`. AP242 carries the direction of an `along` distance
+as an `orientation`, and a basic one as a `theoretical` dimension.
 
 **`Thread`** says that a round wall is threaded, without modelling it. It is checked against the size that the wall is drawn at.
 See [threads](threads.md#a-thread-that-is-not-modelled).
@@ -124,8 +138,7 @@ In Helios, click an edge and choose **Reference (80.000)**, or label it in the
 and a hole's rim as `target`. When one of the faces becomes a datum, the record says
 so and offers a tolerance. It stays a reference until you enter one.
 
-Fillet radii, countersink callouts and locations between two features are not yet
-projected. A `Dimension` or `Location` that does not resolve to faces rejects.
+Edge fillet radii and countersink callouts are not yet projected. A `Dimension` or `Location` that does not resolve to faces rejects.
 
 ## General tolerances
 

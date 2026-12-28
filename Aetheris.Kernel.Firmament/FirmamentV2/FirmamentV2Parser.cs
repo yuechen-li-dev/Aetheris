@@ -262,6 +262,8 @@ public static partial class FirmamentV2Parser
     private static readonly Regex ImportedEdgeTargetRegex = FirmamentV2ParserPatterns.ImportedEdgeTargetRegex();
     /// <summary>A construction face as the compiler names it in inspection: face(bracket.Side("profile:â€¦")), face(stock.Top).
     /// The owner is checked here; which face it denotes is resolved from the built body's correspondence at export.</summary>
+    /// <summary>A round segment of a Profile by name: <c>Outline.Corner.Radius</c>.</summary>
+    internal static readonly Regex SegmentRadiusRegex = FirmamentV2ParserPatterns.SegmentRadiusRegex();
     internal static readonly Regex ConstructionFaceTargetRegex = FirmamentV2ParserPatterns.ConstructionFaceTargetRegex();
     private static readonly Regex RecognizedRegionTargetRegex = FirmamentV2ParserPatterns.RecognizedRegionTargetRegex();
     private static readonly Regex ValueRegex = FirmamentV2ParserPatterns.ValueRegex();
@@ -301,9 +303,9 @@ public static partial class FirmamentV2Parser
         ArgumentNullException.ThrowIfNull(sourceText);
         // BUILD-PERF-M2: one compilation parses the same text several times (an assembly definition
         // four times). The parser is a pure function of its text and directory, and its result is
-        // immutable records, except InlineStep, which reads a STEP file; those, and parses with a
+        // immutable records, except InlineStep and Dxf, which read a file; those, and parses with a
         // concept catalog, always run.
-        if (resources is not null || conceptCatalog is not null || sourceText.Contains("InlineStep", StringComparison.OrdinalIgnoreCase)
+        if (resources is not null || conceptCatalog is not null || sourceText.Contains("InlineStep", StringComparison.OrdinalIgnoreCase) || DxfProfiles.Mentioned(sourceText)
             || Modules.FirmamentModuleGraph.HasImports(sourceText))
             return ParseWithDirectives(sourceText, sourceDirectory, conceptCatalog, expectedSchema, resources);
         var key = expectedSchema + "\0" + (sourceDirectory ?? string.Empty) + "\0" + sourceText;
@@ -333,11 +335,10 @@ public static partial class FirmamentV2Parser
     private static FirmamentV2ParseResult ParseWithDirectives(string source, string? directory, FirmamentV2ForgeConceptCatalog? catalog,
         FirmamentFrontendSchema? expectedSchema, IReadOnlyDictionary<string, string>? resources = null)
     {
-        // Everything below reads mm. Its places come back to the authored text here, exactly.
-        if (FirmamentSourceLowering.Canonical(source) is var millimetres && !ReferenceEquals(millimetres, source))
+        FirmamentV2ParseResult Relocated(string text, Func<FirmamentV2SourceSpan, FirmamentV2SourceSpan> authored)
         {
-            var bound = ParseWithDirectives(millimetres, directory, catalog, expectedSchema, resources);
-            FirmamentV2SourceSpan? Authored(FirmamentV2SourceSpan? span) => span is null ? null : FirmamentSourceLowering.Authored(source, span);
+            var bound = ParseWithDirectives(text, directory, catalog, expectedSchema, resources);
+            FirmamentV2SourceSpan? Authored(FirmamentV2SourceSpan? span) => span is null ? null : authored(span);
             return bound with
             {
                 OriginalSource = source,
@@ -348,6 +349,18 @@ public static partial class FirmamentV2Parser
                 }).ToArray(),
             };
         }
+        // A drawn Profile becomes an ordinary one first, as only here is it known where its file lies.
+        if (DxfProfiles.Expand(source, DxfProfiles.Beside(directory, resources)) is { } drawn)
+            return drawn.Problems.Count == 0 ? Relocated(drawn.Source, drawn.Authored)
+                : FirmamentV2ParseResult.Failure([DxfProfiles.Code]) with
+                {
+                    OriginalSource = source, OwnsUnifiedAdmission = true, ParserRoute = "UnifiedDirectives",
+                    SyntaxDiagnostics = drawn.Problems.Select(p => new FirmamentV2ValidationDiagnostic(DxfProfiles.Code, "error", p.Message)
+                        { SourceSpan = p.At, IsOriginalSource = true, Stage = "Drawing" }).ToArray(),
+                };
+        // Everything below reads mm. Its places come back to the authored text here, exactly.
+        if (FirmamentSourceLowering.Canonical(source) is var millimetres && !ReferenceEquals(millimetres, source))
+            return Relocated(millimetres, span => FirmamentSourceLowering.Authored(source, span));
         var frontend = FirmamentFrontendSchemas.Select(source);
         if (!frontend.IsSuccess) return frontend.Failure(source);
         if (frontend.Schema is { } authored && expectedSchema is { } expected && authored != expected)
@@ -2945,6 +2958,7 @@ public static partial class FirmamentV2Parser
     {
         "Origin" => "origin",
         "To" => "to",
+        "Along" => "along",
         "Basic" => "basic",
         "Text" => "text",
         "Target" => "target",
@@ -2979,7 +2993,7 @@ public static partial class FirmamentV2Parser
         if (kind == "Location")
         {
             foreach (var f in new[] { "origin", "to" }.Where(f => !fields.ContainsKey(f))) diagnostics.Add($"{PmiMissingRequiredField}:{name}: Location requires {f}");
-            foreach (var f in fields.Keys.Where(f => f is not ("origin" or "to" or "basic" or "dimension" or "tolerance"))) diagnostics.Add($"{PmiUnknownField}:{name}.{f}");
+            foreach (var f in fields.Keys.Where(f => f is not ("origin" or "to" or "along" or "basic" or "dimension" or "tolerance"))) diagnostics.Add($"{PmiUnknownField}:{name}.{f}");
             return;
         }
         if (kind == "distance" && fields.ContainsKey("between"))
@@ -3039,8 +3053,8 @@ public static partial class FirmamentV2Parser
             var listed = raw.TrimStart().StartsWith('[') ? PmiNames(raw.Replace(".", "__DOT__"), diagnostics).Select(n => n.Replace("__DOT__", ".")).ToArray() : [raw.Trim()];
             // A hole, or a Region of one, stands for its shaft wall.
             if (listed is [var single] && holeNames.Contains(single)) listed = [$"face({single}.Wall)"];
-            foreach (var t in listed.Where(t => !aliases.Contains("param:" + t) && !(listed.Length == 1 && ConstructionFaceTargetRegex.IsMatch(t))))
-                diagnostics.Add($"{PmiTargetUnresolved}:{r.Name}: '{t}' is not a dimensionable parameter of this part (for example pocket.Depth, hub.Diameter or stock.Height)");
+            foreach (var t in listed.Where(t => !aliases.Contains("param:" + t) && !SegmentRadiusRegex.IsMatch(t) && !(listed.Length == 1 && ConstructionFaceTargetRegex.IsMatch(t))))
+                diagnostics.Add($"{PmiTargetUnresolved}:{r.Name}: '{t}' is not a dimensionable parameter of this part (for example pocket.Depth, hub.Diameter, stock.Height or Outline.Corner.Radius)");
             if (listed.Length == 0 || listed.Distinct(StringComparer.Ordinal).Count() != listed.Length
                 || listed.Select(t => t[(t.LastIndexOf('.') + 1)..]).Distinct().Count() != 1)
                 diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: a parameter list names the same parameter of distinct features");
@@ -3052,14 +3066,23 @@ public static partial class FirmamentV2Parser
         if (r.Kind == FirmamentV2PmiKind.Location && Field(r, "origin") is { } from)
         {
             var to = (Field(r, "to") ?? "").Trim();
-            if (!FaceSelectorRegex.IsMatch(from.Trim())) diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: origin must be an axis face such as face(-X)");
-            if (!holeNames.Contains(to) && !aliases.Contains("op:" + to)) diagnostics.Add($"{PmiTargetUnresolved}:{r.Name}: '{to}' is not a hole, boss or pocket of this part");
+            from = from.Trim();
+            // One end is a hole, boss or pocket. The other is another one, or a flat face.
+            bool Placed(string end) => holeNames.Contains(end) || aliases.Contains("op:" + end);
+            bool Flat(string end) => FaceSelectorRegex.IsMatch(end) || ConstructionFaceTargetRegex.IsMatch(end) || aliases.Contains(end) && end.StartsWith("face(", StringComparison.Ordinal);
+            foreach (var end in new[] { from, to }.Where(end => !Placed(end) && !Flat(end)))
+                diagnostics.Add($"{PmiTargetUnresolved}:{r.Name}: '{end}' is not a hole, boss, pocket or flat face of this part");
+            if (Flat(from) && Flat(to)) diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: a Location has a hole, boss or pocket at one end. Between two faces, use Distance {{ between: [face, face] }}");
+            if (from == to) diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: origin and to are the same");
+            var along = Field(r, "along")?.Trim();
+            if (along is not (null or "X" or "Y" or "Z")) diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: along is X, Y or Z");
+            else if (along is not null && (Flat(from) || Flat(to))) diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: a Location from a face is measured square to that face. Remove along");
             var basic = Field(r, "basic") is { } flag ? flag.Trim() switch { "true" => true, "false" => false, _ => (bool?)null } : false;
             if (basic is null) diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: basic is true or false");
             var projected = ProjectedTolerance();
             if (basic == true && projected is not null) diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: a basic dimension has no tolerance");
             if (diagnostics.Any(d => d.Contains($":{r.Name}:", StringComparison.Ordinal))) return false;
-            bound = new(r.Kind, r.Name, [to], null, projected, null, [], r.SourceSpan) { From = from.Trim(), Basic = basic == true };
+            bound = new(r.Kind, r.Name, [to], null, projected, null, [], r.SourceSpan) { From = from, Along = along, Basic = basic == true };
             return true;
         }
         if (r.Kind == FirmamentV2PmiKind.Reference)

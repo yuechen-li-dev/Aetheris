@@ -84,6 +84,7 @@ cannot honour.
 ### Existing geometry
 
 - [STEP import](firmament/step-import.md)
+- [DXF drawings](firmament/dxf.md)
 - [Imported through-hole revisions](firmament/imported-feature-recognition.md)
 - [3DM geometry recovery](reference/3dm-recovery.md)
 - [Partdown parts](reference/partdown.md)

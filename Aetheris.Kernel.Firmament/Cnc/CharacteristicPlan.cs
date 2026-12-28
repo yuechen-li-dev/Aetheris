@@ -1,5 +1,6 @@
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Firmament.FirmamentV2;
 
 namespace Aetheris.Kernel.Firmament.Cnc;
 
@@ -86,6 +87,11 @@ public sealed record CharacteristicPlan(Characteristic[] Items)
         var sites = new List<InspectionSite>();
         foreach (var target in item.Targets)
         {
+            if (FirmamentV2Parser.SegmentRadiusRegex.IsMatch(target))
+            {
+                sites.Add(new(target[..^".Radius".Length], FirmamentBuildAndExport.SegmentFaces(target, part.RuntimeCorrespondence).Intersect(item.Faces).ToArray()));
+                continue;
+            }
             // Match by the authored feature and intersect with the exact PMI faces (shaft vs seat).
             var id = feature.CounterboreHoles?.FirstOrDefault(h => h.Name == target)?.StableId
                 ?? feature.ShaftHoles?.FirstOrDefault(h => h.Name == target)?.StableId;

@@ -10,7 +10,7 @@ namespace Aetheris.Connectors;
 
 internal sealed record Measurement(double Volume, double Area, double[] Centroid, double[] Bounds, int Faces);
 internal sealed record Translation(int? Index, string? Sha256, string? StepSha256, double MmPerUnit,
-    Measurement? Measured, string? Error);
+    Measurement? Measured, string? Error, int? SaveWarnings = null);
 internal sealed record Receipt(string Schema, string RequestSha256, string Version, Translation[] Items);
 
 internal static class Qualification
@@ -23,13 +23,13 @@ internal static class Qualification
     {
         var requestPath = Path.Combine(dir, "request.json");
         using var requestFile = File.OpenRead(requestPath);
-        var request = JsonSerializer.Deserialize<Request>(requestFile, Program.Json);
-        var receipt = JsonSerializer.Deserialize<Receipt>(File.ReadAllBytes(Path.Combine(dir, "fusion.json")), Program.Json);
-        if (request is not { Schema: "aetheris.exchange/1", Provider: "fusion", Items.Length: >= 1 and <= 64 }
-            || receipt is not { Schema: "aetheris.fusion/1", Items: not null }
+        var request = Request.Read(requestPath);
+        var receipt = JsonSerializer.Deserialize<Receipt>(File.ReadAllBytes(Path.Combine(dir, request.Provider + ".json")), Program.Json);
+        var provider = request.Provider == "fusion" ? "Fusion" : "SOLIDWORKS";
+        if (receipt is not { Items: not null } || receipt.Schema != $"aetheris.{request.Provider}/1"
             || string.IsNullOrWhiteSpace(receipt.Version) || receipt.RequestSha256 != Program.Digest(requestPath)
             || receipt.Items.Length != request.Items.Length || receipt.Items.Where((item, i) => item?.Index != i).Any())
-            throw new InvalidDataException("Missing, stale or mismatched Fusion receipt. Prepare and translate a new job.");
+            throw new InvalidDataException($"Missing, stale or mismatched {provider} receipt. Prepare and translate a new job.");
 
         var run = Directory.CreateDirectory(Path.Combine(dir, $"check-{Guid.NewGuid():N}")).FullName;
         using var client = new FreeCadClient();
@@ -42,7 +42,7 @@ internal static class Qualification
             var translation = receipt.Items[i];
             try
             {
-                var evidence = await Check(client, dir, run, i, asset, translation, request.Sample);
+                var evidence = await Check(client, dir, run, i, asset, translation, request);
                 results.Add(new { index = i, asset, translation, passed = true, evidence });
                 Console.WriteLine($"PASS {asset.Name} -> {Path.Combine(run, $"{i}.ap242.step")}");
             }
@@ -57,7 +57,10 @@ internal static class Qualification
         {
             schema = "aetheris.qualification/1",
             receipt.RequestSha256,
-            fusion = receipt.Version,
+            request.Provider,
+            hostVersion = receipt.Version,
+            fusion = request.Provider == "fusion" ? receipt.Version : null,
+            request.SeedSha256,
             freeCad = version,
             limits = new { positionMm = PositionMm, relative = Relative },
             passed = failures == 0,
@@ -70,23 +73,36 @@ internal static class Qualification
     }
 
     static async Task<object> Check(FreeCadClient client, string dir, string run, int index, Asset asset,
-        Translation item, bool sample)
+        Translation item, Request request)
     {
         if (item.Error != null) throw new InvalidDataException(item.Error);
-        if (asset.Format is not ("sat" or "smt") || item.Measured is not { } measured
+        if (item.Measured is not { Centroid.Length: 3, Bounds.Length: 6 } measured
             || !double.IsFinite(item.MmPerUnit) || item.MmPerUnit <= 0)
-            throw new InvalidDataException("Expected a SAT/SMT translation with measured geometry and explicit units.");
+            throw new InvalidDataException("Expected translated geometry, measurements and explicit units.");
         var source = Path.Combine(dir, $"{index}.{asset.Format}");
         var step = Path.Combine(dir, $"{index}.step");
-        if ((!sample && item.Sha256 != asset.Sha256) || Program.Digest(source) != item.Sha256
+        if ((!request.Sample && item.Sha256 != asset.Sha256) || Program.Digest(source) != item.Sha256
             || Program.Digest(step) != item.StepSha256)
             throw new InvalidDataException("Input or STEP digest mismatch. Prepare and translate a new job.");
-        var units = File.ReadLines(source).Skip(2).FirstOrDefault()?.Split((char[]?)null,
-            StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
-        if (!double.TryParse(units, NumberStyles.Float, CultureInfo.InvariantCulture, out var scale)
-            || scale != item.MmPerUnit)
-            throw new InvalidDataException("Fusion receipt units disagree with the SAT/SMT header.");
-        if (sample)
+        string? seed = null;
+        if (request.Provider == "solidworks")
+        {
+            if (item.MmPerUnit != 1000) throw new InvalidDataException("Expected SOLIDWORKS API measurements in metres.");
+            if (request.Sample)
+            {
+                seed = Path.Combine(dir, "seed.step");
+                if (Program.Digest(seed) != request.SeedSha256) throw new InvalidDataException("STEP seed digest mismatch.");
+            }
+        }
+        else
+        {
+            var units = File.ReadLines(source).Skip(2).FirstOrDefault()?.Split((char[]?)null,
+                StringSplitOptions.RemoveEmptyEntries).FirstOrDefault();
+            if (!double.TryParse(units, NumberStyles.Float, CultureInfo.InvariantCulture, out var scale)
+                || scale != item.MmPerUnit)
+                throw new InvalidDataException("Fusion receipt units disagree with the SAT/SMT header.");
+        }
+        if (request.Sample && request.Provider == "fusion")
         {
             var removed = 72 * Math.PI;
             var volume = 8320 - removed;
@@ -107,6 +123,23 @@ internal static class Qualification
         File.WriteAllText(candidate, export.Value);
         var original = await Inspect(client, step, measured);
         var reloaded = await Inspect(client, candidate, measured);
+        var boundaries = await CompareBoundaries(client, step, candidate);
+        var seedCheck = seed == null ? null : new
+        {
+            shape = await Inspect(client, seed, measured),
+            boundaries = await CompareBoundaries(client, seed, candidate)
+        };
+        if (Program.Digest(step) != item.StepSha256 || Program.Digest(source) != item.Sha256
+            || seed != null && Program.Digest(seed) != request.SeedSha256)
+            throw new InvalidDataException("Files changed during qualification. Prepare a new job.");
+        var output = $"{index}.ap242.step";
+        var sha256 = Program.Digest(candidate);
+        File.Move(candidate, Path.Combine(run, output));
+        return new { output, sha256, before, after, original, reloaded, boundaries, seedCheck };
+    }
+
+    static async Task<JsonElement> CompareBoundaries(FreeCadClient client, string step, string candidate)
+    {
         var boundaries = await client.QueryAsync(new
         {
             op = "compareBoundaries",
@@ -119,12 +152,7 @@ internal static class Qualification
             if (!double.IsFinite(gap) || gap > PositionMm)
                 throw new InvalidDataException($"FreeCAD {direction} boundary gap {gap} mm exceeds {PositionMm} mm.");
         }
-        if (Program.Digest(step) != item.StepSha256 || Program.Digest(source) != item.Sha256)
-            throw new InvalidDataException("Files changed during qualification. Prepare a new job.");
-        var output = $"{index}.ap242.step";
-        var sha256 = Program.Digest(candidate);
-        File.Move(candidate, Path.Combine(run, output));
-        return new { output, sha256, before, after, original, reloaded, boundaries };
+        return boundaries;
     }
 
     static (BrepBody, object) Import(string text, Measurement measured)

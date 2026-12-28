@@ -1,4 +1,4 @@
-"""Replay actual Fusion translations. Only fixture creation requires ezdxf."""
+"""Replay desktop translations. Only SAT fixture creation requires ezdxf."""
 import hashlib
 import json
 import math
@@ -102,10 +102,46 @@ def verify(job):
         print("PASS isolated a failed middle item in a three-file batch")
 
 
+def verify_parasolid(job):
+    # No SOLIDWORKS calls here. Replay its actual output through both kernels.
+    request = json.loads((job / "request.json").read_bytes())
+    assert request["provider"] == "solidworks" and request["sample"]
+    report = json.loads(Path(run("qualify", job)).read_bytes())
+    assert report["passed"] and report["provider"] == "solidworks"
+    assert [item["asset"]["format"] for item in report["items"]] == ["x_t", "x_b"]
+    assert (job / "0.x_t").read_bytes() != (job / "1.x_b").read_bytes()
+    for row in report["items"]:
+        evidence = row["evidence"]
+        assert evidence["seedCheck"]["shape"]["solids"] == 1
+        for check in (evidence, evidence["seedCheck"]):
+            for side in ("forward", "reverse"):
+                data = check["boundaries"][side]
+                assert data["maxMm"] <= 0.001 and data["faceSamples"] and data["edgeSamples"]
+    print("PASS both formats against the seed and SOLIDWORKS STEP")
+
+    with tempfile.TemporaryDirectory(dir=job) as tmp:
+        copy = Path(tmp)
+        for name in ("seed.step", "request.json", "solidworks.json", "0.x_t", "1.x_b", "0.step", "1.step"):
+            shutil.copyfile(job / name, copy / name)
+        (copy / "seed.step").write_bytes(b"changed")
+        run("qualify", copy, failure="seed digest mismatch")
+        shutil.copyfile(job / "seed.step", copy / "seed.step")
+        receipt = json.loads((copy / "solidworks.json").read_bytes())
+        receipt["items"][0]["mmPerUnit"] = 1
+        receipt["items"][1]["measured"]["centroid"][0] += 1
+        (copy / "solidworks.json").write_text(json.dumps(receipt), encoding="utf-8")
+        run("qualify", copy, failure="measurements in metres")
+        if list(copy.rglob("*.ap242.step")):
+            raise AssertionError("Published a changed seed, wrong units or shifted centroid")
+    print("PASS rejected changed reference, SI unit error and shifted centroid")
+
+
 if __name__ == "__main__":
     if len(sys.argv) == 4 and sys.argv[1] == "prepare":
         prepare(Path(sys.argv[2]), Path(sys.argv[3]))
     elif len(sys.argv) == 3 and sys.argv[1] == "verify":
         verify(Path(sys.argv[2]))
+    elif len(sys.argv) == 3 and sys.argv[1] == "verify-parasolid":
+        verify_parasolid(Path(sys.argv[2]))
     else:
-        raise SystemExit("prepare NEW_JOB PLATE.smt | verify TRANSLATED_JOB")
+        raise SystemExit("prepare NEW_JOB PLATE.smt | verify TRANSLATED_JOB | verify-parasolid PAIR_JOB")

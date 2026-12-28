@@ -85,6 +85,7 @@ cannot honour.
 
 - [STEP import](firmament/step-import.md)
 - [Convert SAT or SMT to STEP AP242 with Fusion](reference/fusion-exchange.md)
+- [Convert Parasolid X_T or X_B to STEP AP242 with SOLIDWORKS](reference/parasolid-exchange.md)
 - [Imported through-hole revisions](firmament/imported-feature-recognition.md)
 - [3DM geometry recovery](reference/3dm-recovery.md)
 - [Partdown parts](reference/partdown.md)

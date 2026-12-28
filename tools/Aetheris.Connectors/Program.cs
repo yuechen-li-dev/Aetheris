@@ -55,6 +55,12 @@ internal static class Program
 
     static async Task<int> Qualify(string path)
     {
+        if (CadExchange.IsAssemblyJob(path))
+        {
+            var assembly = await CadExchange.VerifyAssemblyAsync(path, true);
+            Console.WriteLine(assembly.ReportPath);
+            return 0;
+        }
         var job = await CadExchange.QualifyAsync(path);
         foreach (var item in job.Items)
             if (item.Part is { } part) Console.WriteLine($"PASS {item.Name} -> {part.Path}");

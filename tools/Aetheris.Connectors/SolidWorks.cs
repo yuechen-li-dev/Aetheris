@@ -10,7 +10,7 @@ using Microsoft.Win32;
 namespace Aetheris.Connectors;
 
 /// <summary>Attach only to a running desktop session. Never launch, register or reconfigure SOLIDWORKS.</summary>
-internal static class SolidWorks
+internal static partial class SolidWorks
 {
     const string ProgId = "SldWorks.Application";
 
@@ -108,6 +108,7 @@ internal static class SolidWorks
             throw new InvalidOperationException("Run SOLIDWORKS translation on the connector's STA main thread.");
         var path = Path.Combine(dir, "request.json");
         using var locked = File.OpenRead(path);
+        if (CadExchange.IsAssemblyJob(dir)) { TranslateAssembly(dir); return; }
         var request = Request.Read(path);
         if (request.Profile != ExchangeProfile.SolidWorks || request.Direction == "document") throw new InvalidDataException("Expected a staged SOLIDWORKS translation job.");
         var receipt = Path.Combine(dir, "solidworks.json");
@@ -257,6 +258,11 @@ internal static class SolidWorks
         internal Measurement Measure()
         {
             RequireActive();
+            return MeasureBody(app, model);
+        }
+
+        internal static Measurement MeasureBody(Session app, object model)
+        {
             // swSolidBody = 0, swSheetBody = 1. Include hidden bodies.
             if (app.Invoke("IPartDoc", model, "GetBodies2", 0, false) is not Array { Length: 1 } solids
                 || app.Invoke("IPartDoc", model, "GetBodies2", 1, false) is Array { Length: > 0 })
@@ -279,13 +285,18 @@ internal static class SolidWorks
                 bounds, (int)app.Invoke("IBody2", body, "GetFaceCount"));
             if (result.Volume <= 0 || result.Area <= 0 || !result.Centroid.Concat(bounds)
                 .Append(result.Volume).Append(result.Area).All(double.IsFinite))
-                throw new InvalidDataException("Invalid SOLIDWORKS mass properties. Repair the solid in the source system.");
+                throw new InvalidDataException($"Invalid SOLIDWORKS mass properties (volume {result.Volume} mm³, area {result.Area} mm²). Check orientation and closure.");
             return result;
         }
 
         internal int Save(string path)
         {
             RequireActive();
+            return SaveCopy(app, model, path);
+        }
+
+        internal static int SaveCopy(Session app, object model, string path)
+        {
             if (File.Exists(path)) throw new IOException("Translation output exists. Prepare a new job.");
             app.Invoke("IModelDoc2", model, "ClearSelection2", true);
             var extension = app.Invoke("IModelDoc2", model, "get_Extension");

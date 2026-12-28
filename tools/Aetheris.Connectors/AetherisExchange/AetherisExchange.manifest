@@ -2,8 +2,8 @@
   "autodeskProduct": "Fusion360",
   "type": "script",
   "author": "Aetheris",
-  "description": { "": "Translate SAT/SMT to STEP or save, reopen and measure an Aetheris part as a local Fusion archive." },
-  "version": "1.1.0",
+  "description": { "": "Translate SAT/SMT to STEP or save and verify a local Fusion part or assembly." },
+  "version": "1.2.0",
   "supportedOS": "windows|mac",
   "editEnabled": true
 }

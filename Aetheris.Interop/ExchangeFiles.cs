@@ -58,7 +58,10 @@ public sealed record ExchangeProfile(ExchangeHost Host, string Id, string Name, 
     public string NativeExtension { get; private init; } = "";
     public double OutboundMmPerUnit { get; private init; }
 }
-public sealed record PreparedJob(ExchangeHost Host, string Directory, string RequestPath);
+public sealed record PreparedJob(ExchangeHost Host, string Directory, string RequestPath)
+{
+    public string? NativeAssembly { get; init; }
+}
 
 public static partial class CadExchange
 {

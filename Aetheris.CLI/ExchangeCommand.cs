@@ -11,7 +11,7 @@ internal static class ExchangeCommand
     {
         const string usage = """
             Usage: aetheris exchange prepare NEW_JOB_DIR NATIVE_FILE... [--json]
-                   aetheris exchange out solidworks|fusion NEW_JOB_DIR PART.firmament|PART.step [--json]
+                   aetheris exchange out solidworks|fusion NEW_JOB_DIR PART.firmament|PART.step|ASSEMBLY.firmasm [--json]
                    aetheris exchange receive-solidworks NEW_JOB_DIR PART.step CAPTURE.json [--json]
                    aetheris exchange convert JOB_DIR [--json]
                    aetheris exchange qualify JOB_DIR [--json]
@@ -31,11 +31,15 @@ internal static class ExchangeCommand
             {
                 var profile = ExchangeProfile.All.SingleOrDefault(p => p.Id == provider)
                     ?? throw new ArgumentException("Choose solidworks or fusion.");
-                var job = CadExchange.PrepareOutbound(destination, profile.Host, input, ReadPart(input));
+                var (text, assembly) = ReadInput(input);
+                var job = assembly ? CadExchange.PrepareAssembly(destination, profile.Host, text)
+                    : CadExchange.PrepareOutbound(destination, profile.Host, input, text);
                 return Write(true, new { job.Directory, job.RequestPath, provider,
-                    next = profile.Instructions, expected = "0." + profile.NativeExtension,
+                    next = profile.Instructions, expected = assembly ? job.NativeAssembly : "0." + profile.NativeExtension,
                     afterTranslation = $"aetheris exchange qualify \"{job.Directory}\" --json" });
             }
+            if (args is ["convert" or "qualify", var folder] && CadExchange.IsAssemblyJob(folder))
+                return Write(true, CadExchange.VerifyAssemblyAsync(folder, args[0] == "qualify").GetAwaiter().GetResult());
             if (args is ["qualify", var dir])
             {
                 var job = Task.Run(() => CadExchange.QualifyAsync(dir)).GetAwaiter().GetResult();
@@ -67,19 +71,21 @@ internal static class ExchangeCommand
         }
     }
 
-    private static string ReadPart(string input)
+    private static (string Step, bool Assembly) ReadInput(string input)
     {
         var extension = Path.GetExtension(input).ToLowerInvariant();
-        if (extension is ".step" or ".stp") return File.ReadAllText(input);
-        if (extension != ".firmament") throw new ArgumentException("Supply a single .firmament, .step or .stp part.");
+        if (extension is ".step" or ".stp") return (File.ReadAllText(input), false);
+        if (extension is not (".firmament" or ".firmasm")) throw new ArgumentException("Supply a .firmasm assembly or a .firmament, .step or .stp part.");
         var scratch = Directory.CreateTempSubdirectory("aetheris-out-");
         try
         {
             var path = Path.Combine(scratch.FullName, "part.step");
             using var log = new StringWriter();
-            if (CliRunner.Run(["build", Path.GetFullPath(input), "--output", path], log, log) != 0)
-                throw new InvalidDataException(log.ToString());
-            return File.ReadAllText(path);
+            using var errors = new StringWriter();
+            if (CliRunner.Run(["build", Path.GetFullPath(input), "--output", path, "--json"], log, errors) != 0)
+                throw new InvalidDataException(log.ToString() + errors);
+            using var build = JsonDocument.Parse(log.ToString());
+            return (File.ReadAllText(path), build.RootElement.TryGetProperty("occurrenceCount", out _));
         }
         finally { scratch.Delete(true); }
     }

@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Aetheris.Interop;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Step242;
@@ -8,6 +9,68 @@ namespace Aetheris.CLI.Tests;
 
 public sealed class ExchangeCommandTests
 {
+    [Theory]
+    [InlineData("fusion")]
+    [InlineData("solidworks")]
+    public async Task AssemblyChecksSharedReferencesAndNestedWorldFrames(string host)
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "Aetheris.slnx"))) root = root.Parent;
+        var source = Path.Combine(root!.FullName, "fixtures/Canonical/AssemblyInterfaces/nested-occurrence-frames.firmament");
+        var work = Directory.CreateTempSubdirectory("assembly-exchange-");
+        try
+        {
+            var dir = Path.Combine(work.FullName, "job");
+            string At(string file) => Path.Combine(dir, file);
+            using var log = new StringWriter();
+            Assert.True(CliRunner.Run(["exchange", "out", host, dir, source, "--json"], log, log) == 0, log.ToString());
+            var defs = JsonNode.Parse(File.ReadAllText(At("request.json")))!["definitions"]!.AsArray();
+            Assert.Equal(5, defs.Count);
+            foreach (var node in defs)
+            {
+                var d = node!.AsObject();
+                var part = d["sha256"] != null;
+                if (part)
+                {
+                    double height = d["name"]!.ToString().Contains("4mm") ? 4 : 1;
+                    d["measured"] = JsonSerializer.SerializeToNode(new { volume = Math.PI * height, area = 2*Math.PI*(height+1),
+                        centroid = new[]{0d,0,height/2}, bounds = new[]{-1d,-1,0,1,1,height}, faces = 3 });
+                }
+                if (host == "solidworks")
+                {
+                    var path = At(d["name"]!.ToString() + (part ? ".SLDPRT" : ".SLDASM"));
+                    File.WriteAllText(path, d["name"]!.ToString());
+                    d["nativeSha256"] = Digest(path);
+                }
+            }
+            if (host == "fusion") File.WriteAllText(At("assembly.f3d"), "simulated archive");
+            var native = host == "fusion" ? "assembly.f3d" : defs[^1]!["name"]!.ToString() + ".SLDASM";
+            void Record() => File.WriteAllText(At(host + ".json"), JsonSerializer.Serialize(new {
+                schema = "aetheris.assembly/1", version = "test", requestSha256 = Digest(At("request.json")),
+                nativeSha256 = Digest(At(native)), definitions = defs }));
+            var children = defs[^1]!["children"]!.AsArray();
+            var first = children[0]; children.RemoveAt(0); children.Add(first);
+            Record();
+            var result = await CadExchange.VerifyAssemblyAsync(dir, false);
+            Assert.Equal(2, result.PartDefinitions);
+            Assert.Equal(4, result.Solids);
+            var placements = JsonNode.Parse(File.ReadAllText(result.ReportPath))!["placements"]!.AsArray();
+            var tip = placements.Single(x => x!["childPath"]!.ToString().EndsWith(".Tip"));
+            Assert.Equal(new double[] { 93,235,351 }, tip!["actual"]!.Deserialize<double[]>()![12..15]);
+            var pose = children[0]!["local"]!.AsArray();
+            pose[12] = 142;
+            Record();
+            Assert.Contains("42 mm", (await Assert.ThrowsAsync<InvalidDataException>(() => CadExchange.VerifyAssemblyAsync(dir,false))).Message);
+            pose[12] = 100;
+            children[1]!["definition"] = 1;
+            Record();
+            Assert.Contains("substituted", (await Assert.ThrowsAsync<InvalidDataException>(() => CadExchange.VerifyAssemblyAsync(dir,false))).Message);
+            File.AppendAllText(At(native),"changed");
+            await Assert.ThrowsAsync<InvalidDataException>(() => CadExchange.VerifyAssemblyAsync(dir,false));
+        }
+        finally { work.Delete(true); }
+    }
+
     [Theory]
     [InlineData("solidworks", "SLDPRT", 1000)]
     [InlineData("fusion", "f3d", 10)]

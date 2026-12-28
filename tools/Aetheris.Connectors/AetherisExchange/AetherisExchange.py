@@ -143,9 +143,150 @@ def outbound(app, folder, item):
                 measured=measured)
 
 
+def assembly(app, path, request, data):
+    import re
+    folder = path.parent
+    archive, receipt = folder / 'assembly.f3d', folder / 'fusion.json'
+    defs = request['definitions']
+    if (request['provider'] != 'fusion' or path.name != 'request.json' or not 2 <= len(defs) <= 256
+            or digest(folder / 'assembly.step') != request['sourceSha256']):
+        raise ValueError('Choose a staged Fusion assembly job.')
+    if archive.exists() or receipt.exists():
+        raise ValueError('Already translated. Prepare a fresh job.')
+    counts = []
+    for i, d in enumerate(defs):
+        if not re.fullmatch(f'D{i:03}_' + r'[a-zA-Z0-9_]{0,60}', d['name']):
+            raise ValueError('Invalid component name.')
+        count = 1
+        for child in d['children']:
+            if not 0 <= child['definition'] < i:
+                raise ValueError('Expected children before parents.')
+            count += counts[child['definition']]
+        if count > 4097 or bool(d['sha256']) == bool(d['children']):
+            raise ValueError('Expected a part or a bounded group of components.')
+        counts.append(count)
+
+    def transform(values):
+        # Firmament uses row vectors and mm. Fusion uses column vectors and cm.
+        matrix = core.Matrix3D.create()
+        for r in range(4):
+            for c in range(4):
+                matrix.setCell(r, c, values[c * 4 + r] / (10 if c == 3 and r < 3 else 1))
+        return matrix
+
+    def local(matrix):
+        return [matrix.getCell(c, r) * (10 if r == 3 and c < 3 else 1)
+                for r in range(4) for c in range(4)]
+
+    def design(doc):
+        return fusion.Design.cast(doc.products.itemByProductType('DesignProductType'))
+
+    manager = app.importManager
+    temp = fusion.TemporaryBRepManager.get()
+    def solid(d):
+        source = folder / (d['name'] + '.step')
+        if digest(source) != d['sha256']:
+            raise ValueError('Staged part changed: ' + d['name'])
+        doc = manager.importToNewDocument(manager.createSTEPImportOptions(str(source)))
+        if not doc:
+            raise ValueError('Cannot import ' + d['name'])
+        try:
+            root = design(doc).rootComponent
+            bodies = list(root.bRepBodies)
+            for occ in root.allOccurrences:
+                bodies.extend(occ.bRepBodies)
+            if len(bodies) != 1 or not bodies[0].isSolid:
+                raise ValueError('Expected a single closed solid in ' + d['name'])
+            return temp.copy(bodies[0])
+        finally:
+            doc.close(False)
+
+    def populate(parent, d, parent_world):
+        if d['sha256']:
+            if not parent.bRepBodies.add(bodies[d['name']]):
+                raise ValueError('Failed to place ' + d['name'])
+        for use in d['children']:
+            i = use['definition']
+            placement = transform(use['local'])
+            world = placement.copy()
+            world.transformBy(parent_world)
+            if i in shared:
+                # Fusion applies the delta to the first occurrence in root space,
+                # even when this instance belongs to another, rotated parent.
+                component, original = shared[i]
+                delta = original.copy()
+                if not delta.invert() or not delta.transformBy(world):
+                    raise ValueError('Invalid insertion transform for ' + defs[i]['name'])
+                instance = parent.occurrences.addExistingComponent(component, delta)
+                if not instance:
+                    raise ValueError('Cannot reuse ' + defs[i]['name'])
+            else:
+                instance = parent.occurrences.addNewComponent(placement)
+                comp = instance.component
+                comp.name = defs[i]['name']
+                shared[i] = (comp, world)
+                populate(comp, defs[i], world)
+            if not instance.transform2.isEqualTo(placement):
+                raise ValueError('Fusion misplaced ' + use['name'] + ': ' + str(local(instance.transform2)))
+
+    observed = [None] * len(defs)
+    def inspect(comp, i):
+        if observed[i] is not None:
+            if seen[i] != comp:
+                raise ValueError('Duplicate definition: ' + comp.name)
+            return
+        seen[i] = comp
+        children = []
+        if comp.bRepBodies.count != int(bool(defs[i]['sha256'])):
+            raise ValueError('Unexpected body count in ' + comp.name)
+        measured = stats(comp.bRepBodies.item(0)) if comp.bRepBodies.count else None
+        observed[i] = dict(name=defs[i]['name'], measured=measured, children=children)
+        for occ in comp.occurrences:
+            j = indices[occ.component.name]
+            children.append(dict(name=occ.name, definition=j, local=local(occ.transform2)))
+            inspect(occ.component, j)
+
+    previous = app.activeDocument
+    try:
+        bodies = {d['name']: solid(d) for d in defs if d['sha256']}
+        shared, seen = {}, {}
+        indices = {d['name']: i for i, d in enumerate(defs)}
+        doc = app.documents.add(core.DocumentTypes.FusionDesignDocumentType)
+        try:
+            product = design(doc)
+            product.designType = fusion.DesignTypes.DirectDesignType
+            populate(product.rootComponent, defs[-1], core.Matrix3D.create())
+            app.activeViewport.fit()
+            writer = product.exportManager
+            if archive.exists() or not writer.execute(writer.createFusionArchiveExportOptions(str(archive))):
+                raise ValueError('Fusion archive export failed.')
+        finally:
+            doc.close(False)
+        sha = digest(archive)
+        doc = manager.importToNewDocument(manager.createFusionArchiveImportOptions(str(archive)))
+        if not doc:
+            raise ValueError('Cannot reopen Fusion assembly.')
+        try:
+            inspect(design(doc).rootComponent, len(defs) - 1)
+        finally:
+            doc.close(False)
+        if None in observed or sha != digest(archive):
+            raise ValueError('Missing definitions or changed archive.')
+        with receipt.open('x', encoding='utf-8') as stream:
+            json.dump(dict(schema=request['schema'], requestSha256=hashlib.sha256(data).hexdigest(),
+                           version=app.version, nativeSha256=sha, definitions=observed),
+                      stream, indent=2, allow_nan=False)
+        return 1, 1
+    finally:
+        if previous and previous.isValid:
+            previous.activate()
+
+
 def process(app, path):
     data = path.read_bytes()
     request = json.loads(data.decode('utf-8-sig'))
+    if request.get('schema') == 'aetheris.assembly/1':
+        return assembly(app, path, request, data)
     sending = request.get('direction') == 'out' and request.get('schema') == 'aetheris.exchange/2'
     incoming = request.get('direction', 'in') == 'in' and request.get('schema') == 'aetheris.exchange/1'
     if not (sending or incoming) or request.get('provider') != 'fusion' or path.name != 'request.json':

@@ -267,7 +267,8 @@ public static partial class CadExchange
 
     static async Task<JsonElement> Inspect(FreeCadClient client, string path, Measurement measured, CancellationToken cancellation)
     {
-        var shape = await client.InspectStepAsync(path, cancellation);
+        var shape = await client.QueryAsync(new { op = "inspect", tightBounds = true,
+            a = new { kind = "step", path = Path.GetFullPath(path) } }, cancellation);
         if (shape.GetProperty("empty").GetBoolean() || !shape.GetProperty("valid").GetBoolean()
             || !shape.GetProperty("closed").GetBoolean() || shape.GetProperty("solids").GetInt32() != 1)
             throw new InvalidDataException("FreeCAD expected one valid closed solid.");

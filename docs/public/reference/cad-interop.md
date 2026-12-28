@@ -76,6 +76,44 @@ The Helios add-in calls `exchange receive-solidworks` with its AP214 file
 and measured capture to create the document job. Both routes use the same
 receipt validation, AP242 conversion and optional independent check.
 
+## Send an assembly to SOLIDWORKS or Fusion
+
+Build a static native assembly from a Firmament assembly in a `.firmasm` or
+`.firmament` file. Repeated parts and subassemblies share definitions. Try
+[a pin reused under rotated parents](../../../fixtures/Canonical/AssemblyInterfaces/nested-occurrence-frames.firmament).
+
+```powershell
+$model = "fixtures/Canonical/AssemblyInterfaces/nested-occurrence-frames.firmament"
+$tool = "tools/Aetheris.Connectors/bin/Release/net10.0/Aetheris.Connectors.dll"
+aetheris exchange out solidworks artifacts/local/sw-assembly $model
+dotnet $tool translate-solidworks artifacts/local/sw-assembly
+aetheris exchange qualify artifacts/local/sw-assembly --json
+
+aetheris exchange out fusion artifacts/local/fusion-assembly $model
+# In Fusion run AetherisExchange and select fusion-assembly/request.json.
+aetheris exchange qualify artifacts/local/fusion-assembly --json
+```
+
+SOLIDWORKS needs a local default assembly template. Keep all the native files
+and staged STEP references together and open the root `.SLDASM` named by
+`job.native.path`. Fusion writes one local `assembly.f3d` in direct modeling mode.
+Both hosts reopen the saved assembly and record its references, local transforms
+and measurements. Display names can differ. The report maps each source path
+to the native occurrence name and definition.
+
+For assemblies, `exchange convert` checks file hashes, shared references, host
+measurement presence and all world poses. Translation must agree within 0.001 mm
+and each rotation matrix entry within 1e-8. `exchange qualify` also compares each
+reopened part's volume, area, centroid and bounds with FreeCAD's independent
+measurement of its staged STEP. FreeCAD reads STEP. The licensed host reads
+the native files. The typed equivalents are `CadExchange.PrepareAssembly` with
+structured AP242 text and `CadExchange.VerifyAssemblyAsync`.
+
+Use one closed solid per part, up to 256 definitions including the root,
+4096 occurrences and 64 levels. The exchange transfers a solved pose. Native
+mates, motion, feature history, material appearance and PMI are outside this
+path. Direct STEP file input to the CLI remains single-part.
+
 ## Convert a supplier job without FreeCAD
 
 Use this path to open and inspect a single-solid part when the translator is
@@ -118,7 +156,7 @@ For existing vendor files, run `aetheris interop prepare new-job vendor/body.x_t
 a job. This needs no CAD application. Use the desktop connector above for the returned
 host, then supply the translated job directory to `aetheris lock --exchange`.
 
-Use explicit extensions. A short binding such as `include plate: Part = Acis("plate.sat");` works in the same places. Use the name directly in an Assembly occurrence, or use `InlinePart Source { from: plate }` inside a Model. `InlineStep` also accepts these references. Only `InlineStep` accepts a direct STEP path. Native files must resolve to one solid. The exchange transfers geometry only. It cannot recover assemblies, history, colors or semantic PMI.
+Use explicit extensions. A short binding such as `include plate: Part = Acis("plate.sat");` works in the same places. Use the name directly in an Assembly occurrence, or use `InlinePart Source { from: plate }` inside a Model. `InlineStep` also accepts these references. Only `InlineStep` accepts a direct STEP path. Inbound native files must resolve to one solid. Inbound exchange cannot recover assemblies, history, colors or semantic PMI.
 
 - Supply one `--exchange` per translated job. Each job needs its request, host receipt, input copies and intermediate STEP files. Use trusted jobs. Checksums detect changes but cannot authenticate suppliers.
 - The lock command rechecks the jobs with Aetheris and FreeCAD and writes fresh evidence under each job's `check-*` directory. A failed job prevents lock publication. Match by file format and original SHA-256. If two distinct translations match, select one job. Review the host warnings and evidence before accepting a revision.

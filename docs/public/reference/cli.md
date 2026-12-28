@@ -8,7 +8,7 @@ Commands use `aetheris` unless a separate executable is shown. The optional `aet
 |---|---|
 | `lock <root> [--exchange job]... [--update] [--json]` | Pin project dependencies and [qualify translated CAD parts](cad-interop.md) |
 | `interop <query> [operands] [--json]` | [Open CASCADE measurements](cad-interop.md#query-from-an-agent) on STEP files and locked Inventory parts |
-| `exchange out` | [Send a part to SOLIDWORKS or Fusion](cad-interop.md#send-a-part-to-solidworks-or-fusion) |
+| `exchange out` | Send [a part](cad-interop.md#send-a-part-to-solidworks-or-fusion) or [a placed assembly](cad-interop.md#send-an-assembly-to-solidworks-or-fusion) to SOLIDWORKS or Fusion |
 | `exchange prepare`, `exchange convert`, `exchange qualify` | [Stage native files, create pinned Firmament parts or independently check a translated job](cad-interop.md#convert-a-supplier-job-without-freecad) |
 | `validate <file> [--json]` | Check admission; generic mechanical validation includes in-memory geometry preflight |
 | `frontend-shadow <file> [--json] [--ast] [--validate] [--benchmark]` | Developer-only original-source structural evidence and bounded production comparison |

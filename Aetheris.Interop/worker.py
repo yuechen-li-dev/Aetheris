@@ -74,10 +74,11 @@ def shape(spec):
     raise ValueError(f"Unknown shape {kind}")
 
 
-def properties(obj):
+def properties(obj, tight=False):
     if obj.isNull() or not obj.Vertexes:
         return {"empty": True}
-    box = obj.BoundBox
+    # OCCT's ordinary box may overestimate extrema of trimmed curved faces.
+    box = obj.optimalBoundingBox(False, False) if tight else obj.BoundBox
     return dict(empty=False, valid=obj.isValid(), closed=obj.isClosed(),
                 solids=len(obj.Solids), shells=len(obj.Shells), faces=len(obj.Faces),
                 edges=len(obj.Edges), vertices=len(obj.Vertexes), area=obj.Area,
@@ -294,7 +295,7 @@ def execute(request):
     a = shape(request["a"])
 
     def report(obj):
-        stats = properties(obj)
+        stats = properties(obj, request.get("tightBounds", False))
         if request.get("ringCut"):
             stats.update(measure_ring_cut(obj))
             # Each regular face here is a disk with Wires - 1 holes.

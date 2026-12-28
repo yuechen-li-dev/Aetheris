@@ -439,7 +439,12 @@ public static class GearAuthoring
             var a = from + (to - from) * index / spans; var b = from + (to - from) * (index + 1) / spans; var dt = b - a;
             var p0 = InvolutePoint(baseRadius, a, rotation, mirror); var p3 = InvolutePoint(baseRadius, b, rotation, mirror);
             var d0 = InvoluteDerivative(baseRadius, a, rotation, mirror); var d1 = InvoluteDerivative(baseRadius, b, rotation, mirror);
-            var curve = new LineArcCubicBezier2D(p0, Add(p0, Scale(d0, dt / 3d)), Add(p3, Scale(d1, -dt / 3d)), p3); result.Add(curve);
+            // At the base circle the roll derivative vanishes. Coincident end poles
+            // make a singular extrusion in some STEP readers. Use the limiting radial
+            // tangent, moving the cubic by at most 4/9 of this handle length.
+            var handle = a == 0 ? Scale(p0, Math.Min(0.0001, Distance(p0, p3) * 0.001) / baseRadius)
+                : Scale(d0, dt / 3d);
+            var curve = new LineArcCubicBezier2D(p0, Add(p0, handle), Add(p3, Scale(d1, -dt / 3d)), p3); result.Add(curve);
             for (var sample = 1; sample < 8; sample++)
             {
                 var u = sample / 8d; var exact = InvolutePoint(baseRadius, a + dt * u, rotation, mirror); var approx = Bezier(curve, u);

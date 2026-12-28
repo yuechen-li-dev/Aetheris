@@ -22,6 +22,14 @@ public sealed class GearLibraryX0Tests
         Assert.Equal(96, first.Value.Gear.Gears[0].InvoluteSpanCount);
         Assert.True(first.Value.Gear.Gears[0].MaximumInvoluteApproximationError < .002d);
         Assert.Contains("B_SPLINE_CURVE_WITH_KNOTS", first.Value.StepText, StringComparison.Ordinal);
+        var spans = GearAuthoring.ExternalInvoluteProfile(gear, out _, out _)
+            .OfType<Materializer.LineArcCubicBezier2D>().ToArray();
+        Assert.Equal(96, spans.Length);
+        Assert.All(spans, span =>
+        {
+            Assert.NotEqual(span.Start, span.Control1);
+            Assert.NotEqual(span.End, span.Control2);
+        });
     }
 
     [Theory]

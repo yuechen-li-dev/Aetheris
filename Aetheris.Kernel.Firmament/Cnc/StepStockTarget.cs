@@ -7,7 +7,7 @@ namespace Aetheris.Kernel.Firmament.Cnc;
 /// +Z height fields admit vertical sides, a flat underside and planar or countersunk roof patches.</summary>
 internal static class StepStockTarget
 {
-    internal static double[] Read(RemovalReport report, int nx, int ny, double pitch)
+    internal static double[] Read(RemovalReport report, int nx, int ny, double pitch, double firstRowOffset = .5)
     {
         const double eps = 1e-7;
         var body = report.FinalBody ?? throw new InvalidDataException("Compile the job from source to recover its final STEP boundary.");
@@ -75,7 +75,7 @@ internal static class StepStockTarget
                 var row = rows[j];
                 row.Sort();
                 if (row.Count%2 != 0) throw new InvalidDataException($"Open STEP trim on face {face.Id.Value} at row {j}.");
-                var y = (j+0.5)*pitch-blank.Depth/2;
+                var y = (j+firstRowOffset)*pitch-blank.Depth/2;
                 for (int k=0;k<row.Count;k+=2)
                 {
                     int Column(double x) => Math.Clamp((int)Math.Ceiling((x+blank.Width/2)/pitch-0.5),0,nx);
@@ -102,7 +102,7 @@ internal static class StepStockTarget
             if (b.Y-a.Y < 1e-12) return;
             for (int j=0;j<ny;j++)
             {
-                double y = (j+0.5)*pitch-blank.Depth/2;
+                double y = (j+firstRowOffset)*pitch-blank.Depth/2;
                 if (y < a.Y || y >= b.Y) continue;
                 rows[j].Add(center is { } c ? c.X+Math.CopySign(Math.Sqrt(Math.Max(0,r*r-(y-c.Y)*(y-c.Y))),r)
                     : a.X+(y-a.Y)*(b.X-a.X)/(b.Y-a.Y));

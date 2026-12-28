@@ -2494,7 +2494,8 @@ public sealed record VolumeAnalysisResult(
         }
 
         var axisOriginCoord = (cylinder.Origin - Point3D.Origin).Dot(frame.Normal);
-        var center3D = cylinder.Origin + (cylinder.Axis.ToVector() * (frame.Offset - axisOriginCoord));
+        var center3D = cylinder.Origin + cylinder.Axis.ToVector() *
+            ((frame.Offset-axisOriginCoord)/cylinder.Axis.ToVector().Dot(frame.Normal));
         var center = ProjectPoint(frame, center3D);
         // A cylindrical B-rep face may be angularly trimmed by vertical seam edges.
         // The old extractor emitted its entire support circle for every such face,
@@ -2503,6 +2504,7 @@ public sealed record VolumeAnalysisResult(
         if (angles.Count == 2)
         {
             var circularBoundarySweeps = new List<double>();
+            Point2D? halfWitness=null;
             foreach (var edgeId in body.GetEdges(face.Id))
             {
                 if (!body.Bindings.TryGetEdgeBinding(edgeId, out var edgeBinding)
@@ -2512,6 +2514,8 @@ public sealed record VolumeAnalysisResult(
                     continue;
                 var candidate = edgeTrim.End - edgeTrim.Start;
                 if (candidate < 2d * Math.PI - 1e-9d) circularBoundarySweeps.Add(candidate);
+                if (Math.Abs(candidate-Math.PI)<1e-8)
+                    halfWitness=ProjectPoint(frame,edgeCurve.Circle3.Value.Evaluate((edgeTrim.Start+edgeTrim.End)/2));
             }
             // Sorted atan2 endpoints can enclose the major arc when the trim crosses ±π.
             // Match the actual circular boundary span, falling back to the shorter arc.
@@ -2519,6 +2523,13 @@ public sealed record VolumeAnalysisResult(
             var wrapped = Math.Tau - direct;
             var boundedSweep = circularBoundarySweeps.DefaultIfEmpty(Math.Min(direct, wrapped)).Max();
             var wraps = Math.Abs(wrapped - boundedSweep) + 1e-9 < Math.Abs(direct - boundedSweep);
+            // Complementary half cylinders share endpoints and sweep. Their rim
+            // midpoints distinguish the two halves even across the atan2 cut.
+            if (Math.Abs(direct-Math.PI)<1e-8 && halfWitness is { } witness)
+            {
+                var angle=Math.Atan2(witness.V-center.V,witness.U-center.U);
+                wraps=Math.Cos(angle-(angles[0]+angles[1])/2)<0;
+            }
             var startAngle = wraps ? angles[1] : angles[0];
             var sweep = wraps ? wrapped : direct;
             var start = new Point2D(center.U + cylinder.Radius * Math.Cos(startAngle), center.V + cylinder.Radius * Math.Sin(startAngle));
@@ -2533,13 +2544,27 @@ public sealed record VolumeAnalysisResult(
         }
         if (angles.Count > 2) notes.Add($"UnsupportedSectionCurve:cylinder-trim-ambiguous:face={face.Id.Value}:angularVertices={angles.Count}");
         var fullStart = new Point2D(center.U + cylinder.Radius, center.V);
-        return [RawSectionSegment.Arc(fullStart, fullStart, center, cylinder.Radius, "ccw", 2d * double.Pi) with { SourceFace = face.Id.Value, SurfaceFamily = "Cylinder", SourceEntity = $"ADVANCED_FACE:{face.Id.Value}", MaterialSideEvidence = "full-circle:face-boundary" }];
+        bool bore=body.Bindings.TryGetFaceBinding(face.Id,out var rim) && !rim.Orientation.IsAlignedWithSurface;
+        return [RawSectionSegment.Arc(fullStart,fullStart,center,cylinder.Radius,bore?"cw":"ccw",bore?-Math.Tau:Math.Tau)
+            with { SourceFace=face.Id.Value, SurfaceFamily="Cylinder", SourceEntity=$"ADVANCED_FACE:{face.Id.Value}",
+                MaterialSideEvidence=$"canonicalFaceAligned={!bore}" }];
     }
 
     private static IReadOnlyList<RawSectionSegment> BuildConeFaceSectionSegments(BrepBody body, Face face, ConeSurface cone, SectionFrame frame, double epsilon, ICollection<string> notes)
     {
         var axisDot = Math.Abs(cone.Axis.ToVector().Dot(frame.Normal));
         if (axisDot < 1d - epsilon * 8d) { notes.Add($"UnsupportedSectionCurve:face={face.Id.Value}:surface=Cone:plane-not-normal-to-axis"); return []; }
+        // Bound the support cone by its finite trim before emitting a closed
+        // section. A remote chamfer must not introduce a phantom full circle.
+        var edges=body.GetEdges(face.Id).ToArray();
+        if (edges.All(e=>body.TryGetEdgeCurveGeometry(e,out var c) &&
+                (c?.Line3!=null || c?.Circle3 is { } ring && Math.Abs(ring.Normal.ToVector().Dot(frame.Normal))>1-1e-12)))
+        {
+            var heights=edges.SelectMany(e=>body.GetVertices(e)).Select(v=>body.TryGetVertexPoint(v,out var p)
+                ? (p-Point3D.Origin).Dot(frame.Normal) : double.NaN).ToArray();
+            if (heights.Length>0 && heights.All(double.IsFinite) &&
+                (frame.Offset<heights.Min()-epsilon || frame.Offset>heights.Max()+epsilon)) return [];
+        }
         var v = (frame.Offset - (cone.Apex - Point3D.Origin).Dot(frame.Normal)) / (cone.Axis.ToVector().Dot(frame.Normal));
         var radius = Math.Abs(v * Math.Tan(cone.SemiAngleRadians));
         if (radius <= epsilon) { notes.Add($"DegenerateLoop:cone-apex-section:face={face.Id.Value}"); return []; }
@@ -2671,7 +2696,7 @@ public sealed record VolumeAnalysisResult(
         var center = segment.Center ?? throw new InvalidOperationException("Full circle is missing a center.");
         var radius = segment.Radius ?? throw new InvalidOperationException("Full circle is missing a radius.");
         var role = segment.MaterialSideEvidence?.Contains("False", StringComparison.Ordinal) == true ? "Inner" : "Outer";
-        return new(id, true, "ccw", new BoundingBox2D(new(center.U - radius, center.V - radius), new(center.U + radius, center.V + radius)), [ToSectionSegment(segment)], role);
+        return new(id, true, segment.Direction ?? "ccw", new BoundingBox2D(new(center.U - radius, center.V - radius), new(center.U + radius, center.V + radius)), [ToSectionSegment(segment)], role);
     }
 
     private static BoundingBox2D? ComputeBoundingBox2D(IReadOnlyList<Point2D> points)
@@ -3386,7 +3411,7 @@ public sealed record VolumeAnalysisResult(
             && double.Abs(Start.U - End.U) <= 1e-9d
             && double.Abs(Start.V - End.V) <= 1e-9d
             && SweepRadians.HasValue
-            && SweepRadians.Value >= (2d * double.Pi) - 1e-9d;
+            && double.Abs(SweepRadians.Value) >= (2d * double.Pi) - 1e-9d;
 
         public static RawSectionSegment Line(Point2D start, Point2D end) =>
             new(RawSectionSegmentKind.Line, start, end, null, null, null, null, null);

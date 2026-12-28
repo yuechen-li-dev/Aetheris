@@ -82,6 +82,34 @@ Open `vise-check/review.html` and scrub the setup replay. The fixed jaw is on +Y
 
 These are open stepped jaw solids for review. Mounting holes, fasteners, clamping forces, distortion, the rest of the machine and travel outside programmed moves require separate checks. The post cuts the plate. It does not machine the jaws.
 
+## Match jaws to a profiled part
+
+Use `cnc-jaws` when the part **already has its outside contour**. Orient it with its underside on an XY plane and gripping lands facing ±Y. Begin with the [offset rounded plate](../../../fixtures/Canonical/CNC/contour-stock.firmament).
+
+```sh
+aetheris build fixtures/Canonical/CNC/contour-stock.firmament --output artifacts/local/grip.step
+aetheris cnc-jaws artifacts/local/grip.step --shop fixtures/Canonical/CNC/shop.firmament --profile Production --output artifacts/local/grip
+```
+
+Open `fit.svg`. Gold marks the nominal contacts. The light blue shelves sit below the part. The dark blue walls follow exposed convex shoulders and run out tangentially to clear the rest. The CLI needs one connected, constant section of straight and circular walls. Small inward edge breaks can shorten the contact height. An interrupted land, insufficient seat beside a hole or a cutter as large as an inside radius calls for a different orientation, tool or fixture.
+
+Check `jaws.json` before accepting the layout. It records the input hashes, contact faces, grip heights and placements. Both jaw models use the bottom center of their own blank as origin. Rotate by the reported angle about Z, then translate. A drawing can look snug even when the part can turn. Check `pair.constrainedXYTheta` for first-order restraint in the plane, with friction ignored. If false, try a separate stop by adding `--stop-diameter 3` for a 3 mm pin after the output folder, using a fresh folder. The red tip, if generated, is in part coordinates. Design its mount separately. The result covers nominal geometry only. Check seating, insertion, clamp load, hardware and tolerances independently.
+
+### Review the jaw cuts
+
+Each jaw has an editable Firmament model and a separate CNC job that references it. These jobs assume **individual, pre-sized blanks** held by existing straight step jaws in an independent vise. Use the shop finish tool and its declared material. Work zero is at the center of the blank top. Check the generated material, cutter data and machine limits against your setup.
+
+```sh
+aetheris lock artifacts/local/grip/FixedJaw-cam/review.firmament
+aetheris build artifacts/local/grip/FixedJaw-cam/review.firmament --post linuxcnc --output artifacts/local/grip/fixed-review
+aetheris lock artifacts/local/grip/MovingJaw-cam/review.firmament
+aetheris build artifacts/local/grip/MovingJaw-cam/review.firmament --post linuxcnc --output artifacts/local/grip/moving-review
+```
+
+Review each `review.html`, including the holding vise and approaches. The cut opens toward local −Y. Each pass starts outside stock and follows a compensated chain of tangent lines and arcs. The stock check compares the swept result to the compiled jaw STEP. Files named `FixedJaw.step` and `MovingJaw.step` **inside a machining review** describe the holding fixture. The contour jaws are in the top-level folder.
+
+The fit drawing and report describe the generated revision. Editing a jaw requires another fit check as well as a lock update and machining replay. These jobs do not model cutting an installed, preloaded pair or machining mounting holes. Software review alone cannot qualify a physical setup.
+
 ## Turn a drilled plate over
 
 Use `--flip` with the mixed-hole STEP above to generate two registered vise setups. The draft assumes finished X and Y dimensions, 2 mm of stock above the part and 1 mm below it. Both setups use local +Z access. Choose an asymmetric pattern with a recessed through hole you can identify from the back.

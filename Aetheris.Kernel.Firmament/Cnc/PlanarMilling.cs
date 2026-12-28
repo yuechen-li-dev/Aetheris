@@ -62,6 +62,8 @@ internal static class PlanarMilling
                 regions.Any(rs => rs[0].Path != regions[0][0].Path))
                 throw new InvalidDataException("Use one isolated region with an unchanged outline through its depth.");
             var region = regions[0][0];
+            if(island && region.Region.Holes.Count==0)
+                return OpenShoulder.Plan(feature,region,setup,report.Blank,top,floor);
             var area = MillArea.Read(region, island, report.Blank, setup.Origin);
             var rough = island ? setup.IslandRoughing ?? setup.Roughing : setup.Roughing;
             var bulkFloor = island ? setup.IslandFloor : null;

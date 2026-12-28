@@ -22,6 +22,73 @@ public sealed class CncAutomaticSetupTests : CncControllerFixture
         return dir;
     }
 
+    [Fact]
+    public void RoundShouldersCompileAndPostBothHandedBlanksFromTheEditableModels()
+    {
+        var dir=ReviewFolder();
+        var asset=Path.Combine(dir,"input.step");
+        var shop=Path.Combine(dir,"shop.firmament");
+        var output=Path.Combine(dir,"pair");
+        string Stock(int r)=>ExportPlate(Design("CNC/contour-stock").Replace("radius: 4mm",$"radius: {r}mm"));
+        JsonElement Generate(int expected)=>Run(expected,"cnc-jaws",asset,"--shop",shop,"--profile","Production","--output",output);
+        File.WriteAllText(asset,Stock(2));
+        Assert.Contains("smaller",Generate(1).GetProperty("message").GetString());
+        Assert.False(Directory.Exists(output));
+        File.WriteAllText(asset,Stock(4));
+        File.WriteAllText(shop,Design("CNC/shop").Replace("jawWidth: 80mm","jawWidth: 60mm"));
+        Assert.Contains("wider",Generate(1).GetProperty("message").GetString());
+        File.WriteAllText(shop,Design("CNC/shop"));
+        File.WriteAllText(asset,ExportPlate(Design("CNC/contour-stock").Replace("[3mm, 2mm]; diameter","[3mm, 16mm]; diameter")));
+        Assert.Contains("bore",Generate(1).GetProperty("message").GetString());
+        File.WriteAllText(asset,Stock(4));
+        var pair=Generate(0).GetProperty("report").GetProperty("pair");
+        Assert.True(pair.GetProperty("jawsAloneConstrainXYTheta").GetBoolean());
+        Assert.Equal(64,pair.GetProperty("opening").GetDouble(),6);
+        var drawing=System.Xml.Linq.XDocument.Load(Path.Combine(output,"fit.svg"));
+        Assert.Equal(5,drawing.Descendants().Count(e=>e.Name.LocalName=="path"));
+        Assert.True(pair.GetProperty("cirChecks").GetInt32()>0);
+        Assert.Contains("new output",Generate(1).GetProperty("message").GetString());
+        foreach(string side in new[]{"fixed","moving"})
+        {
+            var jaw=pair.GetProperty(side);
+            Assert.Equal(4*(56+2*Math.PI),jaw.GetProperty("contactArea").GetDouble(),6);
+            var name=jaw.GetProperty("name").GetString()!;
+            var part=Path.Combine(output,name+".firmament");
+            Assert.Equal(ExportPlate(File.ReadAllText(part)),File.ReadAllText(Path.Combine(output,name+".step")).ReplaceLineEndings("\n"));
+            var job=Path.Combine(output,name+"-cam","review.firmament");
+            Run(0,"lock",job);
+            var post=Path.Combine(output,name+"-cam","post");
+            Run(0,"build",job,"--post","linuxcnc","--output",post);
+            using var result=JsonDocument.Parse(File.ReadAllText(Path.Combine(post,"job.json")));
+            Assert.True(result.RootElement.GetProperty("verification").GetProperty("verified").GetBoolean());
+            Assert.True(result.RootElement.GetProperty("controller").GetProperty("events").GetInt32()>0);
+        }
+    }
+
+    [Fact]
+    public void OpposedArcsOnOnePivotNeedASeparateRotationalStop()
+    {
+        // Synthetic hook. The upper flat can push but cannot pull.
+        var section=new GripSection([
+            new(new(new(-17,0),new(1,0)),1),
+            new(new(new(1,0),new(9,8),new(9,0),Math.PI*1.5),2),
+            new(new(new(9,8),new(-14,8)),3),
+            new(new(new(-14,8),new(-17,5),new(-14,5),Math.PI/2),4),
+            new(new(new(-17,5),new(-17,0)),5)],
+            [[new(new(11.5,0),new(11.5,0),new(9,0),-Math.Tau)]]);
+        ContourJawPair Plan(double? pin)=>ContourJaws.Plan(section,0,6,0,6,Design("CNC/shop"),"Production",pin);
+        var loose=Plan(null);
+        Assert.False(loose.ConstrainedXYTheta);
+        Assert.Equal(5,loose.Moving.Seat,6);
+        var located=Plan(2);
+        Assert.False(located.JawsAloneConstrainXYTheta);
+        Assert.True(located.ConstrainedXYTheta);
+        Assert.Equal(1,located.Stop!.Face);
+        Assert.Equal(-1,located.Stop.Center.Y,6);
+        Assert.NotEmpty(ExportPlate(located.Stop.Source));
+        Assert.Contains("smaller",Assert.Throws<InvalidDataException>(()=>Plan(9)).Message);
+    }
+
     private static string Pinned(string text)
     {
         var hash = System.Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));

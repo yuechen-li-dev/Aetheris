@@ -63,15 +63,16 @@ function showPaths(s){
   $('stages').replaceChildren();$('key').replaceChildren();
   for(const [label,color] of [['Target','#ebaa55'],['Prior cut','#738b96'],['Swept disk','#98dfcb'],['Centerline','#18675f'],['Contour','#183f94'],['Entry / link','#ce4571'],['Clearance','#6685df'],['Cutter','#f87348']])
     add($('key'),'span',label).prepend(Object.assign(document.createElement('i'),{style:'background:'+color}));
+  const anyStage=planar.some(p=>p.stages.length);
   for(const [key,label] of [['Rough','Rough'],['BulkFloor','Clear floor'],['Wall','Finish walls'],['Floor','Finish floor']]){
-    if(key==='BulkFloor'&&!planar.some(p=>p.stages.some(t=>t.kind===key)))continue;
+    if(!planar.some(p=>p.stages.some(t=>t.kind===key))&&(anyStage||key!=='Rough'))continue;
     const button=add($('stages'),'button',label);
     button.onclick=()=>{
       stop();progress.value=1000;draws=[];charts.replaceChildren();
       for(const b of $('stages').children)b.setAttribute('aria-pressed',b===button);
       let missed=0,samples=0;
       for(const path of [...planar].sort((a,b)=>a.kind===b.kind?0:a.kind==='Pocket'?-1:1)){
-        if(key==='BulkFloor'&&!path.stages.some(t=>t.kind===key))continue;
+        if(path.stages.length&&!path.stages.some(t=>t.kind===key))continue;
         const article=add(charts,'article');
         if(path.kind==='Island')article.className='island';
         const row=add(article,'div');row.className='row';add(row,'b',path.feature+' · '+path.kind);
@@ -83,10 +84,12 @@ function showPaths(s){
         levels.onchange=()=>{stop();progress.value=0;seek()};
         missed+=stage.check.missedSamples;samples+=stage.check.interiorSamples;
         drawPath(article,path,stage,s.origin,levels,s.clearanceZ);
-        add(article,'p','Ø'+fmt(stage.diameter)+' · Path R'+fmt(stage.pathRadius)+' · Wall '+fmt(stage.check.wallClearance)+' mm');
+        add(article,'p','Ø'+fmt(stage.diameter)+' · '+(stage.pathRadius>0
+          ? 'Path R'+fmt(stage.pathRadius)+' · Wall '+fmt(stage.check.wallClearance)+' mm'
+          : stage.check.method));
         add(article,'p',(stage.restOnly?'Rest contour':'All levels')+' · '+fmt(stage.cuttingLength)+' mm XY · '+fmt(stage.travelLength)+' mm total').className='metrics';
       }
-      $('pathNote').textContent=(samples?fmt(missed)+' misses in '+fmt(samples)+' sampled points. ':'Wall pass only. ')+
+      $('pathNote').textContent=(samples?fmt(missed)+' misses in '+fmt(samples)+' sampled points. ':'')+
         'Each card replays one level by travel distance. The line shows work Z. '+
         (key==='Rough'?'Bars show removed volume per mm of feed. Red ticks mark feed with no sampled removal. ':'')+
         'Stock is nominal at level end. Facing, drilling, outside profiling and fixtures are excluded.';
@@ -104,14 +107,26 @@ function drawPath(card,path,stage,origin,levels,clearance){
   const svg=node(card,'svg',{'aria-label':path.feature+' compensated paths',role:'img'});
   const g=node(svg,'g',{transform:'scale(1 -1)'});
   const region=node(g,'path',{d:path.targetPath,transform:'translate('+(-origin[0])+' '+(-origin[1])+')',fill:'#ebaa55','fill-rule':'evenodd'});
+  // Approach moves can start well outside an open cut. Fit the whole
+  // centerline envelope plus a cutter radius, not only the removal loop.
   const box=region.getBBox(),pad=stage.diameter*1.25+1;
-  svg.dataset.fit=[box.x-origin[0]-pad,origin[1]-box.y-box.height-pad,box.width+2*pad,box.height+2*pad].join(' ');
+  let x0=box.x-origin[0],y0=box.y-origin[1],x1=x0+box.width,y1=y0+box.height;
+  for(const chain of stage.chains){
+    for(const p of [chain[0].start,chain.at(-1).end]){
+      x0=Math.min(x0,p.x);x1=Math.max(x1,p.x);y0=Math.min(y0,p.y);y1=Math.max(y1,p.y);
+    }
+  }
+  svg.dataset.fit=[x0-pad,-y1-pad,x1-x0+2*pad,y1-y0+2*pad].join(' ');
   // Place the lens between the actual corner centerline and the design wall.
   const arc=stage.chains.at(-1).find(m=>m.center);
-  const angle=Math.atan2(arc.start.y-arc.center.y,arc.start.x-arc.center.x)+arc.sweep/2;
-  const distance=stage.pathRadius+(path.kind==='Island'?-1:1)*stage.offset/2;
-  const x=arc.center.x+Math.cos(angle)*distance,y=arc.center.y+Math.sin(angle)*distance;
-  svg.dataset.detail=[x-pad,-y-pad,2*pad,2*pad].join(' ');
+  svg.dataset.detail=svg.dataset.fit;
+  if(arc){
+    const angle=Math.atan2(arc.start.y-arc.center.y,arc.start.x-arc.center.x)+arc.sweep/2;
+    const distance=Math.hypot(arc.start.x-arc.center.x,arc.start.y-arc.center.y)
+      +(stage.pathRadius===0||path.kind==='Pocket'?1:-1)*stage.offset/2;
+    const x=arc.center.x+Math.cos(angle)*distance,y=arc.center.y+Math.sin(angle)*distance;
+    svg.dataset.detail=[x-pad,-y-pad,2*pad,2*pad].join(' ');
+  }
   svg.setAttribute('viewBox',zoom.getAttribute('aria-pressed')==='true'?svg.dataset.detail:svg.dataset.fit);
   const group=node(g,'g',{fill:'none','stroke-linecap':'round','stroke-linejoin':'round'});
   const lines=node(g,'g',{fill:'none','stroke-linecap':'round','stroke-linejoin':'round'});
@@ -169,7 +184,8 @@ function drawPath(card,path,stage,origin,levels,clearance){
       });
       for(const span of record.air)node(signal,'rect',{x:512*span.from/record.feedLength,y:37,width:Math.max(1.6,512*(span.to-span.from)/record.feedLength),height:5,fill:'#ff745b'});
     }
-    stock.textContent='After Z '+fmt(z)+' · '+fmt(balance.remainingVolume)+' mm³ left';
+    stock.textContent='After Z '+fmt(z)+' · '+(balance?fmt(balance.remainingVolume)+' mm³ left':
+      'No per-level stock estimate. See final STEP verification.');
     const links=stage.links.filter(m=>m.level===index);
     for(let i=0;i<=chains.length;i++){
       for(const link of links.filter(m=>m.beforeChain===i)){

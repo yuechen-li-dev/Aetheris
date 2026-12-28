@@ -184,6 +184,7 @@ internal sealed partial class SweptStock
         double minVolume=0,maxVolume=0;
         double bottomAllowance = targetReport.Blank.Bottom-blank.Bottom;
         int unresolved=-1;
+        double[]? frontEdge=null, backEdge=null;
         for (int j=0;j<ny;j++)
         for (int i=0;i<nx;i++)
         {
@@ -200,7 +201,23 @@ internal sealed partial class SweptStock
             }
             if (heights[k] < min-Epsilon) Witness("cnc-gouge","Cut below the protected STEP surface.",k,i,j);
             if (heights[k] > max+Epsilon) Witness("cnc-residual","Material remains above the STEP surface.",k,i,j);
-            if (unresolved < 0 && (low[k] < min-Epsilon || high[k] > max+Epsilon)) unresolved=k;
+            if (unresolved >= 0 || low[k] >= min-Epsilon && high[k] <= max+Epsilon) continue;
+            // A shallow runout can cross the edge cell between its center and
+            // the blank edge. There is no neighboring row outside stock. Sample
+            // the STEP in the same three columns, only for the interval test.
+            // The center gouge/residual checks above remain unchanged.
+            if (j==0 || j==ny-1)
+            {
+                var edge = j==0
+                    ? (frontEdge ??= StepStockTarget.Read(targetReport,nx,1,Pitch,1.0/16))
+                    : (backEdge ??= StepStockTarget.Read(targetReport,nx,1,Pitch,ny-1.0/16));
+                for(int u=Math.Max(0,i-1);u<=Math.Min(i+1,nx-1);u++)
+                {
+                    min=Math.Min(min,edge[u]);
+                    max=Math.Max(max,edge[u]);
+                }
+            }
+            if (low[k] < min-Epsilon || high[k] > max+Epsilon) unresolved=k;
         }
         var required = blank.Volume-report.StepVolume;
         if (required < minVolume-Epsilon || required > maxVolume+Epsilon)

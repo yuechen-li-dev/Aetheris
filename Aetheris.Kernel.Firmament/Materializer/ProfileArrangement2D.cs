@@ -836,11 +836,14 @@ public static class ProfileArrangementBuilder
     private static string UndirectedGeometryKey(LineArcProfileCurve2D curve)
     {
         var (a, b) = Ends(curve); var ka = VertexKey(a); var kb = VertexKey(b);
-        if (string.CompareOrdinal(ka, kb) > 0) (ka, kb) = (kb, ka);
+        var reversed=string.CompareOrdinal(ka,kb)>0;
+        if (reversed) (ka, kb) = (kb, ka);
         return curve switch
         {
             LineArcLineSegment2D => $"L:{ka}:{kb}",
-            LineArcCircularArc2D arc => $"A:{VertexKey(arc.Center)}:{Math.Round(arc.Radius / Tol):F0}:{ka}:{kb}",
+            // Two complementary spans can share both endpoints and the support
+            // circle. Preserve the side of the chord under traversal reversal.
+            LineArcCircularArc2D arc => $"A:{VertexKey(arc.Center)}:{Math.Round(arc.Radius / Tol):F0}:{ka}:{kb}:{(reversed?-1:1)*Math.Sign(arc.SweepAngleRadians)}",
             LineArcCubicBezier2D cubic => $"B:{ka}:{kb}:{(string.CompareOrdinal(VertexKey(cubic.Start),VertexKey(cubic.End))<=0 ? VertexKey(cubic.Control1)+":"+VertexKey(cubic.Control2) : VertexKey(cubic.Control2)+":"+VertexKey(cubic.Control1))}",
             _ => throw new NotSupportedException()
         };

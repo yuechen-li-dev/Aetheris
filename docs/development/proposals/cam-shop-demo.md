@@ -17,6 +17,18 @@ material, datum or process approval.
 | M18 · Shop selection | Change the named ShopFloor instance and regenerate. | Keep the STEP identical. Compare different verified programs and refuse unavailable tools. |
 | M19 · Section recognition | Open a supplier plate with a pocket, boss, slot and blind bore. | Identify complete cap and deck loops, check motion against the import, and refuse interrupted features. |
 
+## Contour jaws and manufacturing
+
+| Step | Demonstration | Gate |
+| --- | --- | --- |
+| M20 | Fit a rounded plate and a supplier pawl. | Generate editable jaw solids, measure contact and clearance, distinguish planar restraint from a fit that lets the part turn. |
+| M21 | Cut the jaw blanks. | Derive the paths from the jaw models, verify against STEP and cross-check both programs. Independently held blanks first. Mounted-pair machining needs a modeled preload spacer, fasteners and carrier clearance. |
+| M22 | Register the profiled work in the second setup. | Check actual transferred stock against the seats, stop and walls before replaying cuts. |
+| M23 | Reuse a fixture after a revision. | Distinguish keep, recut and replace by comparing actual contact, remaining wall and access. |
+| M24 | Review the complete job in Helios. | Present part and jaw machining separately, show contact and relief, and explain any missing locator or setup checks. |
+
+See the [jaw experiment](../reports/2026-12/contour-jaws.md) for the scope of the first two steps.
+
 ## M13 acceptance
 
 The [STEP plate report](../reports/2026-12/cam-step-plate-m13.md) records the

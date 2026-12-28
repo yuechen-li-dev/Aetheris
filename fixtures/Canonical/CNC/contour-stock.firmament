@@ -1,0 +1,9 @@
+// Offset workpiece for soft jaw planning. Preserve its supplier coordinate frame.
+Model GripPlate {
+  units: mm
+  Profile plan = RoundedRect2 { center: [3mm, 2mm]; size: [64mm, 36mm]; radius: 4mm }
+  Compose blank {
+    Base body { profile: plan; from: -3mm; to: 7mm; role: Stock }
+    Hole<Shaft> mount { on: +Z; center: [3mm, 2mm]; diameter: 6mm; end: ThroughAll }
+  }
+}

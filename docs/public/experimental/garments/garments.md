@@ -2,6 +2,9 @@
 
 > **Experimental.** Garment work is research, not part of the supported product. Its APIs, syntax and results may change or be withdrawn. See [experimental modules](../README.md).
 
+To put a garment on a body, start with [fitting a garment](fit.md). The pages about armholes, meshing, splines, surfaces and
+temporary fitting describe experiments with the earlier solver.
+
 Temporary construction guides can now be bound to named panel boundaries with
 an explicit release schedule. See [Concept fitting](temporary-fitting.md)
 for syntax, unsupported settling checks and the Anatolia experiment.

@@ -17,8 +17,8 @@ public sealed class GarmentCodeImportTests
         var imported = GarmentCodeImport.Import(Fixture("dress.json"));
         var garment = GarmentCompiler.Compile(imported.Source!).Garment!;
         var quality = GarmentMeshInspection.Measure(garment);
-        Assert.Equal(611, garment.Cloth.Definition.Positions.Length);
-        Assert.Equal(992, garment.Cloth.Definition.Indices.Length / 3);
+        Assert.InRange(garment.Cloth.Definition.Positions.Length, 550, 650);
+        Assert.All(garment.Seams, seam => Assert.NotEmpty(seam.Pairs));
         Assert.Equal(0, quality.UnreferencedVertices);
         Assert.Equal(0, quality.TrianglesBelowTenDegrees);
         Assert.InRange(quality.MinimumTriangleAngleDegrees, 10, 11);

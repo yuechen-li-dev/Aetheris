@@ -10,6 +10,31 @@ namespace Aetheris.Kernel.Firmament.Garment;
 
 public static class GarmentExport
 {
+    /// <summary>A fitted garment as one sheet, Z up in metres, grouped by panel. Texture coordinates are the flat
+    /// cut in metres, so a woven texture runs along the real grain at its real size.</summary>
+    public static string Obj(GarmentFit fit)
+    {
+        var text = new StringBuilder("# Aetheris fitted garment, metres, Z up\n");
+        foreach (var p in fit.Positions)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"v {p.X:0.000000} {p.Y:0.000000} {p.Z:0.000000}\n");
+        }
+        foreach (var at in fit.Garment.Cloth.Definition.Coordinates)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"vt {at.X:0.000000} {at.Y:0.000000}\n");
+        }
+        var cut = fit.Garment.Cloth.Definition.Indices;
+        for (int t = 0; t < fit.Mesh.Triangles.Count; t += 3)
+        {
+            if (t == 0 || fit.PanelOfTriangle[t / 3] != fit.PanelOfTriangle[t / 3 - 1])
+            {
+                text.Append("g ").Append(fit.Garment.Panels[fit.PanelOfTriangle[t / 3]].Name).Append('\n');
+            }
+            text.Append(CultureInfo.InvariantCulture, $"f {fit.Mesh.Triangles[t] + 1}/{cut[t] + 1} {fit.Mesh.Triangles[t + 1] + 1}/{cut[t + 1] + 1} {fit.Mesh.Triangles[t + 2] + 1}/{cut[t + 2] + 1}\n");
+        }
+        return text.ToString();
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,

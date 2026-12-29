@@ -1,0 +1,43 @@
+schema Garment
+Pose fitting { figure: Anatolia; from: TPose; }
+Pose wearing { figure: Anatolia; from: APose; }
+PoseTransition lowerArms { from: fitting; to: wearing; duration: 1.2s; easing: SmoothStep; }
+
+// A full-circle skirt: two half rings, joined at the sides. Nothing holds it up but its own waist seam.
+Concept Struct body {
+  FigureFit fit { figure: Anatolia; pose: Rest; chestHeight: 1145mm; hipHeight: 960mm; }
+}
+
+Feature HalfRing(waist: Length, length: Length = 520mm) -> Profile {
+  let inner: Length = waist / 6.283185307179586;
+  let outer: Length = inner + length;
+  Point2 centre { position: [0mm, 0mm] }
+  Point2 waistRight { position: [inner, 0mm] }
+  Point2 waistLeft { position: [-inner, 0mm] }
+  Point2 hemLeft { position: [-outer, 0mm] }
+  Point2 hemRight { position: [outer, 0mm] }
+  Circle2 waistLine { center: centre; radius: inner; }
+  Circle2 hemLine { center: centre; radius: outer; }
+  Line2 rightSide { from: hemRight; to: waistRight }
+  Line2 leftSide { from: waistLeft; to: hemLeft }
+  return Profile {
+    Loop Outer {
+      Segment Left { trace: leftSide; from: waistLeft; to: hemLeft }
+      Segment Hem { trace: hemLine; from: hemLeft; to: hemRight; sweep: CounterClockwise }
+      Segment Right { trace: rightSide; from: hemRight; to: waistRight }
+      Segment Waist { trace: waistLine; from: waistRight; to: waistLeft; sweep: Clockwise }
+    }
+  }
+}
+Feature half = HalfRing(waist: body.fit.chestCircumference * 1.03);
+
+Garment CircleSkirt {
+  meshSize: 15mm;
+  Fabric cotton { kind: Cotton; }
+  Panel front { profile: half; origin: Point3(0mm, body.fit.frontY + 30mm, 1145mm + body.fit.chestCircumference * 0.12); u: [1, 0, 0]; v: [0, 0, 1]; grain: [0, 1]; }
+  Panel back { profile: half; origin: Point3(0mm, body.fit.backY - 30mm, 1145mm + body.fit.chestCircumference * 0.12); u: [-1, 0, 0]; v: [0, 0, 1]; grain: [0, 1]; }
+  Interface<Stitch> right { a: front.edges.Right; b: back.edges.Left; orientation: Reversed; }
+  Interface<Stitch> left { a: front.edges.Left; b: back.edges.Right; orientation: Reversed; }
+  Stay waist { edges: [front.edges.Waist, back.edges.Waist]; }
+  Drape { figure: Anatolia; pose: fitting; transition: lowerArms; clearance: 3mm; }
+}

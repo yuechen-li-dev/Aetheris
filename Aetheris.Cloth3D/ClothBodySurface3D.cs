@@ -4,7 +4,11 @@ using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.Cloth3D;
 
-public readonly record struct ClothBodySample3D(Vector3 Point, Vector3 Normal, float SignedDistance);
+public readonly record struct ClothBodySample3D(Vector3 Point, Vector3 Normal, float SignedDistance)
+{
+    /// <summary>How far the skin at this point moved in the last refit.</summary>
+    public Vector3 Motion { get; init; }
+}
 
 public interface IClothBodySurface3D
 {
@@ -25,6 +29,7 @@ public sealed class ClothTriangleBody3D : IClothBodySurface3D
 {
     private readonly Vector3[] positions;
     private readonly Vector3[] normals;
+    private readonly Vector3[] motions;
     private readonly int[] indices;
     private readonly int[] triangles;
     private readonly List<Node> nodes = [];
@@ -45,6 +50,7 @@ public sealed class ClothTriangleBody3D : IClothBodySurface3D
         this.positions = positions.ToArray();
         this.indices = indices.ToArray();
         normals = new Vector3[positions.Length];
+        motions = new Vector3[positions.Length];
         for (int face = 0; face < indices.Length; face += 3)
         {
             int a = indices[face];
@@ -97,6 +103,7 @@ public sealed class ClothTriangleBody3D : IClothBodySurface3D
         }
         for (int vertex = 0; vertex < positions.Length; vertex++)
         {
+            motions[vertex] = updatedPositions[vertex] - positions[vertex];
             positions[vertex] = updatedPositions[vertex];
             normals[vertex] = updatedNormals[vertex];
             if (normals[vertex].LengthSquared() > 1e-20f)
@@ -157,7 +164,11 @@ public sealed class ClothTriangleBody3D : IClothBodySurface3D
         {
             normal = delta * (sign / distance);
         }
-        return new(closest.Point, normal, distance * sign);
+        return new(closest.Point, normal, distance * sign)
+        {
+            Motion = motions[indices[offset]] * closest.Barycentric.X + motions[indices[offset + 1]] * closest.Barycentric.Y
+                + motions[indices[offset + 2]] * closest.Barycentric.Z,
+        };
 
         void Visit(int nodeIndex)
         {

@@ -84,6 +84,26 @@ public sealed class ForgeProtocolV1Tests
         Assert.NotEqual(standard.Identity.Specialization, partial.Identity.Specialization);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FailedSecondWriteRestoresThePreviousArtifactSet(bool existing)
+    {
+        using var output = TempDirectory.Create();
+        var first = Path.Combine(output.Path, "part.step");
+        if (existing) File.WriteAllText(first, "previous body");
+        Directory.CreateDirectory(Path.Combine(output.Path, "part.flat.step"));
+        var request = Request(ValidArguments(), ForgeArtifactKind.StepAp242, ForgeArtifactKind.FlatStep);
+        var result = new ForgeProtocolHost().InvokeTemplate(Enclosure, request, output.Path);
+
+        Assert.False(result.Success);
+        Assert.Contains(result.Diagnostics, d => d.Code == "forge-host-artifact-write-failed");
+        Assert.Empty(result.Artifacts);
+        if (existing) Assert.Equal("previous body", File.ReadAllText(first));
+        else Assert.False(File.Exists(first));
+        Assert.Single(Directory.GetDirectories(output.Path));
+    }
+
     [Fact]
     public void RealEnclosureInvocationProducesDeterministicStepFlatStepAndSvg()
     {

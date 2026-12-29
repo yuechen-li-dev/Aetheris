@@ -77,3 +77,21 @@ Register it with an MCP client by its executable path, for example in a client's
 ```
 
 Stdout carries only protocol messages. The server keeps no state between calls.
+
+## Reproduce an agent's CAD operation
+
+From a source checkout, build the optional recorder and try the [mounting plate fixture](../../../fixtures/Regression/ForgeReplay/mounting-plate-counterbore.json).
+
+```powershell
+dotnet build tools/Aetheris.Forge.Replay -c Release
+$tool = "tools/Aetheris.Forge.Replay/bin/Release/net10.0/Aetheris.Forge.Replay.dll"
+dotnet $tool replay fixtures/Regression/ForgeReplay/mounting-plate-counterbore.json
+```
+
+To record a real session, configure your MCP client to run `dotnet` with the absolute path to that DLL, `record` and a new local directory as its three arguments. Use a location such as `artifacts/local/plate-review`. Recording executes the real operations and writes the requested artifacts. Check the trace before sharing it. Tool arguments and diagnostics can contain proprietary data.
+
+The recorder updates `session.json` after each supported tool call. On a refused build it tries to reproduce the same diagnostics with fewer calls and parameters. If successful it also saves `failure-NNNN.json`. Replay either file with `dotnet $tool replay <path>`.
+
+Replay runs twice with new hosts and once with the second host reused. It substitutes temporary output folders, checks discovery responses, build receipts and generated file hashes, and verifies that refusals leave existing files intact. The fixture passes when the plate is refused for the recorded reasons. An unexpected success or different diagnostic fails replay.
+
+Only the three Forge tools above are recorded. Chat messages, client actions, pre-existing files and the original folder layout are outside this replay. A disk or permissions failure may require separate reproduction.

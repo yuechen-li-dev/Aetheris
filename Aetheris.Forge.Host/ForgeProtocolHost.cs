@@ -132,23 +132,21 @@ public sealed class ForgeProtocolHost
 
             try
             {
-                var root = Path.GetFullPath(outputDirectory);
+                var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(outputDirectory));
                 Directory.CreateDirectory(root);
+                using var batch = new ArtifactBatch(root);
                 var artifacts = new List<ForgeArtifact>();
                 foreach (var kind in requestedArtifacts)
                 {
                     var (name, contentType, content) = nativeCompilation is null
                         ? GenerateArtifact(kind, sheetMetalCompilation!)
                         : GenerateNativeArtifact(kind, nativeCompilation, cutList, known.Id);
-                    var path = Path.Combine(root, name);
-                    var resolved = Path.GetFullPath(path);
-                    if (!string.Equals(Path.GetDirectoryName(resolved), root, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("Generated artifact path escaped the requested output directory.");
                     var bytes = Utf8.GetBytes(content);
-                    File.WriteAllBytes(resolved, bytes);
+                    batch.Stage(name, bytes);
                     artifacts.Add(new(kind, name, contentType, bytes.LongLength,
                         Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), name));
                 }
+                batch.Publish();
                 return new(true, Identity(templateId, known.Version, expansion.SpecializationIdentity),
                     diagnostics, artifacts, Stopwatch.GetElapsedTime(started).TotalMilliseconds);
             }
@@ -165,13 +163,17 @@ public sealed class ForgeProtocolHost
         }
     }
 
+    // The same embedded catalog must identify the same template on LF and CRLF checkouts.
+    private static string CatalogVersion(string source) =>
+        "1+" + Convert.ToHexStringLower(SHA256.HashData(Utf8.GetBytes(source.ReplaceLineEndings("\n"))))[..12];
+
     private static IReadOnlyList<RegisteredTemplate> CreateStandardTemplates()
     {
         var source = SheetMetalTemplateLibrary.Source;
         var module = FirmamentTemplateHostBridge.InspectModule(source, out var diagnostics);
         if (diagnostics.Count > 0)
             throw new InvalidOperationException("Standard Firmament template catalog is invalid: " + string.Join("; ", diagnostics));
-        var version = "1+" + Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(source)))[..12].ToLowerInvariant();
+        var version = CatalogVersion(source);
         var sheetMetal = module.Templates.Where(item => string.Equals(item.TargetKind, "SheetMetal", StringComparison.Ordinal))
             .Select(item => new RegisteredTemplate(
                 "Standard.SheetMetal." + item.Name,
@@ -189,7 +191,7 @@ public sealed class ForgeProtocolHost
         var products = FirmamentTemplateHostBridge.InspectModule(productCatalogSource, out var productDiagnostics);
         if (productDiagnostics.Count > 0)
             throw new InvalidOperationException("Standard Products Firmament template catalog is invalid: " + string.Join("; ", productDiagnostics));
-        var productVersion = "1+" + Convert.ToHexString(SHA256.HashData(Utf8.GetBytes(productCatalogSource)))[..12].ToLowerInvariant();
+        var productVersion = CatalogVersion(productCatalogSource);
         var definitions = new Dictionary<string, (string Id, string Name, string Documentation)>(StringComparer.Ordinal)
         {
             ["PaperclipTemplate"] = (PaperclipTemplateLibrary.TemplateId, "Paperclip", "A bounded parametric office paperclip compiled from an ordered semantic WireForm Straight/Bend program and exact circular Sweep."),

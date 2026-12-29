@@ -42,10 +42,10 @@ Model StandardProducts {
         } }
         Compose Body {
             Base Plate { Profile: PlateProfile; From: 0mm; To: P.Thickness; Role: Stock }
-            Hole<Counterbore> MountSouthWest { On: +Z; Center: [-45mm, -25mm]; Diameter: P.HoleDiameter; CounterboreDiameter: P.CounterboreDiameter; CounterboreDepth: P.CounterboreDepth; End: ThroughAll; Role: MountingHole }
-            Hole<Counterbore> MountSouthEast { On: +Z; Center: [45mm, -25mm]; Diameter: P.HoleDiameter; CounterboreDiameter: P.CounterboreDiameter; CounterboreDepth: P.CounterboreDepth; End: ThroughAll; Role: MountingHole }
-            Hole<Counterbore> MountNorthEast { On: +Z; Center: [45mm, 25mm]; Diameter: P.HoleDiameter; CounterboreDiameter: P.CounterboreDiameter; CounterboreDepth: P.CounterboreDepth; End: ThroughAll; Role: MountingHole }
-            Hole<Counterbore> MountNorthWest { On: +Z; Center: [-45mm, 25mm]; Diameter: P.HoleDiameter; CounterboreDiameter: P.CounterboreDiameter; CounterboreDepth: P.CounterboreDepth; End: ThroughAll; Role: MountingHole }
+            Hole<Counterbore> MountSouthWest { On: +Z; Center: [-P.HoleSpacingX / 2, -P.HoleSpacingY / 2]; Diameter: P.HoleDiameter; CounterboreDiameter: P.CounterboreDiameter; CounterboreDepth: P.CounterboreDepth; End: ThroughAll; Role: MountingHole }
+            Hole<Counterbore> MountSouthEast { On: +Z; Center: [P.HoleSpacingX / 2, -P.HoleSpacingY / 2]; Diameter: P.HoleDiameter; CounterboreDiameter: P.CounterboreDiameter; CounterboreDepth: P.CounterboreDepth; End: ThroughAll; Role: MountingHole }
+            Hole<Counterbore> MountNorthEast { On: +Z; Center: [P.HoleSpacingX / 2, P.HoleSpacingY / 2]; Diameter: P.HoleDiameter; CounterboreDiameter: P.CounterboreDiameter; CounterboreDepth: P.CounterboreDepth; End: ThroughAll; Role: MountingHole }
+            Hole<Counterbore> MountNorthWest { On: +Z; Center: [-P.HoleSpacingX / 2, P.HoleSpacingY / 2]; Diameter: P.HoleDiameter; CounterboreDiameter: P.CounterboreDiameter; CounterboreDepth: P.CounterboreDepth; End: ThroughAll; Role: MountingHole }
         }
         Pmi {
             Datum A { Target: face(+Z) }

@@ -13,8 +13,10 @@
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
+    <None Include="../fixtures/Regression/ForgeReplay/*.json" Link="ForgeReplay/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../tools/Aetheris.Forge.Replay/Aetheris.Forge.Replay.csproj" />
     <ProjectReference Include="..\Aetheris.Forge.Host\Aetheris.Forge.Host.csproj" />
     <ProjectReference Include="..\Aetheris.Forge.SampleExtension\Aetheris.Forge.SampleExtension.csproj" />
     <ProjectReference Include="..\Aetheris.Forge.SampleExtension.Bindings\Aetheris.Forge.SampleExtension.Bindings.csproj" />

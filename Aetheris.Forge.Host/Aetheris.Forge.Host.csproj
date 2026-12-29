@@ -16,5 +16,6 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Aetheris.Forge.Host.Tests" />
+    <InternalsVisibleTo Include="Aetheris.Forge.Replay" />
   </ItemGroup>
 </Project>

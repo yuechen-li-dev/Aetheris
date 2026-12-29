@@ -16,6 +16,9 @@ public static class ForgeMcpServer
     private const string DefaultMcpVersion = "2025-06-18";
 
     public static int Run(TextReader input, TextWriter output, string workingDirectory)
+        => Run(input, output, workingDirectory, null);
+
+    internal static int Run(TextReader input, TextWriter output, string workingDirectory, Action<string, JsonObject>? observed)
     {
         var host = new ForgeProtocolHost();
         // The kernel never writes to Console.Out by contract, but a stray line would corrupt the stream.
@@ -30,6 +33,8 @@ public static class ForgeMcpServer
                 if (response is null) continue;
                 output.WriteLine(response.ToJsonString());
                 output.Flush();
+                // Return the real operation before an optional recorder tries to reduce it.
+                observed?.Invoke(line, response);
             }
             return 0;
         }
@@ -48,11 +53,11 @@ public static class ForgeMcpServer
         if (message is null) return Error(null, -32600, "Invalid request: expected a JSON object.");
 
         var id = message["id"]?.DeepClone();
-        var method = message["method"]?.GetValue<string>();
         if (id is null) return null; // notifications (initialized, cancelled) need no answer
         var parameters = message["params"] as JsonObject;
         try
         {
+            var method = message["method"]?.GetValue<string>();
             return method switch
             {
                 "initialize" => Result(id, new JsonObject

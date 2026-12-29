@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "revision": "2.1.0\u002Ba69c4b67ff565ebc93c316a9a6c663ee1768a7f5",
+  "protocol": 1,
+  "tools": [
+    "forge_list",
+    "forge_describe",
+    "forge_invoke"
+  ],
+  "calls": [
+    {
+      "tool": "forge_invoke",
+      "input": {
+        "template": "Standard.Products.Mechanical.MountingPlate",
+        "arguments": {
+          "P": {
+            "HoleSpacingX": "110 mm"
+          }
+        }
+      },
+      "slot": 1,
+      "expect": {
+        "isError": true,
+        "build": {
+          "success": false,
+          "identity": {
+            "protocolVersion": 1,
+            "template": "Standard.Products.Mechanical.MountingPlate",
+            "templateVersion": "1\u002B13920a8083ef",
+            "specialization": null
+          },
+          "diagnostics": [
+            {
+              "code": "ValidationFailed",
+              "severity": "Error",
+              "message": "ComposeCounterboreFootprintLeavesProfileMaterial:MountNorthEast:entry-footprint-is-not-contained-in-the-exposed-local-support:radius=5.5",
+              "target": "FirmamentV2.Parse",
+              "source": "FirmamentV2"
+            },
+            {
+              "code": "ValidationFailed",
+              "severity": "Error",
+              "message": "ComposeCounterboreFootprintLeavesProfileMaterial:MountNorthWest:entry-footprint-is-not-contained-in-the-exposed-local-support:radius=5.5",
+              "target": "FirmamentV2.Parse",
+              "source": "FirmamentV2"
+            },
+            {
+              "code": "ValidationFailed",
+              "severity": "Error",
+              "message": "ComposeCounterboreFootprintLeavesProfileMaterial:MountSouthEast:entry-footprint-is-not-contained-in-the-exposed-local-support:radius=5.5",
+              "target": "FirmamentV2.Parse",
+              "source": "FirmamentV2"
+            },
+            {
+              "code": "ValidationFailed",
+              "severity": "Error",
+              "message": "ComposeCounterboreFootprintLeavesProfileMaterial:MountSouthWest:entry-footprint-is-not-contained-in-the-exposed-local-support:radius=5.5",
+              "target": "FirmamentV2.Parse",
+              "source": "FirmamentV2"
+            }
+          ],
+          "artifacts": []
+        }
+      }
+    }
+  ]
+}

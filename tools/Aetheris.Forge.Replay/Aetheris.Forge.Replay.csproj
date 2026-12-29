@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../Aetheris.Forge.Host/Aetheris.Forge.Host.csproj" />
+    <PackageReference Include="Dominatus.Core" Version="1.0.0" />
+    <InternalsVisibleTo Include="Aetheris.Forge.Host.Tests" />
+  </ItemGroup>
+</Project>

@@ -29,7 +29,9 @@ Aetheris had six additional unsupported inputs for 80 total. Nine passes returne
 - [SCX's own scorer](https://github.com/tangency-labs/scx/blob/ea04dffbf4098c6c3d5120d498f8e00e39a3b930/crates/scx-ssi/tests/corpus/score.rs) gave strict mode 86 passes, 18 refusals, seven topology errors and two incomplete answers. It uses feature-sensitive tolerances, different sampling and topology checks, and checks certificates. It counted a touch as sufficient for `c7_tiny_loop_parab_1e-6` at its coverage scale. Fixed tolerance returned a refusal. A passing score alone cannot tell us the loop survived.
 - SCX's sampled retry reached 96 passes, six refusals, seven topology errors and four incomplete answers. Ten refusals became passes. Two became incomplete answers, `c2n_quartic_circle` and `y23_fig1d_two_quads`. On `y23_t2_ex3_loop_two_curves`, strict mode accepted all ten local certificates while the overall topology still failed. A local residual cannot establish global coverage.
 
-## Decision
+## Original recommendation
+
+The [K8c review](../../proposals/ssi-research.md) supersedes this starting point. It treats SolidCore as a control and compares discovery strategies before considering a port.
 
 Keep this in FrictionLab. For K8c, trace the plane–patch witnesses through SolidCore's [patch solver](https://github.com/tangency-labs/solidcraft/blob/0e4d6e365f5921bdde01d1ca19bf20f742f20333/solidcore/crates/solidcore-ssi/src/patches/README.md). Compare evidence for excluding a patch, finding an interior component, and returning unresolved at tangency. Use the correct empty offsets and the shared boundary as controls. Measure false answers separately from refusals before considering a production change.
 

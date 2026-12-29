@@ -29,6 +29,6 @@ The [K7 report](../reports/2026-12/kernel-k7.md) compares bounded sections acros
 
 K8a connects the bounded intersector to the external 119-case SSI corpus. K8b compares SolidCore's patch and fitted paths with SCX, keeping the published algorithm settings separate from a fixed-tolerance comparison. See the [research report](../reports/2026-12/kernel-k8ab.md) and [FrictionLab commands](../../../Aetheris.Firmament.FrictionLab/SsiLab/README.md). The corpus and external builds stay outside routine regression tests.
 
-K8c would audit how the solvers discover closed loops, isolate tangency and distinguish an empty intersection from a failed search. K8d would trial selected methods against existing CIR and surface representations. K8e would repeat the comparison and decide whether a production caller benefits.
+K8c compares the [SSI literature and kernel designs](ssi-research.md), including Popkern's missed loops and contact handling. K8d will compare subdivision and turning-point discovery on the same independent witnesses before choosing a method. K8e will check whether a production caller benefits.
 
 Each production stage should leave a deterministic local regression. External kernels stay optional for the routine test lane. A numerical interval passing a finite sweep establishes coverage of that sweep only.

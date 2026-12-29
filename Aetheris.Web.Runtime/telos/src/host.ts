@@ -9,7 +9,12 @@ import {
   type TelosAADebug,
 } from "./temporal.js";
 import { dispatchPrism, prismPipeline } from "./prism.js";
-import { telosPipeline } from "./pipelines.js";
+import { shadowPipeline, telosPipeline } from "./pipelines.js";
+import { FrameBinding, frameBlock, telosLayouts } from "./frameState.js";
+import { SurfaceBatches, geometryBounds, type GeometryBuffers, type SurfaceDraw } from "./surfaces.js";
+import { StrokeBatch, type StrokeEntry } from "./strokes.js";
+import { TelosShadows } from "./shadows.js";
+import { TelosPasses, type TelosPass, type TelosPassContext, type TelosPassHandle, type TelosPassStage } from "./passes.js";
 import { presentationUniform, type TelosPresentation } from "./presentation.js";
 import type {
   TelosScene,
@@ -21,14 +26,6 @@ import type {
   NumericArray,
 } from "./contracts.js";
 
-type GeometryBuffers = {
-  definition: TelosGeometry;
-  stride?: number;
-  positions: GPUBuffer;
-  normals: GPUBuffer;
-  indices: GPUBuffer;
-  count: number;
-};
 type Draw<T> = {
   item: T;
   uniform: GPUBuffer;
@@ -36,7 +33,6 @@ type Draw<T> = {
   pipeline: GPURenderPipeline;
   vertices?: GPUBuffer;
   parameters?: GPUTexture;
-  geometry?: GeometryBuffers;
   count: number;
 };
 function supportedField({ artifact, parameters }: TelosField) {
@@ -59,13 +55,6 @@ function supportedField({ artifact, parameters }: TelosField) {
     sampler.byteSize === 0 && values.byteSize === bytes;
 }
 
-const meshKey = (item: TelosMesh) =>
-  JSON.stringify([
-    item.identity.occurrenceId,
-    item.identity.overlayId,
-    item.definition.id,
-    item.triangleRange?.startTriangle,
-  ]);
 const emptyScene = (): TelosScene => ({ meshes: [], lines: [], fields: [] });
 const matrix = (values?: NumericArray) =>
   values ? new Matrix4().fromArray(values) : new Matrix4();
@@ -92,6 +81,21 @@ export class TelosHost {
   background: GPUColor = [0.08, 0.1, 0.09, 1];
   grid = false;
   presentation?: TelosPresentation;
+  /** Named passes drawn into this viewport. See passes.ts for what each may do. */
+  readonly passes: TelosPasses;
+  addPass(pass: TelosPass): TelosPassHandle {
+    return this.passes.add(pass);
+  }
+  private readonly frames: Record<"surface" | "overlay" | "light", FrameBinding>;
+  private readonly shadows: TelosShadows;
+  private readonly surfaces: SurfaceBatches;
+  private readonly topology: StrokeBatch;
+  private readonly annotations: StrokeBatch;
+  private readonly leaders: StrokeBatch;
+  private readonly gridStrokes: StrokeBatch;
+  private shadowStale = true;
+  private displayStale = true;
+  private lastFrame = 0;
   private presentationKey = "";
   private backdropDraw?: Draw<null>;
   /** Presentation updates retain geometry, logical camera and source picking. */
@@ -101,6 +105,11 @@ export class TelosHost {
     this.presentationKey = key;
     this.presentation = value;
     this.gridKey = "";
+    this.shadowStale = true;
+    // Selection accents live in the retained records.
+    this.surfaces.set(this.surfaces.draws, this.surfaceTint);
+    this.setLines(this.scene.lines);
+    this.strokeLeaders();
     this.temporal?.reset("presentation");
     this.invalidate();
   }
@@ -121,9 +130,8 @@ export class TelosHost {
       this.frame.resize(this.camera.width, this.camera.height, this.frame.dpr);
       this.gridKey = "";
       this.setScene(this.scene);
-      this.setDynamicLines(
-        [...this.dynamicLines.values()].map((draw) => draw.item),
-      );
+      this.setDynamicLines(this.leaderItems);
+      this.passes.resample();
     }
     this.invalidate();
   }
@@ -139,10 +147,8 @@ export class TelosHost {
   }
   gridPlane: "xy" | "xz" = "xz";
   readonly geometry = new Map<string, GeometryBuffers>();
-  private meshes: Draw<TelosMesh>[] = [];
-  private lines: Draw<TelosLine>[] = [];
   private fields: Draw<TelosField>[] = [];
-  private dynamicLines = new Map<string, Draw<TelosLine>>();
+  private leaderItems: readonly TelosLine[] = [];
   private frameListeners = new Set<() => void>();
   /** Called with current camera matrices before drawing. No separate projection loop. */
   beforeFrame(listener: () => void) {
@@ -152,56 +158,35 @@ export class TelosHost {
       this.frameListeners.delete(listener);
     };
   }
-  /** Retained world-space lines, intended for projected leaders and interactive previews.
-   * A stable ID and segment count retain both vertex and uniform buffers. */
+  /** World-space lines that change often: projected leaders and interactive previews. They share one draw per depth mode. */
   setDynamicLines(items: readonly TelosLine[]) {
-    const started = performance.now();
-    const used = new Set<string>();
+    const started = performance.now(), used = new Set<string>();
     for (const item of items) {
       if (used.has(item.id))
         throw new Error("telos-dynamic-line-identity-collision: " + item.id);
       used.add(item.id);
-      const count = Math.max(0, item.points.length / 3 - 1);
-      if (!Number.isInteger(count))
+      if (!Number.isInteger(Math.max(0, item.points.length / 3 - 1)))
         throw new Error("telos-line-points-invalid");
-      const pipeline = telosPipeline(
-        this.owner,
-        "overlay-line",
-        undefined,
-        item.depthMode,
-      );
-      let draw = this.dynamicLines.get(item.id);
-      if (draw && (draw.count !== count || draw.pipeline !== pipeline)) {
-        this.owner.resources.release(draw.uniform);
-        this.owner.resources.release(draw.vertices!);
-        this.dynamicLines.delete(item.id);
-        draw = undefined;
-      }
-      if (!count) continue;
-      if (!draw) {
-        draw = this.draw(item, pipeline, 176, count);
-        draw.vertices = this.owner.resources.buffer(
-          new Float32Array(count * 6),
-          GPUBufferUsage.VERTEX,
-        );
-        this.dynamicLines.set(item.id, draw);
-      }
-      draw.item = item;
-      const points = new Float32Array(count * 6);
-      for (let i = 0; i < count; i++)
-        for (let j = 0; j < 6; j++) points[i * 6 + j] = item.points[i * 3 + j];
-      this.owner.device.queue.writeBuffer(draw.vertices!, 0, points);
     }
-    for (const [id, draw] of this.dynamicLines)
-      if (!used.has(id)) {
-        this.owner.resources.release(draw.uniform);
-        this.owner.resources.release(draw.vertices!);
-        this.dynamicLines.delete(id);
-      }
+    this.leaderItems = items;
+    this.strokeLeaders();
     this.picker.dynamicLines = items;
     this.metrics.dynamicLineUpdateMs = performance.now() - started;
   }
-  private gridDraws: Draw<TelosLine>[] = [];
+  private get selectionColor() { return this.presentation?.lighting.selection ?? [1, 0.75, 0.2]; }
+  private strokes(items: readonly TelosLine[], kind: "line" | "overlay-line"): StrokeEntry[] {
+    return items.map((item) => ({ item, pipeline: telosPipeline(this.owner, kind, undefined, item.depthMode) }));
+  }
+  private strokeLeaders() {
+    // Callers may edit points in place between frames, so segments are always rewritten.
+    this.leaders.set(this.strokes(this.leaderItems, "overlay-line"), this.selectionColor, true);
+  }
+  private setLines(lines: readonly TelosLine[]) {
+    const drawn = lines.filter((line) => line.points.length >= 6);
+    this.topology.set(this.strokes(drawn.filter((line) => !line.overlay), "line"), this.selectionColor);
+    this.annotations.set(this.strokes(drawn.filter((line) => line.overlay), "overlay-line"), this.selectionColor);
+    this.displayStale = true;
+  }
   private gridKey = "";
   private raf = 0;
   private disposed = false;
@@ -220,7 +205,10 @@ export class TelosHost {
     fieldDraws: 0,
     frameMs: 0,
     frames: 0,
+    /** Draw calls for surfaces, fields and lines, and how many occurrences they carried or skipped. */
     draws: 0,
+    instances: 0,
+    culled: 0,
     overlayUpdateMs: 0,
     dynamicLineUpdateMs: 0,
   };
@@ -251,6 +239,14 @@ export class TelosHost {
   constructor(readonly owner: TelosDevice) {
     this.frame = new TelosFrame(owner);
     this.frame.resize(1, 1);
+    this.shadows = new TelosShadows(owner);
+    const { sampler, blank } = this.shadows;
+    this.frames = { surface: new FrameBinding(owner, sampler), overlay: new FrameBinding(owner, sampler), light: new FrameBinding(owner, sampler) };
+    for (const binding of Object.values(this.frames)) binding.write(frameBlock(this.camera, this.camera.viewProjection, 1, 0), blank);
+    this.surfaces = new SurfaceBatches(owner);
+    [this.topology, this.annotations, this.leaders, this.gridStrokes] = [0, 0, 0, 0].map(() => new StrokeBatch(owner));
+    this.passes = new TelosPasses(owner, () => this.passContext(this.frames.surface, this.renderProjection));
+    this.passes.onChange = () => { this.shadowStale = true; this.invalidate(); };
     owner.onLost = () => {
       cancelAnimationFrame(this.raf);
       this.raf = 0;
@@ -353,6 +349,12 @@ export class TelosHost {
     return !supportedField(field) ||
       this.fieldStates.get(this.fieldKey(field))?.startsWith("shader-artifact-gpu-failed") === true;
   }
+  private passContext(binding: FrameBinding, projection: Matrix4, encoder?: GPUCommandEncoder): TelosPassContext {
+    const { owner, camera } = this, now = performance.now() / 1000;
+    return { owner, device: owner.device, resources: owner.resources, camera, projection, width: camera.width, height: camera.height, dpr: this.frame.dpr,
+      time: now, delta: this.lastFrame ? Math.min(0.1, now - this.lastFrame) : 0, format: owner.format, depthFormat: "depth32float", sampleCount: owner.sampleCount,
+      frameCode: owner.shaders.frame, frameLayout: telosLayouts(owner).frame, frameGroup: binding.group, encoder };
+  }
   private fieldStates = new Map<string, string>();
   private fieldKey(field: TelosField) {
     return (
@@ -419,10 +421,11 @@ export class TelosHost {
   inspectDisplay() {
     return {
       fields: this.fields.length,
-      meshSurfaces: this.meshes.filter((d) => !d.item.overlay).length,
-      topologyLines: this.lines.filter((d) => d.item.identity.edgeId !== undefined).length,
-      topologyOccurrences: [...new Set(this.lines.filter((d) => d.item.identity.edgeId !== undefined)
-        .map(d => d.item.identity.occurrenceId))],
+      meshSurfaces: this.surfaces.draws.filter((d) => !d.item.overlay).length,
+      topologyLines: this.scene.lines.filter((line) => line.points.length >= 6 && line.identity.edgeId !== undefined).length,
+      topologyOccurrences: [...new Set(this.scene.lines.filter((line) => line.points.length >= 6 && line.identity.edgeId !== undefined)
+        .map((line) => line.identity.occurrenceId))],
+      passes: this.passes.entries.map(({ id, status }) => ({ id, status })),
       proxies: this.requestedScene.fields.filter((f) => f.proxy).length,
       shaders: [...this.fieldStates],
       definitions: this.requestedScene.projectionDiagnostics,
@@ -497,6 +500,7 @@ export class TelosHost {
         });
         if (!this.fieldStates.has(key)) {
           this.fieldStates.set(key, "shader-artifact-pending");
+          this.displayStale = true;
           void this.validateField(field, key);
         }
       }
@@ -504,22 +508,15 @@ export class TelosHost {
     scene = { ...scene, meshes: [...scene.meshes, ...fallback], fields };
     // No prior per-occurrence transforms are retained yet. Reset instead of assuming camera-only motion.
     this.temporal?.reset("scene/appearance/occurrence");
-    const previous = [...this.meshes, ...this.lines, ...this.fields];
-    const retained = new Set<
-      Draw<TelosMesh> | Draw<TelosLine> | Draw<TelosField>
-    >();
-    const oldMeshes = new Map(
-      this.meshes.map((draw) => [meshKey(draw.item), draw]),
-    );
-    const oldLines = new Map(this.lines.map((draw) => [draw.item.id, draw]));
+    const previous = [...this.fields];
+    const retained = new Set<Draw<TelosField>>();
     const oldFields = new Map(
       this.fields.map((draw) => [
         draw.item.identity.occurrenceId + ":" + draw.item.artifact.shaderId,
         draw,
       ]),
     );
-    this.meshes = [];
-    this.lines = [];
+    const draws: SurfaceDraw[] = [];
     this.fields = [];
     this.scene = scene;
     const resources = this.owner.resources,
@@ -573,6 +570,7 @@ export class TelosHost {
           ),
           count: definition.indices.length,
         };
+        geometry.bounds = geometryBounds(definition);
         this.geometry.set(definition.id, geometry);
       }
       const pipeline = telosPipeline(
@@ -582,18 +580,11 @@ export class TelosHost {
         item.depthMode,
         item.material.opacity < 1,
       );
-      const old = oldMeshes.get(meshKey(item));
-      const draw =
-        old?.pipeline === pipeline
-          ? old
-          : this.draw(item, pipeline, 384, geometry.count);
-      oldMeshes.delete(meshKey(item));
-      draw.item = item;
-      draw.count = item.triangleRange ? item.triangleRange.triangleCount * 3 : geometry.count;
-      retained.add(draw);
-      draw.geometry = geometry;
-      this.meshes.push(draw);
+      draws.push({ item, pipeline, geometry, first: (item.triangleRange?.startTriangle ?? 0) * 3,
+        count: item.triangleRange ? item.triangleRange.triangleCount * 3 : geometry.count });
     }
+    this.surfaces.set(draws, this.surfaceTint);
+    this.shadowStale = true;
     for (const [id, geometry] of this.geometry)
       if (!used.has(id)) {
         this.releaseGeometry(geometry);
@@ -603,39 +594,7 @@ export class TelosHost {
     this.owner.canvas.dataset.residentPrisms = String(this.metrics.residentDefinitions);
     this.metrics.meshUploadMs = performance.now() - start;
     const lineStart = performance.now();
-    for (const item of scene.lines) {
-      if (item.points.length < 6) continue;
-      const segments: number[] = [];
-      for (let i = 3; i < item.points.length; i += 3)
-        for (let j = i - 3; j < i + 3; j++) segments.push(item.points[j]);
-      const pipeline = telosPipeline(
-        this.owner,
-        item.overlay ? "overlay-line" : "line",
-        undefined,
-        item.depthMode,
-      );
-      const old = oldLines.get(item.id);
-      oldLines.delete(item.id);
-      const reusable =
-        old?.pipeline === pipeline && old.count === segments.length / 6;
-      const draw = reusable
-        ? old
-        : this.draw(item, pipeline, 176, segments.length / 6);
-      if (!reusable)
-        draw.vertices = resources.buffer(
-          new Float32Array(segments),
-          GPUBufferUsage.VERTEX,
-        );
-      else if (old.item.points !== item.points)
-        this.owner.device.queue.writeBuffer(
-          draw.vertices!,
-          0,
-          new Float32Array(segments),
-        );
-      draw.item = item;
-      retained.add(draw);
-      this.lines.push(draw);
-    }
+    this.setLines(scene.lines);
     this.metrics.lineUploadMs = performance.now() - lineStart;
     const fieldStart = performance.now();
     for (const item of scene.fields) {
@@ -748,66 +707,20 @@ export class TelosHost {
       for (const line of this.scene.lines.filter(line => line.includeInFit && line.visible !== false))
         for (let i = 0; i < line.points.length; i += 3)
           bounds.expandByPoint(new Vector3(line.points[i], line.points[i + 1], line.points[i + 2]).applyMatrix4(matrix(line.transform)));
+    if (!occurrenceIds)
+      for (const { pass } of this.passes.active()) {
+        const box = pass.bounds?.();
+        if (box) bounds.union(new Box3(new Vector3(...box.minimum), new Vector3(...box.maximum)));
+      }
     if (!bounds.isEmpty())
       this.camera.fit(bounds.min.toArray(), bounds.max.toArray());
     this.invalidate();
   }
-  private updateMesh(draw: Draw<TelosMesh>) {
-    const model = matrix(draw.item.transform);
-    const data = new Float32Array(96);
-    data.set(
-      draw.item.overlay
-        ? this.camera.viewProjection.elements
-        : this.renderProjection.elements,
-    );
-    data.set(model.elements, 16);
-    data.set(model.clone().invert().transpose().elements, 32);
-    const material = draw.item.material;
-    data.set(this.themedSurfaceColor(material, draw.item.selected, draw.item.hovered), 48);
-    data.set(
-      [material.roughness, material.metallic, draw.item.unlit ? 1 : 0, 0],
-      52,
-    );
-    if (this.presentation) {
-      const l = this.presentation.lighting;
-      data.set([...this.camera.position.toArray(), 0], 56);
-      data.set([...l.key, l.keyIntensity], 60); data.set([...l.keyColor, 0], 64);
-      data.set([...l.fill, l.fillIntensity], 68); data.set([...l.fillColor, 0], 72);
-      data.set([...l.sky, l.hemisphere], 76); data.set([...l.ground, 0], 80);
-      data.set([...l.rim, l.rimIntensity], 84);
-      data.set([l.ambient, l.exposure, 0, 1], 88);
-      data.set([...this.camera.up.toArray(),0],92);
-    }
-    this.owner.device.queue.writeBuffer(draw.uniform, 0, data);
-  }
+  private readonly surfaceTint = (item: TelosMesh) => this.themedSurfaceColor(item.material, item.selected, item.hovered);
   private themedSurfaceColor(material: TelosMaterial, selected?: boolean, hovered?: boolean) {
     if (!this.presentation || !(selected || hovered)) return surfaceColor(material, selected, hovered);
     const strength = selected ? 0.52 : 0.16;
     return [...material.baseColor.slice(0,3).map((c,i) => c*(1-strength)+this.presentation!.lighting.selection[i]*strength), material.opacity];
-  }
-  private updateLine(draw: Draw<TelosLine>) {
-    const data = new Float32Array(44);
-    data.set(this.camera.viewProjection.elements);
-    data.set(matrix(draw.item.transform).elements, 16);
-    data.set(
-      draw.item.selected
-        ? [...(this.presentation?.lighting.selection ?? [1, 0.75, 0.2]), 1]
-        : (draw.item.color ?? [0.15, 0.18, 0.16, 1]),
-      32,
-    );
-    data.set(
-      [
-        this.camera.width,
-        this.camera.height,
-        draw.item.selected
-          ? Math.max(3, draw.item.widthPixels ?? 1)
-          : (draw.item.widthPixels ?? 1),
-        draw.item.depthMode === "depth-tested" ? 0 : 0.000002,
-      ],
-      36,
-    );
-    data[40] = draw.item.fadeEnds ? 1 : 0;
-    this.owner.device.queue.writeBuffer(draw.uniform, 0, data);
   }
   private updateField(draw: Draw<TelosField>) {
     const inverse = matrix(draw.item.transform).invert(),
@@ -883,12 +796,7 @@ export class TelosHost {
     ]);
     if (key === this.gridKey) return;
     this.gridKey = key;
-    for (const draw of this.gridDraws) {
-      this.owner.resources.release(draw.uniform);
-      this.owner.resources.release(draw.vertices!);
-    }
-    this.gridDraws = [];
-    if (!this.grid) return;
+    if (!this.grid) { this.gridStrokes.set([], []); return; }
     const axis = this.gridPlane === "xy" ? "z" : "y",
       points: Vector3[] = [];
     for (const pixel of [
@@ -940,30 +848,15 @@ export class TelosHost {
         ...point(centerX + count * step, centerY + i * step),
       );
     }
+    const entries: StrokeEntry[] = [];
     for (const [segments, color, opacity, width] of [
       [minor, style?.minor ?? [0.45,0.48,0.46], style?.minorOpacity ?? 0.12, 0.65],
       [major, style?.major ?? [0.6,0.62,0.6], style?.majorOpacity ?? 0.24, 1.05],
     ] as [number[], readonly number[], number, number][]) {
-    if (!segments.length) continue;
-    const draw = this.draw(
-      {
-        id: "reference-grid",
-        fadeEnds: true,
-        points: segments,
-        identity: { occurrenceId: "reference-grid" },
-        widthPixels: width,
-        color: [...color, opacity],
-      },
-      telosPipeline(this.owner, "line"),
-      176,
-      segments.length / 6,
-    );
-    draw.vertices = this.owner.resources.buffer(
-      new Float32Array(segments),
-      GPUBufferUsage.VERTEX,
-    );
-    this.gridDraws.push(draw);
+      if (segments.length) entries.push({ pipeline: telosPipeline(this.owner, "line"), segments, item: {
+        id: "reference-grid", fadeEnds: true, points: [], identity: { occurrenceId: "reference-grid" }, widthPixels: width, color: [...color, opacity] } });
     }
+    this.gridStrokes.set(entries, this.selectionColor, true);
   }
   private drawBackdrop() {
     if (!this.presentation) return;
@@ -982,7 +875,7 @@ export class TelosHost {
     const pass = this.frame.pass("ThemeBackdrop");
     pass.setPipeline(pipeline); pass.setBindGroup(0,this.backdropDraw.binding); pass.draw(3); pass.end();
     this.owner.canvas.dataset.telosPresentation = JSON.stringify({id:this.presentation.id,backdrop:this.presentation.backdrop.kind,
-      gridGroups:this.gridDraws.length, sampleCount:this.owner.sampleCount});
+      gridGroups:this.gridStrokes.size, sampleCount:this.owner.sampleCount});
   }
   render() {
     if (this.owner.stopped || this.disposed) return;
@@ -1001,100 +894,89 @@ export class TelosHost {
       this.aaMode,
       this.aaDebug,
     );
-    this.frame.begin(this.background, source);
-    this.drawBackdrop();
+    const now = performance.now() / 1000, { surface, overlay, light } = this.frames;
+    const custom = this.passes.active(), casters = custom.filter(({ pass }) => pass.castShadow);
+    const animated = custom.filter(({ pass }) => typeof pass.animated === "function" ? pass.animated() : pass.animated);
+    if (this.shadowStale || casters.some((entry) => animated.includes(entry))) {
+      const boxes = casters.flatMap(({ pass }) => { const box = pass.bounds?.(); return box ? [{
+        center: box.minimum.map((v, k) => (v + box.maximum[k]) / 2) as [number, number, number], extent: box.minimum.map((v, k) => (box.maximum[k] - v) / 2) as [number, number, number] }] : []; });
+      this.shadows.aim([...this.surfaces.solidBounds(), ...boxes], this.presentation);
+      this.shadowStale = true;
+    }
+    const shadow = this.shadows.state, block = (projection: Matrix4) => frameBlock(this.camera, projection, this.frame.dpr, now, this.presentation, shadow);
+    surface.write(block(this.renderProjection), this.shadows.view);
+    overlay.write(block(this.camera.viewProjection), this.shadows.view);
+    this.surfaces.view(this.renderProjection, this.camera.position);
     this.metrics.draws = 0;
     this.metrics.fieldDraws = 0;
-    const drawGrid = () => {
-      if (!this.gridDraws.length) return;
-      const grid = this.frame.pass("ReferenceGrid");
-      for (const draw of this.gridDraws) {
-        this.updateLine(draw);
-        grid.setPipeline(draw.pipeline);
-        grid.setBindGroup(0,draw.binding);
-        grid.setVertexBuffer(0,draw.vertices!);
-        grid.draw(6,draw.count);
-      }
-      grid.end();
+    this.metrics.instances = this.surfaces.instances;
+    this.metrics.culled = this.surfaces.culled;
+    this.frame.begin(this.background, source);
+    for (const entry of custom) if (entry.pass.prepare)
+      this.passes.run(entry, this.frame, (encoder) => entry.pass.prepare!(this.passContext(surface, this.renderProjection, encoder)));
+    if (shadow && this.shadowStale) {
+      light.write(frameBlock(this.camera, shadow.matrix, 1, now, this.presentation), this.shadows.blank);
+      const depth = this.shadows.pass(this.frame.encoder, true);
+      depth.setBindGroup(0, light.group);
+      this.surfaces.drawCasters(depth, shadowPipeline(this.owner));
+      depth.end();
+      for (const entry of casters) this.passes.run(entry, this.frame, (encoder) => {
+        const pass = this.shadows.pass(encoder, false);
+        pass.setBindGroup(0, light.group);
+        entry.pass.castShadow!(pass, this.passContext(light, shadow.matrix));
+        pass.end();
+      });
+    }
+    this.shadowStale = false;
+    this.drawBackdrop();
+    const stage = (label: string, binding: FrameBinding, draw: (pass: GPURenderPassEncoder) => number) => {
+      const pass = this.frame.pass(label);
+      pass.setBindGroup(0, binding.group);
+      this.metrics.draws += draw(pass);
+      pass.end();
     };
-    const drawMesh = (pass: GPURenderPassEncoder, draw: Draw<TelosMesh>) => {
-      if (draw.item.visible === false) return;
-      this.updateMesh(draw);
-      pass.setPipeline(draw.pipeline);
-      pass.setBindGroup(0, draw.binding);
-      pass.setVertexBuffer(0, draw.geometry!.positions);
-      const stride = draw.geometry!.stride ?? 0;
-      pass.setVertexBuffer(1, draw.geometry!.normals, stride);
-      pass.setIndexBuffer(draw.geometry!.indices, "uint32", 2 * stride);
-      pass.drawIndexed(draw.count, 1, (draw.item.triangleRange?.startTriangle ?? 0) * 3);
-      this.metrics.draws++;
+    const passes = (name: TelosPassStage, binding: FrameBinding) => {
+      for (const entry of this.passes.active(name)) this.passes.run(entry, this.frame, (encoder) => {
+        const pass = this.frame.pass(entry.id, false, undefined, encoder);
+        pass.setBindGroup(0, binding.group);
+        entry.pass.draw(pass, this.passContext(binding, binding === surface ? this.renderProjection : this.camera.viewProjection));
+        pass.end();
+      });
     };
-    let pass = this.frame.pass("MeshOpaque");
-    for (const draw of this.meshes.filter(
-      (draw) => !draw.item.overlay && draw.item.material.opacity >= 1,
-    ))
-      drawMesh(pass, draw);
-    pass.end();
-    pass = this.frame.pass("Field");
+    stage("MeshOpaque", surface, (pass) => this.surfaces.drawOpaque(pass));
+    passes("opaque", surface);
+    const fields = this.frame.pass("Field");
     for (const draw of this.fields) {
       if (draw.item.visible === false) continue;
       this.updateField(draw);
-      pass.setPipeline(draw.pipeline);
-      pass.setBindGroup(0, draw.binding);
-      pass.setVertexBuffer(0, draw.vertices!);
-      pass.draw(6);
+      fields.setPipeline(draw.pipeline);
+      fields.setBindGroup(0, draw.binding);
+      fields.setVertexBuffer(0, draw.vertices!);
+      fields.draw(6);
       this.metrics.fieldDraws++;
       this.metrics.draws++;
     }
-    pass.end();
-    pass = this.frame.pass("MeshTranslucent");
-    const distance = (draw: Draw<TelosMesh>) =>
-      new Vector3()
-        .applyMatrix4(matrix(draw.item.transform))
-        .distanceToSquared(this.camera.position);
-    for (const draw of this.meshes
-      .filter((draw) => !draw.item.overlay && draw.item.material.opacity < 1)
-      .sort((a, b) => distance(b) - distance(a)))
-      drawMesh(pass, draw);
-    pass.end();
+    fields.end();
+    stage("MeshTranslucent", surface, (pass) => this.surfaces.drawTranslucent(pass));
+    passes("translucent", surface);
     temporal?.resolve(this.frame);
-    drawGrid();
-    pass = this.frame.pass("Topology");
-    for (const draw of this.lines.filter((draw) => !draw.item.overlay)) {
-      if (draw.item.visible === false) continue;
-      this.updateLine(draw);
-      pass.setPipeline(draw.pipeline);
-      pass.setBindGroup(0, draw.binding);
-      pass.setVertexBuffer(0, draw.vertices!);
-      pass.draw(6, draw.count);
-      this.metrics.draws++;
-    }
-    pass.end();
-    pass = this.frame.pass("Overlay");
-    for (const draw of this.meshes.filter((draw) => draw.item.overlay))
-      drawMesh(pass, draw);
-    for (const draw of [
-      ...this.lines.filter((draw) => draw.item.overlay),
-      ...this.dynamicLines.values(),
-    ]) {
-      if (draw.item.visible === false) continue;
-      this.updateLine(draw);
-      pass.setPipeline(draw.pipeline);
-      pass.setBindGroup(0, draw.binding);
-      pass.setVertexBuffer(0, draw.vertices!);
-      pass.draw(6, draw.count);
-      this.metrics.draws++;
-    }
-    pass.end();
+    if (this.gridStrokes.size) stage("ReferenceGrid", overlay, (pass) => (this.gridStrokes.draw(pass), 0));
+    stage("Topology", overlay, (pass) => this.topology.draw(pass));
+    stage("Overlay", overlay, (pass) => this.surfaces.drawOverlay(pass) + this.annotations.draw(pass) + this.leaders.draw(pass));
+    passes("overlay", overlay);
     this.frame.end();
+    this.lastFrame = now;
     this.metrics.frames++;
-    this.owner.canvas.dataset.telosDisplay = JSON.stringify(
-      this.inspectDisplay(),
-    );
+    if (this.displayStale || this.programs !== this.owner.resources.pipelines.size) {
+      this.displayStale = false;
+      this.programs = this.owner.resources.pipelines.size;
+      this.owner.canvas.dataset.telosDisplay = JSON.stringify(this.inspectDisplay());
+    }
     this.owner.canvas.dataset.telosFieldDraws = String(this.metrics.fieldDraws);
     this.metrics.frameMs = performance.now() - started;
-    if (temporal?.needsFrame) this.invalidate();
+    if (temporal?.needsFrame || animated.length) this.invalidate();
   }
+  private programs = -1;
   /** Qualification readback uses the authoritative presented texture. */
   async readPixels(): Promise<Uint8Array> {
     const { width, height, target } = this.frame;
@@ -1131,13 +1013,11 @@ export class TelosHost {
       this.owner.resources.release(buffer);
   }
   private releaseDraws() {
-    for (const draw of [...this.meshes, ...this.lines, ...this.fields]) {
+    for (const draw of this.fields) {
       this.owner.resources.release(draw.uniform);
       if (draw.parameters) this.owner.resources.release(draw.parameters);
       if (draw.vertices) this.owner.resources.release(draw.vertices);
     }
-    this.meshes = [];
-    this.lines = [];
     this.fields = [];
   }
   dispose() {
@@ -1149,8 +1029,9 @@ export class TelosHost {
     this.detachDpr?.();
     this.detach?.();
     this.picker.dispose();
-    this.setDynamicLines([]);
+    this.passes.dispose();
     this.frameListeners.clear();
+    for (const part of [this.surfaces, this.topology, this.annotations, this.leaders, this.gridStrokes, this.shadows, ...Object.values(this.frames)]) part.dispose();
     this.releaseDraws();
     this.geometry.clear();
     this.temporal?.dispose();

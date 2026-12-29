@@ -239,8 +239,8 @@ export class TelosFrame {
     const pass = this.pass("Background", true, background);
     pass.end();
   }
-  pass(label: string, clear = false, background: GPUColor = [0, 0, 0, 1]) {
-    return this.encoder.beginRenderPass({
+  pass(label: string, clear = false, background: GPUColor = [0, 0, 0, 1], encoder = this.encoder) {
+    return encoder.beginRenderPass({
       label,
       colorAttachments: [
         {
@@ -257,6 +257,11 @@ export class TelosFrame {
         depthStoreOp: "store",
       },
     });
+  }
+  /** Submit what is recorded so far and keep the same attachments for the rest of the frame. */
+  flush() {
+    this.owner.device.queue.submit([this.encoder.finish()]);
+    this.encoder = this.owner.device.createCommandEncoder();
   }
   end() {
     if (this.color) {

@@ -11,14 +11,19 @@ const LINE = "mm ah rest ee eh oo rest ff ah mm eh rest oo ee ah mm rest".split(
 const side = (s, n) => ({ [`Raise ${n} arm`]: [-.4, 1.4, { [s + "uparm_ry"]: 1, [s + "uparm_rz"]: .75, [s + "clavicle_ry"]: .2 }], [`Swing ${n} arm`]: [-.8, 1.2, { [s + "uparm_rz"]: 1, [s + "uparm_ry"]: -.8 }], [`Bend ${n} elbow`]: [0, 1.7, { [s + "elbow_bend"]: 1 }], [`Lift ${n} leg`]: [-.5, 1.6, { [s + "upleg_rz"]: -1 }], [`${n === "left" ? "Left" : "Right"} leg out`]: [-.2, .8, { [s + "upleg_ry"]: -1 }], [`Bend ${n} knee`]: [0, 1.8, { [s + "knee_bend"]: 1 }] });
 const JOINTS = { "Twist waist": [-.5, .5, { spine_twist0: 1, spine_twist1: 1 }], "Bend forward": [-.35, .8, { spine_bend0: 1, spine_bend1: .7 }], "Lean sideways": [-.4, .4, { spine_lean0: 1, spine_lean1: .6 }], ...side("l_", "left"), ...side("r_", "right") };
 
+// The backdrop is the host's; the light entries only matter to models placed beside her.
+const STUDIO = { id: "mara", backdrop: { kind: "studio", base: [.125, .135, .15], accent: [.50, .58, .68], intensity: 1, vignette: 1.1 },
+  lighting: { ambient: .02, exposure: .8, sky: [.8, .9, 1], ground: [.35, .3, .27], hemisphere: .6, key: [-.55, .62, .63], keyColor: [1, .86, .73], keyIntensity: 3.2, fill: [.7, -.05, .5], fillColor: [.7, .8, 1], fillIntensity: .5, rim: [.7, .85, 1], rimIntensity: .6, selection: [1, .6, .1] },
+  grid: { minor: [.4, .4, .4], major: [.6, .6, .6], minorOpacity: .1, majorOpacity: .2, majorStep: 5, targetCells: 12, maxLines: 20, extentScale: 1, offset: 0 } };
+
 async function main() {
   if (!navigator.gpu) return fail("This needs WebGPU, which this browser doesn't offer. Try a current Chrome, Edge or Safari.");
-  let Character, TelosCamera, attachNavigation;
-  try { [{ Character }, { TelosCamera }, { attachNavigation }] = await Promise.all([import("./character.js"), import("./telos/camera.js"), import("./telos/navigation.js")]); } catch (e) { return fail("The page's code didn't load: " + e.message); }
-  const canvas = $("view"), stage = $("stage"); let mara;
-  try { mara = await Character.create(canvas, (p) => { $("bar").value = p; if (p >= 1) $("note").textContent = "Setting up the graphics card"; }, (m) => { console.error(m); fail("The graphics card stopped the page: " + m); }); }
+  let Character, TelosHost, attachNavigation;
+  try { [{ Character }, { TelosHost }, { attachNavigation }] = await Promise.all([import("./character.js"), import("./telos/host.js"), import("./telos/navigation.js")]); } catch (e) { return fail("The page's code didn't load: " + e.message); }
+  const canvas = $("view"), stage = $("stage"); let mara, host;
+  try { host = await TelosHost.create(canvas, (m) => { console.error(m); fail("The graphics card stopped the page: " + m); }); host.setPresentation(STUDIO); mara = await Character.join(host, (p) => { $("bar").value = p; if (p >= 1) $("note").textContent = "Setting up the graphics card"; }); }
   catch (e) { console.error(e); return fail(String(e.message).includes("adapter") ? "WebGPU is here, but it found no graphics card it can use." : "Mara couldn't load: " + e.message); }
-  const names = mara.meta.names, camera = new TelosCamera(); camera.fov = 24; camera.near = 5; camera.far = 1400;
+  const names = mara.meta.names, camera = host.camera; camera.fov = 24; camera.near = 5; camera.far = 1400;
   const front = () => { const tall = stage.clientHeight > stage.clientWidth * 1.15; const long = document.querySelector("#styles [aria-pressed=true]").dataset.style === "long"; camera.target.set(0, long ? 155.2 : 159.3, 2); camera.up.set(0, 1, 0); camera.position.set(tall ? 6 : 16, long ? 157 : 160, (tall ? 94 : 74) * (long ? 1.22 : 1)); camera.update(); };
   const whole = () => { const a = stage.clientWidth / stage.clientHeight, d = Math.max(178, 104 / a) / (2 * Math.tan(camera.fov * Math.PI / 360)); camera.target.set(0, 98, 0); camera.up.set(0, 1, 0); camera.position.set(d * .34, 112, d * .94); camera.update(); };
   whole(); attachNavigation(canvas, camera, () => {}); $("front").onclick = front; $("whole").onclick = whole;
@@ -66,7 +71,7 @@ async function main() {
     const ease = (a, b, k) => a + (b - a) * (1 - Math.exp(-dt * k)); st.yaw = ease(st.yaw, clamp(aim[0] * .38, .34) + idle[0], 3); st.pitch = ease(st.pitch, clamp(aim[1] * .35, .14) + idle[1] + now[jaw] * .02, 3); st.roll = ease(st.roll, calm ? 0 : Math.sin(t * .37) * .012, 3);
     st.gaze = [ease(st.gaze[0], clamp(aim[0] - st.yaw + glance[0], .5), 22), ease(st.gaze[1], clamp(aim[1] - st.pitch + glance[1], .3), 22)];
     st.light = +$("light").value; st.hair = +$("hair").value; st.lofts = $("lofts").checked; st.wind = +$("wind").value; st.style = document.querySelector("#styles [aria-pressed=true]").dataset.style; st.mouth = now[jaw] + .5 * now[low] + .4 * now[upr];
-    const w = stage.clientWidth, h = stage.clientHeight; camera.resize(w, h); mara.frame.resize(w, h, Math.min(devicePixelRatio || 1, 2, Math.sqrt(4.2e6 / Math.max(1, w * h)))); shown = mara.render(camera, now, st, t);
+    const w = stage.clientWidth, h = stage.clientHeight; host.resize(w, h, Math.min(devicePixelRatio || 1, 2, Math.sqrt(4.2e6 / Math.max(1, w * h)))); shown = mara.render(now, st, t);
     frames++; if (ms - since > 700) { rate = Math.max(1, frames * 1000 / (ms - since)); $("stats").textContent = `${Math.round(frames * 1000 / (ms - since))} frames a second, ${st.lofts ? (st.style === "long" ? mara.meta.long : mara.meta.hair).locks + " Aetheris lofts" : shown.toLocaleString("en-US") + " hairs"}`; frames = 0; since = ms; }
   }
   // Never queue more than two frames, and grow fewer hairs if the graphics card can't keep up.
@@ -76,6 +81,6 @@ async function main() {
     waiting++; step(ms); mara.owner.device.queue.onSubmittedWorkDone().then(() => { waiting--; });
     if (rate && !touched) { slow = rate < 28 ? slow + 1 : 0; rate = 0; if (slow >= 3) { slow = 0; $("hair").value = Math.max(.15, $("hair").value * .6); } }
   };
-  $("wait").hidden = true; window.mara = { mara, camera, st, now, step, pick, names, takePose, front, whole, bend, eased, mix }; if (!query.has("still")) requestAnimationFrame(loop);
+  $("wait").hidden = true; window.mara = { mara, host, camera, st, now, step, pick, names, takePose, front, whole, bend, eased, mix }; if (!query.has("still")) requestAnimationFrame(loop);
 }
 main();

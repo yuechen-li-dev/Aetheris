@@ -24,6 +24,17 @@ or recompile when toggled. Failed builds retain the last valid model's guides.
 The admitted example is
 `fixtures/Regression/Visualization/concept-structs.firmament`.
 
+## Large assemblies and custom drawing
+
+Repeated parts are drawn together, edges are batched, and parts outside the view are skipped, so the
+cost of a frame follows the number of different parts rather than the number of copies.
+
+Applications built on the package can add their own drawing to the scene with `host.addPass`. It shares
+the camera, depth and lights with the model. A custom pass that fails is removed with a message and the
+viewport carries on. Presentations can also ask for key-light shadows and physical shading; both are off
+in Cadmata and Helios. Fields do not take part in either. The package readme describes the interface and
+its limits.
+
 ## Shared renderer
 
 Cadmata's model, assembly, authoring overlays and PMI presentation share the Three Telos WebGPU host with Helios. It owns the camera, grid, mesh drawing, semantic topology lines, GPU leaders, selection projection and GPU resources. A supported browser/GPU is required for that path.

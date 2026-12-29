@@ -10,6 +10,9 @@ export * from "./modelView.js";
 export * from "./modelViewControls.js";
 export * from "./modelViewGroup.js";
 export * from "./presentation.js";
+export type { TelosPass, TelosPassContext, TelosPassHandle, TelosPassStage, TelosPassStatus } from "./passes.js";
+export { frustumPlanes, outsideFrustum, worldBounds, geometryBounds, type Bounds } from "./surfaces.js";
+export { shadowView } from "./shadows.js";
 
 export * from "./temporal.js";
 export * from "./concepts.js";

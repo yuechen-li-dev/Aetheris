@@ -4,12 +4,14 @@ Mara Venn is a fictional adult character and the base model for the common human
 
 Experimental. File formats here can change without notice.
 
-- `web/` is the page: skeleton (`body.js`), hair motion (`locks.js`), draw passes (`character.js`), shaders and packed data.
+- `web/` is the page: skeleton (`body.js`), hair motion (`locks.js`), the Telos pass that draws her (`character.js`), shaders and packed data.
 - `pipeline/` rebuilds that data from reference pictures. Everything needed to restart from any late stage is checked in.
 
 ## See her
 
 ```
+npm --prefix ../../Aetheris.Web.Runtime/telos ci
+npm --prefix ../../Aetheris.Web.Runtime/telos run build
 python3 pipeline/serve.py
 ```
 
@@ -41,6 +43,18 @@ Order matters: `export.py` rewrites `web/data/mara.json`, so `exportb.py` and th
 ```
 python3 shot.py '[{"n":"walk","pose":"Walk","view":"whole"}]' '[900,900]'
 ```
+
+## Put her in another scene
+
+She is one custom pass on a `TelosHost`, so she stands among ordinary models and shades them:
+
+```js
+const mara = await Character.join(host);   // host: any TelosHost whose page serves web/data and web/shaders
+mara.render(expressionWeights, state, seconds);   // see app.js for the state
+```
+
+She casts onto the host's shadow map but does not receive shadows from other models, and she keeps her own
+key light (`state.light`).
 
 ## Units
 

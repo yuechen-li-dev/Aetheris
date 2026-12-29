@@ -47,6 +47,62 @@ World-space meshes and lines accept explicit `depthMode`: `depth-tested`, `depth
 
 `overlayId` carries product-owned pick identity. DOM buttons receive their own DOM events; GPU picking prioritizes always-on-top authoring meshes, dynamic overlay leaders, construction lines/surfaces and then model geometry. Hidden or depth-occluded overlays do not steal geometry picks. This supplies graphics interaction identity, not CAD selector authority.
 
+## Batching and culling
+
+Opaque occurrences of one definition share an instanced draw. Consecutive lines with the same depth
+behaviour share one draw, whatever their width, colour or transform. Per-occurrence and per-line state
+lives in storage buffers that are written when the scene or presentation changes, not every frame.
+Mesh occurrences whose world box lies wholly outside the camera are skipped; definitions without a
+finite box never are. Translucent meshes are sorted and drawn one by one, overlays keep scene order.
+`metrics.draws`, `metrics.instances` and `metrics.culled` describe the last frame. Fields still take
+one draw each, and lines are not culled.
+
+## Custom passes
+
+`host.addPass(pass)` draws your own shaders in the host's scene, sharing its camera, depth, antialiasing
+and lights. Each pass is an object:
+
+| Member | When it runs |
+| --- | --- |
+| `id`, `stage` | `opaque` (default), `translucent` or `overlay` |
+| `setup(context)` | once; create buffers through `context.resources` |
+| `pipelines(context)` | after `setup`, and again when antialiasing changes the sample count |
+| `prepare(context)` | every frame before drawing, with `context.encoder` for compute and copies |
+| `draw(pass, context)` | every frame, inside a render pass on the shared attachments |
+| `castShadow(pass, context)` | depth only, while the presentation has shadows |
+| `bounds()` | world box for `fit` and for aiming shadows |
+| `animated` | true, or a function, to keep frames coming |
+| `dispose(context)` | on removal, rejection or host disposal |
+
+Prefix your WGSL with `context.frameCode` and put `context.frameLayout` first in the pipeline layout to
+use `telos` (camera, lights), `telosShadow`, `telosHemisphere` and `telosDisplay`. That group is bound
+for you; your own bindings start at group 1. A pass may instead bind its own group 0 and use
+`context.projection`.
+
+`addPass` returns a handle with `status`, `error`, `ready` and `remove()`. Every call into a pass is
+recorded, submitted and validated separately. If it throws, or the GPU rejects a shader, pipeline or
+command, that pass is removed, `handle.error` says why, and the viewport keeps drawing. Do GPU work
+inside these calls: errors raised elsewhere, such as an event handler, still stop the viewport, and
+nothing survives a lost device.
+
+`demos/mara/web/character.js` is a complete pass with compute, skinning and hair;
+`tests/host-witness.ts` has a short one.
+
+## Shadows and physical shading
+
+Both belong to the presentation and are off unless asked for:
+
+```ts
+host.setPresentation({ ...presentation, shading: "physical", shadows: { strength: 0.8, softness: 1.2, resolution: 2048 } });
+```
+
+Shadows come from the key light through one map fitted to everything that casts. The map is redrawn when
+the scene, the light or an animated caster changes, not when the camera moves. Large scenes share its
+resolution, so small parts in a big assembly get soft shadows. Translucent meshes and overlays do not
+cast. `physical` uses GGX with roughness and metallic, lit by the presentation's lights and hemisphere;
+there are no environment maps. CIR fields keep their own shader: they neither cast nor receive, and look
+the same in both modes.
+
 ## Native presentation
 
 `setPresentation(TelosPresentation)` supplies a static procedural backdrop,
@@ -59,7 +115,7 @@ one pipeline per sample/attachment configuration serves every preset.
 Presentation never changes camera, topology or source selection. An update
 resets optional temporal history and requests an on-demand frame. Unthemed
 callers retain the prior mesh lighting. CIR field shaders keep their existing ABI.
-No HDR bloom, shadow maps or physically simulated atmosphere are claimed.
+`shadows` and `shading: "physical"` are optional (below). No HDR bloom or physically simulated atmosphere is claimed.
 See `docs/public/firmament/viewport-themes.md` for the product choices.
 
 ## Surface inspection

@@ -1,5 +1,6 @@
 import type { TelosDevice } from "./device.js";
 import type { TelosField, TelosDepthMode } from "./contracts.js";
+import { telosLayouts } from "./frameState.js";
 const vertexLayout: GPUVertexBufferLayout = {
   arrayStride: 12,
   attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }],
@@ -18,6 +19,22 @@ function fieldLayout(device: GPUDevice) {
       ],
     })],
   });
+}
+
+const drawLayout = (owner: TelosDevice, kind: "surfaces" | "strokes") => {
+  const layouts = telosLayouts(owner);
+  return owner.device.createPipelineLayout({ bindGroupLayouts: [layouts.frame, layouts[kind]] });
+};
+/** Surfaces into the shadow map: the mesh vertex shader, depth only, one sample. */
+export function shadowPipeline(owner: TelosDevice) {
+  return owner.resources.pipeline(JSON.stringify(["telos-mesh/2", "shadow"]), () => owner.device.createRenderPipeline({
+    label: "telos-shadow",
+    layout: drawLayout(owner, "surfaces"),
+    vertex: { module: owner.resources.module("telos-mesh/2", owner.shaders.frame + owner.shaders.mesh), entryPoint: "vertex",
+      buffers: [vertexLayout, { arrayStride: 12, attributes: [{ shaderLocation: 1, offset: 0, format: "float32x3" }] }] },
+    primitive: { topology: "triangle-list", cullMode: "none" },
+    depthStencil: { format: "depth32float", depthWriteEnabled: true, depthCompare: "less", depthBias: 1, depthBiasSlopeScale: 1.5 },
+  }));
 }
 
 /** Cache identity includes shader semantics, drawing state and authoritative attachment formats. */
@@ -39,7 +56,7 @@ export function telosPipeline(
         : "depth-tested");
   const id =
     artifact?.shaderId ??
-    "telos-" + (kind.includes("mesh") ? "mesh/1" : "line/2");
+    "telos-" + (kind.includes("mesh") ? "mesh/2" : "line/3");
   const key = JSON.stringify([
     id,
     kind,
@@ -54,14 +71,16 @@ export function telosPipeline(
   const shader = resources.module(
     id,
     artifact?.wgsl ??
-      (kind.includes("mesh") ? owner.shaders.mesh : owner.shaders.line),
+      owner.shaders.frame + (kind.includes("mesh") ? owner.shaders.mesh : owner.shaders.line),
   );
   return resources.pipeline(key, () =>
     owner.device.createRenderPipeline({
       label: key,
-      layout: artifact?.bindings[1]?.kind === "rgba32float"
-        ? fieldLayout(owner.device)
-        : "auto",
+      layout: !artifact
+        ? drawLayout(owner, kind.includes("mesh") ? "surfaces" : "strokes")
+        : artifact.bindings[1]?.kind === "rgba32float"
+          ? fieldLayout(owner.device)
+          : "auto",
       vertex: {
         module: shader,
         entryPoint: artifact?.vertexEntryPoint ?? "vertex",
@@ -106,11 +125,12 @@ export function telosPipeline(
               ]
             : [
                 {
-                  arrayStride: 24,
+                  arrayStride: 28,
                   stepMode: "instance",
                   attributes: [
                     { shaderLocation: 0, offset: 0, format: "float32x3" },
                     { shaderLocation: 1, offset: 12, format: "float32x3" },
+                    { shaderLocation: 2, offset: 24, format: "uint32" },
                   ],
                 },
               ],

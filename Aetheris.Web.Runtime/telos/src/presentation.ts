@@ -13,6 +13,10 @@ export interface TelosPresentation {
     rim: Vec3; rimIntensity: number;
     selection: Vec3;
   };
+  /** `standard` is the bounded engineering look. `physical` shades with roughness and metallic as measured quantities. */
+  shading?: "standard" | "physical";
+  /** Shadows from the key light. Omitted means none, and costs nothing. */
+  shadows?: { strength: number; softness?: number; resolution?: number };
   grid: { minor: Vec3; major: Vec3; minorOpacity: number; majorOpacity: number;
     majorStep: number; targetCells: number; maxLines: number; extentScale: number; offset: number };
 }

@@ -68,7 +68,7 @@ public static class FirmamentLanguageAnalysisService
             return new(document, revision, tokens, assembly.Diagnostics.Select(d => new FirmamentLanguageDiagnostic(d.Severity == AssemblyDiagnosticSeverity.Error ? "error" : "information", d.Code, d.Message, 0, 0)).ToArray());
         }
         if(Syntax.FirmamentSyntaxTraversal.Declarations(documentSyntax).FirstOrDefault(d=>d.Type.Name.Text is "Mold" or "BodyState" or "SculptState" or "MeshState"
-            || d.Type.Name.Text=="LinearElastic" && d.Modifiers.Any(m=>m.Name.Text is "Analysis" or "analysis")) is {} externalDomain)
+            || Syntax.FirmamentAnalysisSyntax.Is(d)) is {} externalDomain)
         {
             // Editor analysis never materializes sculpt states or runs engineering.
             // The owning compilation supplies semantic/capability diagnostics.

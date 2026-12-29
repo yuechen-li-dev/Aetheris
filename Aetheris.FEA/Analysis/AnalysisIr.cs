@@ -5,7 +5,7 @@ using Aetheris.Kernel.StandardLibrary.Materials;
 
 namespace Aetheris.FEA.Analysis;
 
-public enum AnalysisKind { LinearStaticElasticity }
+public enum AnalysisKind { LinearStaticElasticity, Vibration }
 public enum AnalysisMode { ProductionSolid, ExperimentalShell, LayeredPlate }
 public enum ThinWallGeometryMapKind { Flat, Cylindrical }
 public enum AnalysisResultField { Displacement, Strain, Stress, ReactionForce, StrainEnergy }
@@ -158,7 +158,8 @@ public sealed record LinearElasticAnalysisIr(
     ExperimentalShellSettings? ExperimentalShell = null,
     MidsurfacePatchGraph? MidsurfacePatchGraph = null,
     IReadOnlyList<BodyForceIr>? BodyForces = null,
-    LayeredPlateSettings? LayeredPlate = null);
+    LayeredPlateSettings? LayeredPlate = null,
+    VibrationSettings? Vibration = null);
 
 public enum AnalysisDiagnosticSeverity { Info, Warning, Error }
 public sealed record AnalysisDiagnostic(string Code, AnalysisDiagnosticSeverity Severity, string Message, AnalysisProvenance? Provenance = null);

@@ -41,31 +41,32 @@ public static class FirmamentAnalysisCompiler
             d.Code+": "+d.Message,"Firmament.Analysis")
         {OriginalSourceSpan=d.Provenance is {Length:>0} span?new(span.Start,span.Length):null}).ToArray();
     /// <summary>An Analysis of one part. One inside an Assembly is part of that product; <see cref="AssemblyAnalysisCompiler"/> reads it.</summary>
-    public static bool IsAnalysisSource(string source) => source.Contains("LinearElastic", StringComparison.Ordinal)
-        && FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).Any(d => d.Type.Name.Text == "LinearElastic" && d.Modifiers.Any(m=>m.Name.Text is "Analysis" or "analysis"))
+    public static bool IsAnalysisSource(string source) => FirmamentAnalysisSyntax.Mentions(source)
+        && FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).Any(FirmamentAnalysisSyntax.Is)
         && !AssemblyAnalysisCompiler.IsAssemblyAnalysis(source);
     public static FirmamentAnalysisCompilation Compile(string source,string? sourcePath=null,string? sourceDirectory=null,IReadOnlyDictionary<string,FirmamentAnalysisResource>? resources=null,IMaterialResolver? materialResolver=null)
     {
         var started=System.Diagnostics.Stopwatch.GetTimestamp();var diagnostics=new List<AnalysisDiagnostic>();
-        var binding=new FirmamentDomainBinding(source,sourcePath??"<memory>","LinearElastic",new HashSet<string>(StringComparer.Ordinal));
+        var vibration=FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).Any(d=>FirmamentAnalysisSyntax.Is(d)&&d.Type.Name.Text==FirmamentAnalysisSyntax.Vibration);
+        var binding=new FirmamentDomainBinding(source,sourcePath??"<memory>",vibration?FirmamentAnalysisSyntax.Vibration:FirmamentAnalysisSyntax.LinearElastic,new HashSet<string>(StringComparer.Ordinal));
         diagnostics.AddRange(binding.Diagnostics.Select(d=>new AnalysisDiagnostic(d.Code,AnalysisDiagnosticSeverity.Error,d.Message,
             new(sourcePath??"<memory>",d.SourceSpan?.Start??0,d.SourceSpan?.Length??0,d.Target??"analysis admission"))));
         if(diagnostics.Count>0)return Done(null,diagnostics,started);
         source=binding.Source;
         var declarations=FirmamentSyntaxTraversal.Declarations(binding.Document).ToArray();
-        var analyses=declarations.Where(d=>d.Type.Name.Text=="LinearElastic" && d.Modifiers.Any(m=>m.Name.Text is "Analysis" or "analysis")).ToArray();
-        if(analyses.Length!=1)return Done(null,[Error("firmament-analysis-cardinality","Exactly one Analysis LinearElastic declaration is required.",sourcePath)],started);
+        var analyses=declarations.Where(FirmamentAnalysisSyntax.Is).ToArray();
+        if(analyses.Length!=1)return Done(null,[Error("firmament-analysis-cardinality","Exactly one Analysis declaration is required, LinearElastic or Vibration.",sourcePath)],started);
         var declaration=analyses[0];
         var block=new Scope(declaration,source,sourcePath??"<memory>",binding.Nominal,binding.OriginalSpan).AllowModifier("Analysis").AllowModifier("analysis");
         var open=0;
-        var analysisSpan=new AnalysisProvenance(sourcePath??"<memory>",declaration.Span.Start,declaration.Span.Length,"Analysis LinearElastic "+declaration.Name?.Text);
+        var analysisSpan=new AnalysisProvenance(sourcePath??"<memory>",declaration.Span.Start,declaration.Span.Length,"Analysis "+declaration.Type.Name.Text+" "+declaration.Name?.Text);
         var chars=source.ToCharArray();for(var i=declaration.Span.Start;i<declaration.Span.Start+declaration.Span.Length;i++)if(chars[i] is not ('\r' or '\n'))chars[i]=' ';
         var partRegions=NamedRegionAuthoring.Resolve(new string(chars),new string(chars));
         if(partRegions.Diagnostics.Count>0)
             return Done(null,partRegions.Diagnostics.Select(d=>new AnalysisDiagnostic(d.Code,AnalysisDiagnosticSeverity.Error,d.Message,
                 d.SourceSpan is {} span?new(sourcePath??"<memory>",binding.OriginalSpan(span)?.Start??span.Start,span.Length,"Region"):analysisSpan)).ToArray(),started);
         var stripped=partRegions.Source;
-        var modeText=Scalar(block,"mode")??nameof(AnalysisMode.ProductionSolid);
+        var modeText=(vibration?null:Scalar(block,"mode"))??nameof(AnalysisMode.ProductionSolid);
         if((!Enum.TryParse<AnalysisMode>(modeText,true,out var mode)||!Enum.IsDefined(mode))){diagnostics.Add(Error("fea-analysis-mode-invalid",$"Analysis mode '{modeText}' is unsupported.",sourcePath));return Done(null,diagnostics,started);}
         var bodyExpression=Scalar(block,"body")??string.Empty;
         var bodyValue=block.Take("Body");
@@ -386,6 +387,19 @@ public static class FirmamentAnalysisCompiler
             return FirmamentAnalysisSemanticProducer.Normalize(path,bodyId,semanticFaceIds,provenance,sourceKind);
         }
         var constraints=ReadRestraints(block,open,sourcePath,Faces,diagnostics);
+        if(vibration)
+        {
+            var settings=VibrationReader.Read(block,binding,sourcePath??"<memory>",diagnostics);
+            if(material.DensityKilogramsPerCubicMeter is null or <=0)diagnostics.Add(Error("vibration-density-missing","A tone depends on the mass. Give the material a density, such as 2700kg/m3.",sourcePath));
+            var place=new AnalysisProvenance(sourcePath??"<memory>",declaration.Span.Start,declaration.Span.Length,"body "+bodyId,ExactBrepFaceId:brepBodyId);
+            var vibrationIr=new LinearElasticAnalysisIr(declaration.Name!.Text,AnalysisKind.Vibration,new(bodyId,sourceKind,region!,brepBodyId,resourceHash,place){Openings=openings},[material],constraints,[],
+                new HashSet<AnalysisResultField>(),AdaptiveRefinement.StartingLattice(region!),analysisSpan,mode){Vibration=settings};
+            diagnostics.AddRange(block.CompleteTree().Select(d=>new AnalysisDiagnostic(d.Code,AnalysisDiagnosticSeverity.Error,d.Message,
+                new(sourcePath??"<memory>",d.SourceSpan?.Start??0,d.SourceSpan?.Length??0,d.Target??"analysis binding"))));
+            // Everything the static checks say of a material and a restraint holds here too. That there is no load, and nothing holding the part, does not.
+            diagnostics.AddRange(AnalysisIrValidator.Validate(vibrationIr).Where(d=>d.Code is not ("fea-rigid-body-mode" or "fea-missing-load" or "fea-empty-loads")));
+            return Done(vibrationIr,diagnostics,started);
+        }
         var loads=new List<BoundaryLoadIr>();
         foreach(var nested in NestedAll(block,"Bearing"))
         {

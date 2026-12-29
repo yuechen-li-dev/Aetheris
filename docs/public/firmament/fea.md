@@ -12,6 +12,8 @@ Starting grid 22 x 11 x 1, chosen from the shape. Quadratic cells, refined where
 Tension: ... max von Mises=30954245 Pa (estimated error 0.5%); converged
 ```
 
+For the tones a part rings at, see [Tones of a part](vibration.md).
+
 You do not mesh the part. A regular grid is laid over it, cells that the surface cuts are integrated over their occupied part, and the grid is refined where the stress needs it. The peak is reported as `converged` or `unresolved`.
 
 ### How close it gets

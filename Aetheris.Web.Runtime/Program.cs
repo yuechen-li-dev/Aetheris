@@ -58,6 +58,7 @@ public static partial class Program
                 "readDxf" => ReadDxf(request),
                 "draftFea" => DraftFea(request),
                 "solveFea" => SolveFea(request),
+                "ring" => Ring(request),
                 "proposeCnc" => ProposeCnc(request),
                 "judgeQuotes" => JudgeQuotes(request),
                 "contourReview" => ReviewContour(request),
@@ -375,7 +376,7 @@ public static partial class Program
 
     private sealed record WebDrawing(string Text, string Name, double Thickness, string? Layer = null, double? MillimetresPerUnit = null,
         string? GeneralTolerance = null, string? BackDatum = null);
-    private sealed record WebRequest(string Operation, string? SessionId = null, string? Source = null,
+    private sealed record WebRequest(string Operation, string? SessionId = null, string? Source = null, string? Part = null,
         string? SourceName = null, string? PropertyId = null, WebPropertyValue? Value = null,
         string? SourceRevision = null, int? Offset = null, string? ConstructSemanticId = null,
         string? FieldId = null, FirmamentProjectedValue? FieldValue = null, int? BuildRevision = null,

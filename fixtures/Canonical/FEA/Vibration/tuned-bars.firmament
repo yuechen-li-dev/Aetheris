@@ -1,0 +1,49 @@
+// One octave of xylophone bars. The arch under each bar pulls its second tone up to two octaves above the first;
+// a plain bar's second tone is 2.76 times the first and sounds sour.
+// The lengths and depths were found from the notes:
+//   aetheris fea tuned-bars.firmament --solve length,deep --source-out retuned.firmament
+Template<
+    note: String,
+    length: Length = 240mm within 80mm..600mm,
+    deep: Length = 4.5mm within 0.5mm..7mm>
+Model XylophoneBar {
+    units: mm
+    // The arch reaches 27% of the length to each side of the middle.
+    Static reach: Length = length * 0.27
+    Static radius: Length = (reach * (reach / deep) + deep) / 2
+    Concept Struct side on XZ {
+        Point2 A { position: [-length / 2, 0mm] }
+        Point2 B { position: [-reach, 0mm] }
+        Point2 C { position: [reach, 0mm] }
+        Point2 D { position: [length / 2, 0mm] }
+        Point2 E { position: [length / 2, 8mm] }
+        Point2 F { position: [-length / 2, 8mm] }
+        Point2 O { position: [0mm, deep - radius] }
+        Line2 left { from: A; to: B }
+        Arc2 arch { center: O; from: C; to: B }
+        Line2 right { from: C; to: D }
+        Line2 end { from: D; to: E }
+        Line2 top { from: E; to: F }
+        Line2 start { from: F; to: A }
+    }
+    Profile Side using side { Loop Outer { left |> arch |> right |> end |> top |> start |> Close } }
+    Extrude Bar { profile: Side; from: 0mm; to: 30mm }
+    Analysis Vibration Ring {
+        body: Bar
+        material: Standard.Materials.Aluminum.6061_T6
+        modes: 3
+        lossFactor: 0.001
+        // At the end of the centreline, where every bending tone moves and no twist does.
+        Strike End { at: [length / 2, -15mm, 8mm]; along: -Z }
+        Require pitch => Tone(1) == note tol 3cents
+        Require twoOctaves => Tone(2) / Tone(1) == 4 tol 0.02
+    }
+}
+Model C5 = XylophoneBar<note: "C5", length: 189.58mm, deep: 4.52mm>
+Model D5 = XylophoneBar<note: "D5", length: 178.69mm, deep: 4.53mm>
+Model E5 = XylophoneBar<note: "E5", length: 168.48mm, deep: 4.53mm>
+Model F5 = XylophoneBar<note: "F5", length: 163.57mm, deep: 4.54mm>
+Model G5 = XylophoneBar<note: "G5", length: 154.01mm, deep: 4.55mm>
+Model A5 = XylophoneBar<note: "A5", length: 145.07mm, deep: 4.56mm>
+Model B5 = XylophoneBar<note: "B5", length: 136.76mm, deep: 4.57mm>
+Model C6 = XylophoneBar<note: "C6", length: 132.56mm, deep: 4.58mm>

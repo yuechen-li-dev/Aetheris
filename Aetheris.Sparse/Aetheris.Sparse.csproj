@@ -4,4 +4,7 @@
     <Description>Managed sparse matrix assembly, compressed row operators and preconditioned conjugate gradients.</Description>
     <PackageTags>sparse;linear-algebra;csr;pcg;fea</PackageTags>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aetheris.FEA" />
+  </ItemGroup>
 </Project>

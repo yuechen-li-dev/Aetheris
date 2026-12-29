@@ -48,6 +48,7 @@ public static partial class Program
         if (AssemblyAnalysisCompiler.IsAssemblyAnalysis(source)) throw new WebRuntimeException("fea-assembly","This study is of an assembly. Run aetheris fea in the CLI for it.");
         var compiled = FirmamentAnalysisCompiler.Compile(source, "study.firmament",
             resources: new Dictionary<string,FirmamentAnalysisResource>());
+        if (compiled.Analysis?.Vibration is not null) throw new WebRuntimeException("fea-vibration","This is a Vibration. Use ring.");
         if (!compiled.IsSuccess || compiled.Analysis is not { } a)
             throw new WebRuntimeException("fea-setup",string.Join("\n",compiled.Diagnostics.Select(d=>d.Message).Distinct().Take(8)));
         if (a.Body.GeometrySource != AnalysisGeometrySourceKind.FirmamentNative ||

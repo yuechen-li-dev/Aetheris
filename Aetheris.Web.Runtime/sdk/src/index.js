@@ -137,6 +137,9 @@ export class Aetheris {
   solveFea(source) {
     return this.transport.request({ operation: 'solveFea', source });
   }
+  ring(source, options = {}) {
+    return this.transport.request({ operation: 'ring', source, part: options.part });
+  }
   contourReview(source, shopSource, shopProfile, contour) {
     return this.transport.request({ operation: 'contourReview', source, shopSource, shopProfile, contour });
   }

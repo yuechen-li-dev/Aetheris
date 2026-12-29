@@ -1,0 +1,10 @@
+// A free aluminium bar. Beam theory: the second tone is 2.757 times the first, which no scale has.
+Model PlainBar {
+    units: mm
+    Box Bar { size: [240mm, 20mm, 6mm] }
+
+    Analysis Vibration Ring {
+        body: Bar
+        material: Standard.Materials.Aluminum.6061_T6
+    }
+}

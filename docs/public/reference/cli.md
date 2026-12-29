@@ -27,7 +27,7 @@ Commands use `aetheris` unless a separate executable is shown. The optional `aet
 | `analyze compound <step> [--json]` | Inspect each disconnected rigid root and report exact or estimated volumes in mm³ |
 | `analyze compare <reference.step> <candidate.step> [--shape [--shape-resolution N]] [--json]` | Compare two parts: bounds, counts and surface families; with `--shape`, also which analytic surfaces each side lacks and where material differs |
 | `view <file>` | Open in bundled Cadmata |
-| `fea <file> --out-dir dir [--json]` | Compile and solve the bounded linear-elastic analysis |
+| `fea <file> --out-dir dir [--json]` | Compile and solve the bounded linear-elastic analysis, or find [the tones of a part](../firmament/vibration.md) and write its sound |
 | `sheetmetal ...` | Inspect, recognize, recover, compare, or flatten Sheet Metal |
 | `sculpture build <source> ...` | Build the bounded non-manufacturing Sol 1 AP242 artwork, evidence, and SVG preview |
 | `section-chain <build\|inspect\|validate> <file.firmament\|flagship\|twist\|two-profile> ...` | Lower authored SectionChain, `Loft`, or `Loft<Hollow>` into SectionChain IR and report frames, spans, correspondence, pcurves, conservative intersection qualification, STEP, and reimport evidence |

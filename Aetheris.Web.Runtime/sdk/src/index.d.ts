@@ -275,6 +275,21 @@ export interface FeaResult {
   /** [x,y,z] mm and von Mises MPa at recovered stress sites. */
   stress: [number,number,number,number][];
 }
+export interface RingResult {
+  analysis: string; body: string; material: string; massGrams: number; support: 'free' | 'held';
+  /** Named parts of the source when it holds several, and the one solved. */
+  parts: string[]; part: string | null;
+  /** Lowest first. `note` is the nearest one, as typed in Firmament: FSharp5. `error` is in cents. */
+  tones: { hertz: number; error: number; note: string; cents: number }[];
+  requirements: { name: string; text: string; verdict: 'Met' | 'NotMet' | 'Unresolved'; measured: number }[];
+  lossFactor: number; lossFactorAssumed: boolean; unknowns: number; messages: string[];
+  /** The surface in mm, and how each tone moves each vertex, for unit modal mass. */
+  positions: number[]; indices: number[]; shapes: number[][];
+  /** Where the source strikes the part, or where a player would. */
+  strike: { at: [number, number, number]; along: [number, number, number] };
+  /** Seconds that a medium mallet stays on the part. */
+  contact: number;
+}
 export interface QuoteOffer {
   directUsd: number | null; days: number | null; reference?: string;
   makeMinutes?: number; geometry?: boolean; problem?: string;
@@ -298,6 +313,8 @@ export class Aetheris {
     findings: { kind: 'LeftOut' | 'NotDimensioned' | 'Refused'; message: string }[] }>;
   draftFea(source: string): Promise<{ source: string; generated: boolean }>;
   solveFea(source: string): Promise<FeaResult>;
+  /** The natural tones of the part in an Analysis Vibration. */
+  ring(source: string, options?: { /** One of several named parts; the first by default. */ part?: string }): Promise<RingResult>;
   capabilityStudy(capability: CapabilityStudy): Promise<CapabilityResult>;
   crossedGage(study: CrossedStudy): Promise<CrossedResult>;
   /** Review draft only. Bind part.firmament and shop.firmament and verify with buildCnc. */

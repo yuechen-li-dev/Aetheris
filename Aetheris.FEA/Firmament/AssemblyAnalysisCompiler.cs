@@ -57,7 +57,7 @@ public static class AssemblyAnalysisCompiler
 {
     private static readonly string[] Idealizations = ["Bonded", "Sliding", "Pin", "Separate"];
 
-    public static bool IsAssemblyAnalysis(string source) => source.Contains("LinearElastic", StringComparison.Ordinal) && AssemblyAnalyses.Of(FirmamentSyntaxParser.Parse(source).Document).Count > 0;
+    public static bool IsAssemblyAnalysis(string source) => FirmamentAnalysisSyntax.Mentions(source) && AssemblyAnalyses.Of(FirmamentSyntaxParser.Parse(source).Document).Count > 0;
 
     public static AssemblyAnalysisCompilation CompileFile(string path)
     {
@@ -78,7 +78,7 @@ public static class AssemblyAnalysisCompiler
         if (declared is not [var declaration] || declaration.Type.Name.Text != "LinearElastic" || declaration.Name is null)
         {
             var second = declared.Count > 1 ? declared[1] : declared.Count == 1 ? declared[0] : null;
-            diagnostics.Add(new("firmament-analysis-cardinality", AnalysisDiagnosticSeverity.Error, "An Assembly to analyse has one 'Analysis LinearElastic Name { … }'.", second is null ? null : At(second, "Analysis")));
+            diagnostics.Add(new("firmament-analysis-cardinality", AnalysisDiagnosticSeverity.Error, declared.Any(d => d.Type.Name.Text == FirmamentAnalysisSyntax.Vibration) ? "Analysis Vibration takes one part. Put it beside the Model." : "An Assembly to analyse has one 'Analysis LinearElastic Name { … }'.", second is null ? null : At(second, "Analysis")));
             return Done();
         }
         var whole = At(declaration, "Analysis LinearElastic " + declaration.Name.Text);

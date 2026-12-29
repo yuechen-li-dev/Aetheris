@@ -33,6 +33,22 @@ public static class PartFamily
         }).ToArray();
     }
 
+    /// <summary>The source with other values for one named part of a Template. A value already given is replaced where it stands.</summary>
+    public static string With(string source, string part, IReadOnlyDictionary<string, string> values)
+    {
+        var declaration = FirmamentSyntaxParser.Parse(source).Document.Statements.OfType<DeclarationSyntax>()
+            .Single(d => d is { Type.Name.Text: "Model", Body: null, Initializer: SpecializationSyntax } && d.Name?.Text == part);
+        var given = (SpecializationSyntax)declaration.Initializer!;
+        var edits = new List<(int Start, int Length, string Text)>(); var added = new List<string>();
+        foreach (var (name, text) in values)
+            if (given.Arguments.FirstOrDefault(a => a.Name?.Text == name) is { } argument) edits.Add((argument.Value.Span.Start, argument.Value.Span.Length, text));
+            else added.Add($"{name}: {text}");
+        // Before the closing bracket of the list.
+        if (added.Count > 0) edits.Add((given.Span.Start + given.Span.Length - 1, 0, (given.Arguments.Count > 0 ? ", " : "") + string.Join(", ", added)));
+        foreach (var (start, length, text) in edits.OrderByDescending(e => e.Start)) source = source[..start] + text + source[(start + length)..];
+        return source;
+    }
+
     /// <summary>The error for a file that names several parts where one is wanted, or null.</summary>
     internal static string? Refusal(string source)
     {

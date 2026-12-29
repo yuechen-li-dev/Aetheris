@@ -68,3 +68,5 @@ Agreed 2026-12-25.
   inside AutoCAD). DXF: `Profile X = Dxf { … }` and `aetheris dxf` (`reports/2026-12/dxf-and-placement-pmi.md`). Revit, out:
   a Template becomes a family and each named part a type (`src/revit`, not yet run inside Revit; `reports/2026-12/revit-families.md`).
   Then Revit in; NX by journal.
+- [x] **16. Tones of a part.** `Analysis Vibration`, sizing from a note, sound in Helios and banks for Musica (`reports/2026-12/tones-of-a-part.md`). Left: a drum or bell,
+  a measured bar.

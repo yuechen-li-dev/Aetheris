@@ -1,0 +1,62 @@
+# Mara Venn
+
+Mara Venn is a fictional adult character and the base model for the common humanoid runtime: a full body with a 127-joint skeleton, 21 face shapes, eyes, teeth, brows, a crop and long moving hair, drawn in the browser by WebGPU on Three Telos.
+
+Experimental. File formats here can change without notice.
+
+- `web/` is the page: skeleton (`body.js`), hair motion (`locks.js`), draw passes (`character.js`), shaders and packed data.
+- `pipeline/` rebuilds that data from reference pictures. Everything needed to restart from any late stage is checked in.
+
+## See her
+
+```
+python3 pipeline/serve.py
+```
+
+Open the address it prints in a browser with WebGPU. The page loads `three` from a CDN for vector math.
+
+## Change her
+
+Python 3 with `numpy scipy opencv-python-headless embreex mediapipe playwright`, plus .NET 10 for the hair. Set `PY` if `python3` is not the right interpreter. Two third-party inputs are not checked in:
+
+| Put in | Get from |
+| --- | --- |
+| `pipeline/external/mhr/repo` | https://github.com/facebookresearch/MHR (v1.2.2) |
+| `pipeline/external/mhr/assets0` | `lod0.npz` (2.7 GB) and `rig.npz` from that release |
+| `pipeline/external/ict` | https://github.com/ICT-VGL/ICT-FaceKit (only to redo the mouth) |
+
+| To change | Edit | Then run, from `pipeline/` |
+| --- | --- | --- |
+| Poses | `body/poses.py` (limb directions, not angles) | in `body/`: `poses.py`, remove `corr.npz`, `exportb.py` |
+| Body skin, outfit, hems | `body/bakeb.py`, `body/finb.py` | in `body/`: `bakeb.py`, `finb.py`, `exportb.py` |
+| Body shape | `body/fitb.py`, `body/splice.py` | in `body/`: both, then `patchrig.py`; `export.py`; in `body/`: `exportb.py`; `long.sh` |
+| Long hair | `longlocks.py` (spines), `hairlong.py` (strands) | `dotnet build hairloft -c Release`, `long.sh` |
+| Crop hair | `locks.py`, `hairlofts.py` | `hair.sh` |
+| Face, eyes, mouth | `l_bake.py`, `l_lids.py`, `l_parts.py`, `rig.py`, `rig2.py` | `all.sh`, then the body shape steps from `patchrig.py` on |
+
+Order matters: `export.py` rewrites `web/data/mara.json`, so `exportb.py` and then `long.sh` must follow it. `rig2.py` writes `rig.npz`; copy that to `rig_bust.npz` before `patchrig.py`, which reads the bust and writes the body version.
+
+`shot.py` renders stills in headless Chromium without a GPU (about 40 s each with long hair):
+
+```
+python3 shot.py '[{"n":"walk","pose":"Walk","view":"whole"}]' '[900,900]'
+```
+
+## Units
+
+Centimetres in head scale, Y up, facing +Z, floor at y = 23.2. She is 148.7 tall in these units; multiply by 1.15 for 170 cm.
+
+## Known limits
+
+- Toes are not separate, nails are painted, and the hands use generic skin.
+- Hair cuts into a fully raised shoulder, and locks do not collide with each other.
+- Shape corrections exist for the eight named poses only, not for slider poses.
+- The outfit is painted on the body, not separate cloth.
+
+## Sources and licences
+
+Repository terms apply to the code and to her as a character asset, except for the parts below, which keep their own licences. Full texts are in `web/notices.txt`.
+
+- Body and head topology, skeleton, expressions: Momentum Human Rig, Meta, Apache 2.0. Reshaped and cut.
+- Mouth interior and mouth shapes: ICT-FaceKit, USC, MIT.
+- Reference pictures in `pipeline/ref` and `pipeline/body/b*.jpg` were made with GPT image generation for this project.

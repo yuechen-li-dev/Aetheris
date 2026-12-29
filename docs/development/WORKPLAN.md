@@ -72,3 +72,5 @@ Agreed 2026-12-25.
   a measured bar.
 - [ ] **17. Garments.** `aetheris garment fit`: a T-shirt with set-in sleeves and a full-circle skirt fit Anatolia, with pictures an agent can
   read. Report `reports/2026-12/garments-that-fit.md`. The earlier solver is removed. Then: Templates, layers, game and DAZ export.
+- [ ] **18. Mara Venn and Telos for characters.** Full posable body, hair and expressions are checked in under `demos/mara`, page and pipeline.
+  Next: Telos pass hook, instancing, culling and contained shader failures, then Mara on the shared host. Then garments on her.

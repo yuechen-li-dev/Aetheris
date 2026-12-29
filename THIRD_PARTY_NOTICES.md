@@ -53,6 +53,15 @@ OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
+## Mara Venn character demo
+
+`demos/mara` contains geometry, skeleton, weights and expression shapes derived
+from **Momentum Human Rig v1.2.2** (Copyright Meta Platforms, Inc. and
+affiliates, Apache License 2.0), reshaped and cut, and mouth geometry derived
+from **ICT-FaceKit** (University of Southern California, MIT License), scaled
+and fitted. Both keep their own licenses and are not relicensed as AGPL code.
+Full texts: `demos/mara/web/notices.txt`.
+
 ## Antonia Polygon original base figure
 
 The HUMANOID-X1 adoption candidate is based on **Antonia Polygon** by

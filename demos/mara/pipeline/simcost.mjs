@@ -1,0 +1,5 @@
+import fs from 'fs';const m=JSON.parse(fs.readFileSync('web/data/mara.json')),L=m.long;fs.copyFileSync('web/locks.js','/tmp/locks.mjs');const {Locks}=await import('/tmp/locks.mjs');
+const b=fs.readFileSync('web/data/long-locks.bin').subarray(16),i=new Int16Array(b.buffer.slice(b.byteOffset,b.byteOffset+L.locks*L.points*6)),r=new Float32Array(L.locks*L.points*4);for(let k=0;k<L.locks*L.points;k++)for(let a=0;a<3;a++)r[k*4+a]=i[k*3+a]/600+(a==1?160:0);
+const k=new Locks(r,L.locks,L.points,L.t,L.body);const max=()=>{let q=0;for(let n=0;n<L.locks*L.points;n++)q=Math.max(q,Math.hypot(...k.offset.subarray(n*4,n*4+3)));return q.toFixed(2)};
+let T=0;const run=(n,s)=>{const o=[];for(let j=0;j<n;j++){T+=1/60;k.step(typeof s=='function'?s(j):s,T);if(j%Math.ceil(n/8)==0)o.push(max())}return o.join(' ')};const z={yaw:0,pitch:0,roll:0,wind:0};
+console.log('rest',run(60,z));console.log('wind 1',run(240,{...z,wind:1}));console.log('settle',run(180,z));console.log('quick turn',run(120,j=>({...z,yaw:Math.min(1,j/18)*.34})));let t=performance.now();run(600,{...z,wind:1});console.log('ms per frame',((performance.now()-t)/600).toFixed(2));

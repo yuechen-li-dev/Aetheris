@@ -1,0 +1,23 @@
+# third-party inputs you download yourself; see README.md
+pipeline/external/
+# rebuilt by the pipeline
+pipeline/rig.npz
+pipeline/rig0.npz
+pipeline/l_head2.npz
+pipeline/l_scene.npz
+pipeline/lofts.bin
+pipeline/long_lofts.bin
+pipeline/locks.json
+pipeline/ov_.npz
+pipeline/body/l_head_body.npz
+pipeline/body/bake*.npz
+pipeline/body/atlas*.png
+pipeline/body/body_skin.png
+pipeline/body/body_bump.png
+pipeline/body/fkcheck.*
+pipeline/p.png
+pipeline/cut.png
+pipeline/w_*.png
+pipeline/ui_*.png
+pipeline/**/__pycache__/
+pipeline/body/t.png

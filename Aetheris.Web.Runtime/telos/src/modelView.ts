@@ -3,8 +3,15 @@ import { materialFromAppearance } from "./adapters.js";
 import type { NumericArray, TelosLine, TelosMesh, TelosScene } from "./contracts.js";
 
 type Axis = 0 | 1 | 2;
+export interface RemovalPlan {
+  readonly status: "Complete" | "Blocked" | "Unresolved";
+  readonly base: string;
+  readonly message: string;
+  readonly steps: readonly { id: string; path: string; direction: string; offsetMm: readonly number[] }[];
+}
 /** Fractions of the displayed extent. Always applied to the original (or posed) scene. */
 export type ModelView =
+  | { mode: "sequence"; axis: "auto"; amount: number; plan: RemovalPlan }
   | { mode: "section"; axis: Axis; amount: number; flip: boolean }
   | { mode: "explode"; axis: Axis | "auto"; amount: number };
 
@@ -190,16 +197,24 @@ export function modelViewScene(scene: TelosScene, view?: ModelView | null): Telo
     .filter(m => !m.overlay && !m.identity.overlayId && m.visible !== false);
   const lines = scene.lines.filter(l => !l.overlay && !l.identity.overlayId && l.identity.edgeId !== undefined);
   const boxes = new Map<string, Box3>(), bounds = new Box3();
-  for (const m of solids) {
+  if (view.mode !== "sequence") for (const m of solids) {
     const id = m.identity.occurrenceId, box = boxes.get(id) ?? new Box3();
     const world = matrix(m.transform), p = new Vector3(), values = m.definition.positions;
     for (let i = 0; i < values.length; i += 3) box.expandByPoint(p.fromArray(values, i).applyMatrix4(world));
     boxes.set(id, box);
     bounds.union(box);
   }
-  if (bounds.isEmpty()) return { meshes: [], lines: [], fields: [] };
-  if (view.mode === "explode") {
-    const offsets = explode(boxes, bounds, view);
+  if (view.mode !== "sequence" && bounds.isEmpty()) return { meshes: [], lines: [], fields: [] };
+  if (view.mode === "explode" || view.mode === "sequence") {
+    const offsets = view.mode === "explode" ? explode(boxes, bounds, view) : new Map<string, Vector3>();
+    if (view.mode === "sequence") {
+      const steps = view.plan.steps;
+      if (view.plan.status !== "Complete") return scene;
+      steps.forEach((step, index) => {
+        const progress = Math.max(0, Math.min(1, view.amount * steps.length - index));
+        offsets.set(step.id, new Vector3().fromArray(step.offsetMm).multiplyScalar(progress));
+      });
+    }
     const move = <T extends TelosLine | TelosMesh>(item: T) => {
       const offset = offsets.get(item.identity.occurrenceId);
       const transform = matrix(item.transform);

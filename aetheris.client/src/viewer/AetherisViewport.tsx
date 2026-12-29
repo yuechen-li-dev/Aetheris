@@ -27,7 +27,7 @@ export function AetherisViewport(props: AetherisViewportProps) {
   const available = !!props.assemblyPacket || !!props.displayScene?.renderables.length;
   useEffect(() => {
     setView(null);
-    if (available && controls.current) return mountModelViews(controls.current, assembly, setView);
+    if (available && controls.current) return mountModelViews(controls.current, assembly, setView, props.assemblyPacket?.display?.removalPlan);
   }, [available, source, assembly]);
   const panel = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
@@ -141,7 +141,7 @@ function TelosViewport(props: AetherisViewportProps & { onRetry(): void }) {
   const isolatedFace = inspectionFaces.find(f => f.key === isolatedFaceKey);
   const inspection = useRef({ mode: inspectionMode, face: isolatedFace });
   const lastModel = useRef<unknown>(undefined);
-  const lastSpread = useRef<ModelView["axis"] | undefined>(undefined);
+  const lastSpread = useRef<ModelView["axis"] | "sequence" | undefined>(undefined);
   const apply = () => {
     const current = host.current;
     if (!current) return;
@@ -156,7 +156,8 @@ function TelosViewport(props: AetherisViewportProps & { onRetry(): void }) {
     current.background = clearColor(theme.sceneBackground);
     current.grid = value.showGrid !== false && theme.gridStyle.enabled;
     const model = value.assemblyPacket ?? value.displayScene;
-    const spread = value.modelView?.mode === "explode" ? value.modelView.axis : undefined;
+    const spread = value.modelView?.mode === "explode" ? value.modelView.axis :
+      value.modelView?.mode === "sequence" ? "sequence" : undefined;
     if (lastModel.current !== model || lastSpread.current !== spread) {
       lastSpread.current = spread;
       lastModel.current = model;

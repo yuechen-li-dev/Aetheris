@@ -11,6 +11,13 @@ move the plane across the model and use **Flip** to see the opposite half.
 Gold marks closed cut contours. Open or branched contours can remain uncapped.
 On assemblies, **Explode** separates occurrences automatically or along a
 chosen axis. The spacing is illustrative. It does not check disassembly paths.
+For a checked order, open **Sequence** on a supported Firmament assembly.
+**Assemble** installs parts one at a time on the fixed base. **Disassemble**
+reverses the order. Pause or drag the slider to inspect an individual move.
+A blocked or unresolved plan opens an explanation instead of playback.
+Cadmata tries small assemblies automatically (up to 16 parts and 50,000
+definition triangles). [Declare a base and require a plan](../firmament/gears.md#check-a-removal-sequence)
+to check the sequence at build time.
 Use **Reset view** before measuring. These views leave the source and exports unchanged.
 
 Use the viewport's **Measure** tool for picked-point distance, parallel support-plane

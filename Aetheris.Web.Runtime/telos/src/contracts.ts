@@ -131,6 +131,7 @@ export interface ConceptDisplayWire {
   readonly provenance: string;
 }
 export interface DisplayPacket {
+  removalPlan?: import("./modelView.js").RemovalPlan | null;
   definitions: readonly (TelosGeometry & {
     concepts?: readonly ConceptDisplayWire[];
     edges?: readonly {

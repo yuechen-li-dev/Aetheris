@@ -28,6 +28,25 @@ test("explosion moves repeated instances, including coincident centers, with the
   assert.equal(new Set(cut.meshes.map(m => m.definition.id)).size, 4);
 });
 
+test("sequence moves one occurrence at a time, reversibly, in world coordinates", () => {
+  const first = cube("a", 2);
+  first.transform = new Matrix4().makeRotationX(Math.PI / 2).elements;
+  const scene: TelosScene = { meshes: [first, cube("b", 2, 4), cube("fixed", 2, 7)], fields: [],
+    lines: [{ id: "a:e", identity: { occurrenceId: "a", edgeId: "e" }, widthPixels: 1,
+      transform: first.transform, points: [0,0,0,1,0,0] }] };
+  const plan = { status: "Complete", base: "fixed", message: "", steps: [
+    { id: "a", path: "a", direction: "+Z", offsetMm: [0,0,10] },
+    { id: "b", path: "b", direction: "-X", offsetMm: [-10,0,0] }] } as const;
+  for (const [amount,z,x] of [[1,10,-6],[0.75,10,-1],[0.5,10,4],[0.25,5,4],[0,0,4],[1,10,-6]]) {
+    const frame = modelViewScene(scene, { mode: "sequence", axis: "auto", amount, plan });
+    assert.equal(frame.meshes[0].transform![14], z);
+    assert.equal(frame.meshes[1].transform![12], x);
+    assert.deepEqual(frame.lines[0].transform, frame.meshes[0].transform);
+    assert.deepEqual(frame.meshes[2].transform, scene.meshes[2].transform);
+    assert.equal(first.transform![14], 0);
+  }
+});
+
 test("cross sections preserve voids, flip winding and clip world-space edges on every axis", () => {
   const scene: TelosScene = { meshes: [cube("a", 10, 17), cube("a", 4, 17)], fields: [],
     lines: [{ id: "edge", identity: { occurrenceId: "a", edgeId: "e" }, widthPixels: 1,

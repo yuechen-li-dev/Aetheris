@@ -154,7 +154,8 @@ The check covers independent rigid parts moving one at a time along world
 `+X`, `-X`, `+Y`, `-Y`, `+Z` or `-Z` from the rest pose. It uses projected
 triangle intersections over the entire pull, with a numerical threshold of
 1e-8 mm. Nominal sliding contact is allowed. Results depend on tessellation.
-They do not establish fits, tool access, gravity support, fastener release,
+For a specific fastener, add a [socket or box wrench check](tool-access.md)
+to its removal step. Straight pulls alone do not establish fits, tool access, gravity support, fastener release,
 rotating paths or the feasibility of moving a whole subassembly together.
 Open meshes, a spent comparison budget, or more than 48 parts or 180,000
 instanced triangles give an unresolved result.

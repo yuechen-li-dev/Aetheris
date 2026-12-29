@@ -36,13 +36,29 @@ internal static class AssemblyPlanAuthoring
                     item.Error("plan-duplicate", "Give each Remove a unique name, pull each part once and leave the base in place.");
                 if (!AssemblyRemoval.Directions.Contains(direction))
                     item.Error("plan-direction", "Use a signed world direction: +X, -X, +Y, -Y, +Z or -Z.");
-                prefix.Add(new(path, direction));
+                prefix.Add(new(path, direction) { Tool = ReadTool(item) });
                 item.Complete();
             }
             owner.Complete();
             result = new(d.Name?.Text ?? "", anchor, required, prefix, owner.Span);
         }
         return result;
+    }
+
+    private static AssemblyDriveTool? ReadTool(Reader item)
+    {
+        if (item.Fields.Reference("Tool") is not { } kind) return null;
+        var wrench = kind == "BoxWrench";
+        var tool = new AssemblyDriveTool(kind, item.Fields.Number("AcrossFlats", "mm"),
+            item.Fields.Number("OuterDiameter", "mm"), item.Fields.Number("Engagement", "mm"),
+            item.Fields.Number("Clearance", "mm"),
+            wrench ? item.Fields.Number("HandleLength", "mm") : 0,
+            wrench ? item.Fields.Number("HandleWidth", "mm") : 0,
+            wrench ? item.Fields.Number("Thickness", "mm") : 0,
+            wrench ? item.Fields.Number("Start", "deg") : 0,
+            wrench ? item.Fields.Number("Swing", "deg") : 0);
+        if (tool.InvalidReason is { } reason) item.Error("plan-tool", reason);
+        return tool;
     }
 
     internal static AssemblyM1CompilationResult Check(AssemblyM1CompilationResult result, List<AssemblyDiagnostic> diagnostics)
@@ -58,7 +74,8 @@ internal static class AssemblyPlanAuthoring
             plan = new("Unresolved", request.Base, "Cannot prepare assembly meshes: " + ex.Message, [], []);
         }
         if (plan.Status != "Complete")
-            diagnostics.Add(new("assembly-plan-" + plan.Status.ToLowerInvariant(), $"{request.Name}: {plan.Message}",
+            diagnostics.Add(new((plan.ToolChecks?.LastOrDefault()?.Status is "Blocked" or "Unresolved"
+                ? "assembly-tool-" : "assembly-plan-") + plan.Status.ToLowerInvariant(), $"{request.Name}: {plan.Message}",
                 request.Required ? AssemblyDiagnosticSeverity.Error : AssemblyDiagnosticSeverity.Warning) { SourceSpan = request.SourceSpan });
         return result with { Ir = result.Ir with { RemovalPlan = plan } };
     }

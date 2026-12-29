@@ -18,6 +18,10 @@ A blocked or unresolved plan opens an explanation instead of playback.
 Cadmata tries small assemblies automatically (up to 16 parts and 50,000
 definition triangles). [Declare a base and require a plan](../firmament/gears.md#check-a-removal-sequence)
 to check the sequence at build time.
+When a removal specifies a socket or box wrench, choose **Tool access**.
+Drag the wrench through the gold arc. Green indicates a clear stroke. Red
+marks a failed check and highlights the limiting part. The result covers the
+whole stroke even if the displayed position is clear.
 Use **Reset view** before measuring. These views leave the source and exports unchanged.
 
 Use the viewport's **Measure** tool for picked-point distance, parallel support-plane

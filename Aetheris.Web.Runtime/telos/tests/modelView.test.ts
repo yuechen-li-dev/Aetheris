@@ -47,6 +47,22 @@ test("sequence moves one occurrence at a time, reversibly, in world coordinates"
   }
 });
 
+test("tool view uses the compiler's axis, hides prior removals and keeps the blocker visible", () => {
+  const scene: TelosScene = { meshes: [cube("bolt", 2), cube("guard", 2), cube("removed", 2)], lines: [], fields: [] };
+  const check = { part: "bolt", tool: "BoxWrench", status: "Blocked", message: "",
+    witness: { id: "bolt", obstacleId: "guard", removedIds: ["removed"],
+      centerMm: [10,20,30], direction: "-X", dimensions: { outerDiameter: 20, engagement: 4,
+        handleLength: 70, handleWidth: 8, thickness: 5, start: -45, swing: 90 } } } as const;
+  const draw = (amount: number) => modelViewScene(scene,{mode:"tool",axis:"auto",amount,check});
+  const frame = draw(0.5);
+  assert.equal(frame.meshes.length,2);
+  assert.ok(frame.lines.every(line => line.color?.[3] === 1));
+  assert.notDeepEqual(frame.meshes[1].material,scene.meshes[1].material);
+  assert.deepEqual(Array.from(frame.lines[0].points).slice(0,3),[14,30,30]);
+  assert.notDeepEqual(draw(0).lines.at(-1)!.points,draw(1).lines.at(-1)!.points);
+  assert.equal(scene.meshes.length,3);
+});
+
 test("cross sections preserve voids, flip winding and clip world-space edges on every axis", () => {
   const scene: TelosScene = { meshes: [cube("a", 10, 17), cube("a", 4, 17)], fields: [],
     lines: [{ id: "edge", identity: { occurrenceId: "a", edgeId: "e" }, widthPixels: 1,

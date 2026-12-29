@@ -1,9 +1,11 @@
 import { Box3, Matrix4, ShapeUtils, Vector2, Vector3 } from "three";
 import { materialFromAppearance } from "./adapters.js";
+import { toolAccessScene, type ToolCheck } from "./toolAccessView.js";
 import type { NumericArray, TelosLine, TelosMesh, TelosScene } from "./contracts.js";
 
 type Axis = 0 | 1 | 2;
 export interface RemovalPlan {
+  readonly toolChecks?: readonly ToolCheck[];
   readonly status: "Complete" | "Blocked" | "Unresolved";
   readonly base: string;
   readonly message: string;
@@ -11,6 +13,7 @@ export interface RemovalPlan {
 }
 /** Fractions of the displayed extent. Always applied to the original (or posed) scene. */
 export type ModelView =
+  | { mode: "tool"; axis: "auto"; amount: number; check: ToolCheck }
   | { mode: "sequence"; axis: "auto"; amount: number; plan: RemovalPlan }
   | { mode: "section"; axis: Axis; amount: number; flip: boolean }
   | { mode: "explode"; axis: Axis | "auto"; amount: number };
@@ -196,6 +199,7 @@ export function modelViewScene(scene: TelosScene, view?: ModelView | null): Telo
   const solids = [...scene.meshes, ...scene.fields.flatMap(f => f.fallback ? [f.fallback] : [])]
     .filter(m => !m.overlay && !m.identity.overlayId && m.visible !== false);
   const lines = scene.lines.filter(l => !l.overlay && !l.identity.overlayId && l.identity.edgeId !== undefined);
+  if (view.mode === "tool") return toolAccessScene(solids, lines, view.check, view.amount);
   const boxes = new Map<string, Box3>(), bounds = new Box3();
   if (view.mode !== "sequence") for (const m of solids) {
     const id = m.identity.occurrenceId, box = boxes.get(id) ?? new Box3();

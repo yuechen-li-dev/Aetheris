@@ -1,0 +1,61 @@
+// The M8 head seats on the plate. The small guard sits on the same face.
+// Try start: -45deg instead of 45deg. Both end positions still fit,
+// but the wrench now hits the guard midway through its stroke.
+// To reach the bolt from that side, remove the guard first.
+// Add "Remove GuardFirst { part: Guard; direction: +Z }" before FastenerFirst.
+// Use Assert AssemblyPlan to require tool access at build time.
+Units: mm
+Template<L: Length> Struct Fastener {
+    StandardPart Bolt {
+        Family: HexBolt
+        StableId: "M8x50"
+        NominalDiameter: 8mm
+        Length: L
+        HeadAcrossFlats: 13mm
+        HeadHeight: 5.3mm
+        TopFlatDiameter: 12.35mm
+        TopChamferAngle: 25deg
+        TipChamferLength: 0.9375mm
+        TipDiameter: 6.125mm
+        ThreadLength: 47.5mm
+        ThreadDesignation: "M8 x 1.25"
+        PropertyClass: "8.8"
+        UnderHeadRadius: 0.2mm
+    }
+}
+
+Template<T: Length> Struct Spacer {
+    Box Stock { size: [48mm,48mm,T] }
+    Modify Stock { Hole<Shaft> Bore { on: +Z; center: Point2(0mm,0mm); diameter: 9mm; end: ThroughAll } }
+}
+
+Template<H: Length> Struct Stop {
+    Box Post { size: [4mm,4mm,H] }
+}
+
+Assembly Joint {
+    <Assembly Joint>
+        <Part Plate = Spacer<T: 40mm>></Part>
+        <Part Screw = Fastener<L: 50mm>> Placement ImportedOccurrence = [0,0,-1,0, 0,1,0,0, 1,0,0,0, 0,0,40,1]; </Part>
+        <Part Guard = Stop<H: 12mm>> Placement ImportedOccurrence = [1,0,0,0, 0,1,0,0, 0,0,1,0, 17,0,40,1]; </Part>
+    </Assembly>
+    Anchor: Joint.Plate;
+}
+
+AssemblyPlan Service {
+    base: Plate
+    Remove FastenerFirst {
+        part: Screw
+        direction: +Z
+        tool: BoxWrench
+        handleLength: 75mm
+        handleWidth: 8mm
+        thickness: 6mm
+        start: 45deg
+        swing: 90deg
+        acrossFlats: 13mm
+        outerDiameter: 19mm
+        engagement: 4mm
+        clearance: 0.5mm
+    }
+}

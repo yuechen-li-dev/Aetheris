@@ -142,16 +142,21 @@ public static class AssemblyDisplayService
                 semantic.Capabilities.Values.Select(item => item.Name).Order(StringComparer.Ordinal).ToArray(), semantic.Bindings.Select(item => item.Kind).Order(StringComparer.Ordinal).ToArray(),
                 semantic.Provenance.LastOrDefault(item => item.Stage == "assembly-expose")?.Evidence)).ToArray(), definition.SolveMilliseconds)).ToArray();
         var metrics = compilation.Geometry.Artifact.Instances.Select(item => item.Metrics).ToArray();
-        var minimum = metrics.Length == 0 ? new[] { 0d,0d,0d } : new[] { metrics.Min(item => item.Minimum[0]), metrics.Min(item => item.Minimum[1]), metrics.Min(item => item.Minimum[2]) };
-        var maximum = metrics.Length == 0 ? new[] { 0d,0d,0d } : new[] { metrics.Max(item => item.Maximum[0]), metrics.Max(item => item.Maximum[1]), metrics.Max(item => item.Maximum[2]) };
+        // A standard part may withhold exact bounds. Frame all placed display
+        // geometry in that case, without promoting mesh bounds to measurements.
+        var bounds = metrics.Length > 0 && metrics.All(m => m.Minimum.Length == 3 && m.Maximum.Length == 3)
+            ? new AssemblyDisplayBoundsDto(
+                [metrics.Min(m => m.Minimum[0]), metrics.Min(m => m.Minimum[1]), metrics.Min(m => m.Minimum[2])],
+                [metrics.Max(m => m.Maximum[0]), metrics.Max(m => m.Maximum[1]), metrics.Max(m => m.Maximum[2])])
+            : DisplayBounds(display);
         watch.Stop();
         packet = new("aetheris/cadmata-assembly-display/m3", compilation.Ir.Name, compilation.Ir.RootInstanceStableId, definitions, occurrences, mates, tolerances,
-            new(minimum, maximum), diagnostics, new Dictionary<string, double> { ["packetMilliseconds"] = watch.Elapsed.TotalMilliseconds, ["definitionCount"] = definitions.Count, ["moduleDefinitionCount"] = modules.Length, ["occurrenceCount"] = occurrences.Length }, modules,
+            bounds, diagnostics, new Dictionary<string, double> { ["packetMilliseconds"] = watch.Elapsed.TotalMilliseconds, ["definitionCount"] = definitions.Count, ["moduleDefinitionCount"] = modules.Length, ["occurrenceCount"] = occurrences.Length }, modules,
             display);
         return true;
     }
 
-    private static AssemblyDisplayPacketDto FromDisplay(AssemblyDisplayMeshDocument display)
+    private static AssemblyDisplayBoundsDto DisplayBounds(AssemblyDisplayMeshDocument display)
     {
         var vertices = display.Definitions.ToDictionary(d => d.Id, d => d.Positions, StringComparer.Ordinal);
         var points = display.Occurrences.Where(o => o.DefinitionId is not null).SelectMany(o =>
@@ -162,10 +167,15 @@ public static class AssemblyDisplayService
         var boundsPoints = display.MinimumMm is null || display.MaximumMm is null ? points.ToArray() : [];
         var minimum = display.MinimumMm ?? (boundsPoints.Length == 0 ? [0d,0d,0d] : new[] { boundsPoints.Min(p=>p.X), boundsPoints.Min(p=>p.Y), boundsPoints.Min(p=>p.Z) });
         var maximum = display.MaximumMm ?? (boundsPoints.Length == 0 ? [0d,0d,0d] : new[] { boundsPoints.Max(p=>p.X), boundsPoints.Max(p=>p.Y), boundsPoints.Max(p=>p.Z) });
+        return new(minimum,maximum);
+    }
+
+    private static AssemblyDisplayPacketDto FromDisplay(AssemblyDisplayMeshDocument display)
+    {
         var occurrences = display.Occurrences.Select(o => new AssemblyDisplayOccurrenceDto(o.Id, o.Path.Split('.').Last(), o.Path, o.ParentId,
             o.DefinitionId, o.Kind ?? "Part", o.Transform, "CompiledDisplay")).ToArray();
         return new("aetheris/cadmata-assembly-display/m3", display.Name, occurrences.Single(o=>o.ParentStableId is null).StableId,
-            display.Definitions.Select(LegacyDefinition).ToArray(), occurrences, [], [], new(minimum,maximum), [], new Dictionary<string,double>(), Display: display);
+            display.Definitions.Select(LegacyDefinition).ToArray(), occurrences, [], [], DisplayBounds(display), [], new Dictionary<string,double>(), Display: display);
     }
 
     // Compatibility transport only: geometry and face ranges come from the shared projector.

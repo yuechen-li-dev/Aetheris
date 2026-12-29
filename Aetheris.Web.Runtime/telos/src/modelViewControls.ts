@@ -83,6 +83,39 @@ export function mountModelViews(host: HTMLElement, assembly: boolean, change: (v
     slider.oninput = () => { cancelAnimationFrame(frame); direction = 0; seek(Number(slider.value)); };
     describe();
   }
+  function toolAccess(current: Extract<ModelView, { mode: "tool" }>) {
+    const checks = plan!.toolChecks!;
+    if (checks.length > 1) {
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", "Checked fastener");
+      checks.forEach((check,i) => select.add(new Option(check.part,String(i))));
+      select.selectedIndex = checks.indexOf(current.check);
+      select.onchange = () => update({ ...current, check: checks[select.selectedIndex] });
+      controls.append(select);
+    }
+    const tool = current.check.witness?.dimensions;
+    if (tool?.swing) {
+      const slider = document.createElement("input"), angle = document.createElement("output");
+      slider.type = "range";
+      slider.setAttribute("aria-label", "Wrench stroke");
+      slider.value = String(100 * current.amount);
+      slider.style.cssText = "width:106px;cursor:pointer;accent-color:var(--gold,#b37f20)";
+      function label(fraction: number) {
+        const value = (tool!.start + tool!.swing * fraction).toFixed(1) + "°";
+        angle.textContent = value;
+        slider.setAttribute("aria-valuetext", value);
+      }
+      label(current.amount);
+      slider.oninput = () => {
+        view = { ...current, amount: Number(slider.value)/100 };
+        label(view.amount);
+        change(view);
+      };
+      controls.append(slider,angle);
+    }
+    button("Reset view", () => update(null));
+    note.textContent = current.check.message;
+  }
   function render() {
     controls.replaceChildren();
     note.hidden = !view;
@@ -92,6 +125,10 @@ export function mountModelViews(host: HTMLElement, assembly: boolean, change: (v
     if (assembly) button("Explode", () => update(view?.mode === "explode" ? null :
       { mode: "explode", axis: "auto", amount: 0.48 }), view?.mode === "explode");
     if (assembly && plan) {
+      const checks = plan.toolChecks;
+      if (checks?.length) button("Tool access", () => update(view?.mode === "tool" ? null : {
+        mode: "tool", axis: "auto", amount: 0.5, check: checks.find(c => c.status !== "Clear") ?? checks[0]
+      }), view?.mode === "tool");
       if (plan.status === "Complete" && plan.steps.length) {
         button("Sequence", () => update(view?.mode === "sequence" ? null :
           { mode: "sequence", axis: "auto", amount: 1, plan }), view?.mode === "sequence");
@@ -103,6 +140,7 @@ export function mountModelViews(host: HTMLElement, assembly: boolean, change: (v
       });
     }
     if (!view) return;
+    if (view.mode === "tool") return toolAccess(view);
     if (view.mode === "sequence") return sequence(view);
     const axes = document.createElement("select");
     axes.setAttribute("aria-label", "View axis");
@@ -111,7 +149,7 @@ export function mountModelViews(host: HTMLElement, assembly: boolean, change: (v
     ["X", "Y", "Z"].forEach((axis, i) => axes.add(new Option(axis, String(i))));
     axes.value = String(view.axis);
     axes.onchange = () => {
-      if (!view || view.mode === "sequence") return;
+      if (!view || view.mode === "sequence" || view.mode === "tool") return;
       view = axes.value === "auto" && view.mode === "explode" ? { ...view, axis: "auto" } :
         { ...view, axis: Number(axes.value) as 0 | 1 | 2 };
       change(view);

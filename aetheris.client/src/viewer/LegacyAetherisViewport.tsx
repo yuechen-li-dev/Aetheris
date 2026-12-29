@@ -465,7 +465,7 @@ function FitCameraToScene({ displayScene }: { displayScene: DisplayScene | null 
 	return null;
 }
 
-function FitCameraToAssembly({ packet, spread }: { packet: AssemblyDisplayPacketDto | null; spread?: number | "auto" | "sequence" }) {
+function FitCameraToAssembly({ packet, spread }: { packet: AssemblyDisplayPacketDto | null; spread?: number | string }) {
 	const { camera, controls, size } = useThree();
 	const bounds = useMemo(
 		() =>
@@ -660,7 +660,8 @@ export function LegacyAetherisViewport({
 				intensity={theme.lights.fillIntensity}
 			/>
 			<FitCameraToScene displayScene={displayScene} />
-			<FitCameraToAssembly packet={assemblyPacket} spread={modelView?.mode === 'explode' ? modelView.axis : modelView?.mode === 'sequence' ? 'sequence' : undefined} />
+			<FitCameraToAssembly packet={assemblyPacket} spread={modelView?.mode === 'explode' ? modelView.axis :
+        modelView?.mode === 'tool' ? modelView.check.part : modelView?.mode === 'sequence' ? 'sequence' : undefined} />
 			{showGrid && theme.gridStyle.enabled ? <AdaptiveLogGrid theme={theme} /> : null}
 			{showAxisGuide ? <AxisGuide theme={theme} /> : null}
 			{group ? <primitive object={group} /> : <>

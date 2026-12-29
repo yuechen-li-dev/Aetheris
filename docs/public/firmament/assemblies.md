@@ -1,5 +1,7 @@
 # Typed interfaces and reusable subassemblies
 
+To check a fastener during assembly, see [Socket and wrench access](tool-access.md).
+
 For common-axis placement and whole-component rotation, see
 [Concept-directed coaxial mating](../../development/proposals/concept-axis-mating.md).
 

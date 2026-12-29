@@ -31,6 +31,8 @@ internal static class AssemblyPullSweep
         private readonly Point[] world;
         private readonly int[] triangles;
         private readonly Face[]?[] faces = new Face[3][];
+        internal ReadOnlySpan<Point> Vertices => world;
+        internal ReadOnlySpan<int> Indices => triangles;
         internal Part(AssemblyDisplayMeshOccurrence item, AssemblyDisplayMeshDefinition definition)
         {
             Item = item;

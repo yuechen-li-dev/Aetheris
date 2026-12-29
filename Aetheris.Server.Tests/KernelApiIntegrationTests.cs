@@ -980,6 +980,20 @@ public sealed class KernelApiIntegrationTests : IClassFixture<WebApplicationFact
     }
 
     [Fact]
+    public async Task AssemblyDisplay_StandardBoltWithToolAccess_FramesAllPlacedParts()
+    {
+        var path = Path.Combine(RepositoryRoot(), "fixtures", "Canonical", "AssemblyInterfaces", "fastener-access.firmament");
+        var response = await _client.PostAsJsonAsync("/api/v1/assemblies/display", new AssemblyDisplayRequestDto(path));
+        response.EnsureSuccessStatusCode();
+        var packet = (await response.Content.ReadFromJsonAsync<ApiResponseDto<AssemblyDisplayPacketDto>>())!.Data!;
+        Assert.Equal(-10, packet.Bounds.Minimum[2], 6);
+        Assert.Equal(52, packet.Bounds.Maximum[2], 6);
+        var check = Assert.Single(packet.Display!.RemovalPlan!.ToolChecks!);
+        Assert.Equal("Clear", check.Status);
+        Assert.Equal("Joint.Guard", check.Obstacle);
+    }
+
+    [Fact]
     public async Task AssemblyDisplay_NativeTemplateAssembly_PublishesMateAndToleranceEvidence()
     {
         var path = Path.Combine(RepositoryRoot(), "fixtures", "Canonical", "Assembly", "template-block-pair.firmament");

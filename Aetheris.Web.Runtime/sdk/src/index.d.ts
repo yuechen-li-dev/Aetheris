@@ -117,11 +117,24 @@ export interface CharacteristicPlan {
 export interface DisplayMesh { readonly characteristicPlan?: CharacteristicPlan | null }
 export interface DisplayMesh { readonly removalPlan?: AssemblyRemovalPlan | null }
 export interface AssemblyRemovalPlan {
+  readonly toolChecks?: readonly AssemblyToolCheck[];
   readonly status: 'Complete' | 'Blocked' | 'Unresolved';
   readonly base: string;
   readonly message: string;
   readonly steps: readonly { readonly id: string; readonly path: string; readonly direction: string; readonly offsetMm: readonly number[] }[];
   readonly blocks: readonly { readonly part: string; readonly direction: string; readonly obstacle: string }[];
+}
+export interface AssemblyToolCheck {
+  readonly part: string; readonly tool: string; readonly phase: string; readonly status: 'Clear' | 'Blocked' | 'Unresolved';
+  readonly obstacle?: string | null; readonly radialGapMm?: number | null; readonly requiredClearanceMm: number;
+  readonly message: string;
+  readonly witness?: {
+    readonly id: string; readonly obstacleId?: string | null; readonly removedIds: readonly string[];
+    readonly centerMm: readonly number[]; readonly direction: string;
+    readonly dimensions: { readonly kind: string; readonly acrossFlats: number; readonly outerDiameter: number;
+      readonly engagement: number; readonly clearance: number; readonly handleLength: number;
+      readonly handleWidth: number; readonly thickness: number; readonly start: number; readonly swing: number };
+  } | null;
 }
 export interface StepFinding { readonly code: string; readonly message: string }
 export interface StepAsset {

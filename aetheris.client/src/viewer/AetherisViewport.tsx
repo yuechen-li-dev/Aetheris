@@ -141,7 +141,7 @@ function TelosViewport(props: AetherisViewportProps & { onRetry(): void }) {
   const isolatedFace = inspectionFaces.find(f => f.key === isolatedFaceKey);
   const inspection = useRef({ mode: inspectionMode, face: isolatedFace });
   const lastModel = useRef<unknown>(undefined);
-  const lastSpread = useRef<ModelView["axis"] | "sequence" | undefined>(undefined);
+  const lastSpread = useRef<string | number | undefined>(undefined);
   const apply = () => {
     const current = host.current;
     if (!current) return;
@@ -157,7 +157,8 @@ function TelosViewport(props: AetherisViewportProps & { onRetry(): void }) {
     current.grid = value.showGrid !== false && theme.gridStyle.enabled;
     const model = value.assemblyPacket ?? value.displayScene;
     const spread = value.modelView?.mode === "explode" ? value.modelView.axis :
-      value.modelView?.mode === "sequence" ? "sequence" : undefined;
+      value.modelView?.mode === "tool" ? value.modelView.check.part :
+        value.modelView?.mode === "sequence" ? "sequence" : undefined;
     if (lastModel.current !== model || lastSpread.current !== spread) {
       lastSpread.current = spread;
       lastModel.current = model;

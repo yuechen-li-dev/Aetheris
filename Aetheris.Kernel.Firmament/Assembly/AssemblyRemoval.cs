@@ -4,13 +4,20 @@ using static Aetheris.Kernel.Firmament.Assembly.AssemblyPullSweep;
 
 namespace Aetheris.Kernel.Firmament.Assembly;
 
-public sealed record AssemblyPull(string Path, string Direction);
+public sealed record AssemblyPull(string Path, string Direction)
+{
+    public AssemblyDriveTool? Tool { get; init; }
+}
 public sealed record AssemblyPlanRequest(string Name, string Base, bool Required, IReadOnlyList<AssemblyPull> Prefix,
     SemanticSourceSpan? SourceSpan = null);
 public sealed record AssemblyBlock(string Part, string Direction, string Obstacle);
 public sealed record AssemblyRemovalStep(string Id, string Path, string Direction, double[] OffsetMm);
 public sealed record AssemblyRemovalResult(string Status, string Base, string Message,
-    IReadOnlyList<AssemblyRemovalStep> Steps, IReadOnlyList<AssemblyBlock> Blocks);
+    IReadOnlyList<AssemblyRemovalStep> Steps, IReadOnlyList<AssemblyBlock> Blocks)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<AssemblyToolCheck>? ToolChecks { get; init; }
+}
 
 /// <summary>Only rigid, independent parts and straight principal-axis translations.
 /// A part that leaves removes constraints, so choosing a feasible move cannot close
@@ -35,7 +42,9 @@ public static class AssemblyRemoval
     {
         string anchor = request?.Base ?? "";
         var blocks = new List<AssemblyBlock>();
-        AssemblyRemovalResult Stop(string message, string status = "Unresolved") => new(status, anchor, message, [], blocks);
+        var checks = new List<AssemblyToolCheck>();
+        AssemblyRemovalResult Stop(string message, string status = "Unresolved") => new(status, anchor, message, [], blocks)
+            { ToolChecks = checks.Count == 0 ? null : checks };
         var items = document.Occurrences.Where(o => o.DefinitionId != null).OrderBy(o => o.Path, StringComparer.Ordinal).ToArray();
         if (items.Length is < 2 or > 48) return Stop("Check a rigid assembly with 2 to 48 separate part occurrences.");
         if (request != null && (!items.Any(i => i.Path == anchor) || request.Prefix.Count >= items.Length))
@@ -108,6 +117,16 @@ public static class AssemblyRemoval
                         $"{first.Obstacle!.Item.Path} blocks it. {fix}", "Blocked");
                 }
                 var move = candidates[Array.IndexOf(options, selection.Candidate)].Move;
+                // Tool access is a property of this step. Earlier removals have left the
+                // workspace. Display parking positions are not part of the product.
+                if (forced?.Tool is { } tool)
+                {
+                    var check = AssemblyToolAccess.Check(tool, move.Part, move.Direction, remaining, budget);
+                    if (check.Witness is { } witness)
+                        check = check with { Witness = witness with { RemovedIds = moves.Select(m => m.Part.Item.Id).ToArray() } };
+                    checks.Add(check);
+                    if (check.Status != "Clear") return Stop(check.Message, check.Status);
+                }
                 moves.Add(move);
                 remaining.Remove(move.Part);
             }
@@ -134,7 +153,8 @@ public static class AssemblyRemoval
                 offset[axis] = sign*distance;
                 steps[i] = new(part.Item.Id, part.Item.Path, Directions[d], offset);
             }
-            return new("Complete", anchor, "Straight pulls checked on closed meshes. Nominal sliding contact allowed.", steps, blocks);
+            return new("Complete", anchor, "Straight pulls checked on closed meshes. Nominal sliding contact allowed.", steps, blocks)
+                { ToolChecks = checks.Count == 0 ? null : checks };
         }
         catch (Unresolved ex) { return Stop(ex.Message); }
     }

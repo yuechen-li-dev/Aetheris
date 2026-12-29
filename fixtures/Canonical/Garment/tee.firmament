@@ -1,0 +1,108 @@
+schema Garment
+
+// A classic T-shirt: front, back and two set-in sleeves, drafted from the body.
+Pose fitting { figure: Anatolia; from: TPose; }
+Pose wearing { figure: Anatolia; from: APose; }
+PoseTransition lowerArms { from: fitting; to: wearing; duration: 1.2s; easing: SmoothStep; }
+
+Concept Struct body {
+  FigureFit fit { figure: Anatolia; pose: Rest; chestHeight: 1300mm; hipHeight: 960mm; }
+  FigureFit arms { figure: Anatolia; pose: fitting; chestHeight: 1300mm; hipHeight: 960mm; }
+}
+
+// Drawn from the hem up; x = 0 is the centre line.
+Feature Torso(chest: Length, neckDepth: Length, armholeDepth: Length) -> Profile {
+  let half: Length = chest / 4;
+  Point2 hemLeft { position: [-half, 0mm] }
+  Point2 hemRight { position: [half, 0mm] }
+  Point2 pitRight { position: [half, 365mm] }
+  Point2 tipRight { position: [185mm, 505mm] }
+  Point2 neckRight { position: [82mm, 540mm] }
+  Point2 neckLeft { position: [-82mm, 540mm] }
+  Point2 tipLeft { position: [-185mm, 505mm] }
+  Point2 pitLeft { position: [-half, 365mm] }
+  Point2 ar1 { position: [190mm - armholeDepth, 372mm] }
+  Point2 ar2 { position: [185mm - armholeDepth, 455mm] }
+  Point2 al1 { position: [armholeDepth - 185mm, 455mm] }
+  Point2 al2 { position: [armholeDepth - 190mm, 372mm] }
+  Point2 n1 { position: [70mm, 540mm - neckDepth * 1.33] }
+  Point2 n2 { position: [-70mm, 540mm - neckDepth * 1.33] }
+  Line2 hem { from: hemLeft; to: hemRight }
+  Line2 sideR { from: hemRight; to: pitRight }
+  CubicBezier2 armR { from: pitRight; control1: ar1; control2: ar2; to: tipRight }
+  Line2 shoulderR { from: tipRight; to: neckRight }
+  CubicBezier2 neck { from: neckRight; control1: n1; control2: n2; to: neckLeft }
+  Line2 shoulderL { from: neckLeft; to: tipLeft }
+  CubicBezier2 armL { from: tipLeft; control1: al1; control2: al2; to: pitLeft }
+  Line2 sideL { from: pitLeft; to: hemLeft }
+  return Profile {
+    Loop Outer {
+      Segment Hem { trace: hem; from: hemLeft; to: hemRight }
+      Segment SideR { trace: sideR; from: hemRight; to: pitRight }
+      Segment ArmR { trace: armR; from: pitRight; to: tipRight }
+      Segment ShoulderR { trace: shoulderR; from: tipRight; to: neckRight }
+      Segment Neck { trace: neck; from: neckRight; to: neckLeft }
+      Segment ShoulderL { trace: shoulderL; from: neckLeft; to: tipLeft }
+      Segment ArmL { trace: armL; from: tipLeft; to: pitLeft }
+      Segment SideL { trace: sideL; from: pitLeft; to: hemLeft }
+    }
+  }
+}
+Feature frontCut = Torso(chest: body.fit.chestCircumference + 100mm, neckDepth: 85mm, armholeDepth: 32mm);
+Feature backCut = Torso(chest: body.fit.chestCircumference + 100mm, neckDepth: 22mm, armholeDepth: 18mm);
+
+// Drawn from the cuff up to the shoulder; x = 0 runs along the top of the arm.
+Feature Sleeve(width: Length, cuff: Length, underarm: Length, cap: Length) -> Profile {
+  let w: Length = width / 2;
+  let c: Length = cuff / 2;
+  let top: Length = underarm + cap;
+  Point2 cuffLeft { position: [-c, 0mm] }
+  Point2 cuffRight { position: [c, 0mm] }
+  Point2 pitRight { position: [w, underarm] }
+  Point2 crown { position: [0mm, top] }
+  Point2 pitLeft { position: [-w, underarm] }
+  Point2 r1 { position: [w * 0.62, underarm + 6mm] }
+  Point2 r2 { position: [w * 0.42, top] }
+  Point2 l1 { position: [-w * 0.42, top] }
+  Point2 l2 { position: [-w * 0.62, underarm + 6mm] }
+  Line2 cuffLine { from: cuffLeft; to: cuffRight }
+  Line2 underR { from: cuffRight; to: pitRight }
+  CubicBezier2 capR { from: pitRight; control1: r1; control2: r2; to: crown }
+  CubicBezier2 capL { from: crown; control1: l1; control2: l2; to: pitLeft }
+  Line2 underL { from: pitLeft; to: cuffLeft }
+  return Profile {
+    Loop Outer {
+      Segment Cuff { trace: cuffLine; from: cuffLeft; to: cuffRight }
+      Segment UnderR { trace: underR; from: cuffRight; to: pitRight }
+      Segment CapR { trace: capR; from: pitRight; to: crown }
+      Segment CapL { trace: capL; from: crown; to: pitLeft }
+      Segment UnderL { trace: underL; from: pitLeft; to: cuffLeft }
+    }
+  }
+}
+Feature sleeveCut = Sleeve(width: 336mm, cuff: 310mm, underarm: 90mm, cap: 100mm);
+
+Garment Tee {
+  meshSize: 12mm;
+  Fabric jersey { kind: Jersey; }
+  Panel front { profile: frontCut; origin: Point3(0mm, body.fit.frontY + 30mm, 975mm); u: [1, 0, 0]; v: [0, 0, 1]; }
+  Panel back { profile: backCut; origin: Point3(0mm, body.fit.backY - 30mm, 975mm); u: [-1, 0, 0]; v: [0, 0, 1]; }
+  // v runs up the arm towards the shoulder; the panel wraps the arm with its middle on top.
+  Panel leftSleeve { profile: sleeveCut; origin: Point3(-420mm, body.arms.centerY, body.arms.shoulderHeight); u: [0, 1, 0]; v: [1, 0, 0]; wrapRadius: 62mm; }
+  Panel rightSleeve { profile: sleeveCut; origin: Point3(420mm, body.arms.centerY, body.arms.shoulderHeight); u: [0, -1, 0]; v: [-1, 0, 0]; wrapRadius: 62mm; }
+
+  Interface<Stitch> sideRight { a: front.edges.SideR; b: back.edges.SideL; orientation: Reversed; }
+  Interface<Stitch> sideLeft { a: front.edges.SideL; b: back.edges.SideR; orientation: Reversed; }
+  Interface<Stitch> shoulderRight { a: front.edges.ShoulderR; b: back.edges.ShoulderL; orientation: Reversed; }
+  Interface<Stitch> shoulderLeft { a: front.edges.ShoulderL; b: back.edges.ShoulderR; orientation: Reversed; }
+  Interface<Stitch> underLeft { a: leftSleeve.edges.UnderR; b: leftSleeve.edges.UnderL; orientation: Reversed; }
+  Interface<Stitch> underRight { a: rightSleeve.edges.UnderR; b: rightSleeve.edges.UnderL; orientation: Reversed; }
+  // u points forward on the left arm, so its right half meets the front; mirrored on the right arm.
+  Interface<Stitch> capLeftFront { a: front.edges.ArmL; b: leftSleeve.edges.CapR; orientation: Reversed; ease: 0.15; }
+  Interface<Stitch> capLeftBack { a: back.edges.ArmR; b: leftSleeve.edges.CapL; orientation: Reversed; ease: 0.15; }
+  Interface<Stitch> capRightFront { a: front.edges.ArmR; b: rightSleeve.edges.CapL; orientation: Reversed; ease: 0.15; }
+  Interface<Stitch> capRightBack { a: back.edges.ArmL; b: rightSleeve.edges.CapR; orientation: Reversed; ease: 0.15; }
+
+  Stay neckline { edges: [front.edges.Neck, back.edges.Neck]; }
+  Drape { figure: Anatolia; pose: fitting; transition: lowerArms; clearance: 3mm; }
+}

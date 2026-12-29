@@ -9,7 +9,78 @@ namespace Aetheris.CLI;
 
 internal static class GarmentCommand
 {
-    internal const string Usage = "aetheris garment <pose|preview|inspect|build|drape> <garment.firmament> [--body gameplay-body.json] [--figure Anatolia] [--pose namedPose] [--ticks 1..600] [--substeps 1..64] [--iterations 1..64] [--until-settled] [--out-dir directory] [--json]\naetheris garment import-garmentcode <specification.json> [--out-dir directory] [--json]";
+    internal const string Usage = "aetheris garment <pose|preview|inspect|build|drape> <garment.firmament> [--body gameplay-body.json] [--figure Anatolia] [--pose namedPose] [--ticks 1..600] [--substeps 1..64] [--iterations 1..64] [--until-settled] [--out-dir directory] [--json]\naetheris garment fit <garment.firmament> --body gameplay-body.json [--figure Anatolia] [--settle seconds] [--out-dir directory] [--json]\naetheris garment import-garmentcode <specification.json> [--out-dir directory] [--json]";
+
+    /// <summary>Sew a garment on a body and draw it: sheet.png shows the result, film.png shows how it got there.</summary>
+    private static int Fit(string[] args, TextWriter stdout, TextWriter stderr)
+    {
+        string? bodyPath = null, output = null;
+        string figure = "Anatolia";
+        bool json = false;
+        var settings = new GarmentFitSettings();
+        if (args.Length < 2) throw new ArgumentException(Usage);
+        for (int i = 2; i < args.Length; i++)
+        {
+            switch (args[i])
+            {
+                case "--json": json = true; break;
+                case "--body" when i + 1 < args.Length: bodyPath = Path.GetFullPath(args[++i]); break;
+                case "--figure" when i + 1 < args.Length: figure = args[++i]; break;
+                case "--out-dir" when i + 1 < args.Length: output = Path.GetFullPath(args[++i]); break;
+                case "--settle" when i + 1 < args.Length && float.TryParse(args[++i], System.Globalization.CultureInfo.InvariantCulture, out float seconds) && seconds is >= .5f and <= 30:
+                    settings = settings with { SettleSeconds = seconds };
+                    break;
+                default: throw new ArgumentException("Unknown or incomplete garment option: " + args[i]);
+            }
+        }
+        if (bodyPath is null) throw new ArgumentException("garment-body-required: Bind the declared figure with --body gameplay-body.json.");
+        string input = Path.GetFullPath(args[1]);
+        var body = HumanoidGameplayBody.Load(bodyPath);
+        var compiled = GarmentCompiler.Compile(File.ReadAllText(input), input, new(figure, body,
+            Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(bodyPath)))));
+        if (!compiled.IsSuccess)
+        {
+            if (json) stdout.WriteLine(JsonSerializer.Serialize(new { success = false, domain = "Garment", diagnostics = compiled.Diagnostics }, CliRunner.JsonOptions));
+            else foreach (var diagnostic in compiled.Diagnostics) stderr.WriteLine(diagnostic.Code + ": " + diagnostic.Message);
+            return 1;
+        }
+        var watch = Stopwatch.StartNew();
+        var fit = GarmentFitting.Fit(compiled.Garment!, body, compiled.Garment!.Source.Cloth, settings,
+            message => stderr.WriteLine(FormattableString.Invariant($"garment fit {watch.Elapsed.TotalSeconds,6:0.0}s {message}")));
+        output ??= Path.GetFullPath(Path.Combine("artifacts", "local", "garment", Path.GetFileNameWithoutExtension(input), "fit"));
+        string[] files = ["sheet.png", "film.png", "garment.obj", "body.obj", "fit.json"];
+        if (files.Any(name => Path.Combine(output, name).Equals(input, StringComparison.OrdinalIgnoreCase)
+            || Path.Combine(output, name).Equals(bodyPath, StringComparison.OrdinalIgnoreCase)))
+        {
+            throw new ArgumentException("Garment output must not replace an input artifact.");
+        }
+        Directory.CreateDirectory(output);
+        var skin = GarmentSheet.Body(body, fit.BodyPositions);
+        File.WriteAllBytes(Path.Combine(output, "sheet.png"), GarmentSheet.Png(fit, skin, GarmentDraping.BodySurface(body, fit.BodyPositions)));
+        File.WriteAllBytes(Path.Combine(output, "film.png"), GarmentSheet.FilmStrip(fit, skin));
+        File.WriteAllText(Path.Combine(output, "garment.obj"), GarmentExport.Obj(fit));
+        File.WriteAllText(Path.Combine(output, "body.obj"), GarmentExport.BodyObj(body, fit.BodyPositions));
+        string report = JsonSerializer.Serialize(new
+        {
+            success = fit.Report.Problems.Count == 0,
+            domain = "Garment",
+            name = fit.Garment.Source.Name,
+            fabric = fit.Fabric,
+            fit = fit.Report,
+            outputDirectory = output,
+            files,
+        }, CliRunner.JsonOptions);
+        File.WriteAllText(Path.Combine(output, "fit.json"), report);
+        if (json)
+        {
+            stdout.WriteLine(report);
+        }
+        else
+        {
+            stdout.WriteLine(fit.Report.Problems.Count == 0 ? "Fits. " + output : "Does not fit yet: " + string.Join(" ", fit.Report.Problems) + " " + output);
+        }
+        return fit.Report.Problems.Count == 0 ? 0 : 2;
+    }
 
     internal static int Run(string[] args, TextWriter stdout, TextWriter stderr)
     {
@@ -23,6 +94,10 @@ internal static class GarmentCommand
             if (args[0] == "import-garmentcode")
             {
                 return ImportGarmentCode(args, stdout, stderr);
+            }
+            if (args[0] == "fit")
+            {
+                return Fit(args, stdout, stderr);
             }
             if (args.Length < 2 || args[0] is not ("pose" or "preview" or "inspect" or "build" or "drape")) throw new ArgumentException(Usage);
             string operation = args[0];

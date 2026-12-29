@@ -29,6 +29,7 @@ public static class GarmentPanelDeclaration { }
 public static class GarmentStitchDeclaration { }
 
 [FirmamentConstruct("Fabric", "Fabric", Context = "Garment", Entry = "Fabric cotton { arealDensity: 0.2; thickness: 2mm; }", Description = "One shared fabric per garment. Density is kg/m2; compliance controls are authoring parameters, not calibrated textile moduli.")]
+[FirmamentField("Kind", "Kind", FirmamentSchemaValueKind.Choice, Choices = ["Cotton", "Linen", "Denim", "Wool", "Silk", "Jersey"], Default = "Cotton")]
 [FirmamentField("ArealDensity", "ArealDensity", FirmamentSchemaValueKind.Scalar)]
 [FirmamentField("Thickness", "Thickness", FirmamentSchemaValueKind.Length, Unit = FirmamentUnitKind.Length)]
 [FirmamentField("WarpCompliance", "WarpCompliance", FirmamentSchemaValueKind.Scalar)]
@@ -57,3 +58,9 @@ public static class GarmentFigureFitDeclaration { }
 [FirmamentField("Compliance", "Compliance", FirmamentSchemaValueKind.Scalar, Default = "0.000001")]
 [FirmamentField("ReleaseAfter", "ReleaseAfter", FirmamentSchemaValueKind.Scalar, Required = true)]
 public static class GarmentFittingDeclaration { }
+
+[FirmamentConstruct("Stay", "Stay", Context = "Garment", Entry = "Stay waist { edges: [front.edges.Waist, back.edges.Waist]; }", Description = "A tape sewn along named edges so that they cannot stretch. A length below 1 gathers the edge like elastic.")]
+[FirmamentField("Edges", "Edges", FirmamentSchemaValueKind.ConstructReference, Required = true)]
+[FirmamentField("Length", "Length", FirmamentSchemaValueKind.Scalar, Default = "1")]
+[FirmamentField("Stiffness", "Stiffness", FirmamentSchemaValueKind.Scalar, Default = "4000")]
+public static class GarmentStayDeclaration { }

@@ -228,12 +228,24 @@ def render(scene, obj, path):
     bpy.ops.render.render(write_still=True)
 
 
+def pose_corpus(evidence):
+    corpus=[dict(name=c['name'],requested=c['requested']) for c in evidence['cases']]
+    def request(j,f=0,a=0):return dict(joint=j,flexionDegrees=f,abductionDegrees=a,twistDegrees=0)
+    corpus += [dict(name='combined-stride',requested=[request('LeftHip',30),request('RightHip',-15),request('LeftKnee',45),request('RightElbow',45)]),
+               dict(name='combined-raised-arm',requested=[request('LeftShoulder',a=60),request('RightShoulder',a=60),request('LeftElbow',90)]),
+               dict(name='combined-balance',requested=[request('LeftHip',70),request('LeftKnee',90),request('RightShoulder',a=30)])]
+    return corpus
+
+
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--mixamo', required=True)
+    parser.add_argument('--mixamo', help='local comparison rig; not needed for the weights')
+    parser.add_argument('--weights-only', action='store_true', help='stop after the automatic weights and the pose corpus')
     parser.add_argument('--out', default=str(ROOT/'artifacts/local/humanoid-rerig-x0'))
     parser.add_argument('--no-render', action='store_true')
     args = parser.parse_args(sys.argv[sys.argv.index('--')+1:])
+    if not args.weights_only and not args.mixamo:
+        parser.error('--mixamo is required unless --weights-only is given')
     out = Path(args.out).resolve()
     if not out.is_relative_to((ROOT/'artifacts/local').resolve()):
         raise ValueError('This local-only study must write beneath ignored artifacts/local/.')
@@ -290,6 +302,9 @@ def main():
     if any(not w for w in automatic):
         raise RuntimeError('Native automatic weights remain incomplete; no usable rig claimed.')
     write(out/'pass-a-weights.json', automatic)
+    if args.weights_only:
+        write(out/'pose-corpus.json', pose_corpus(baseline_evidence))
+        return
     # Inspect the local oracle without animation and retain the imported bind pose.
     before = set(bpy.data.objects)
     bpy.ops.import_scene.fbx(filepath=str(Path(args.mixamo).resolve()), use_anim=False)
@@ -405,11 +420,7 @@ def main():
         stats[name]['symmetryWeightL1P95']=float(np.quantile(errors,.95))
     write(out/'weight-inspection.json',stats)
     evidence=baseline_evidence
-    corpus=[dict(name=c['name'],requested=c['requested']) for c in evidence['cases']]
-    def request(j,f=0,a=0):return dict(joint=j,flexionDegrees=f,abductionDegrees=a,twistDegrees=0)
-    corpus += [dict(name='combined-stride',requested=[request('LeftHip',30),request('RightHip',-15),request('LeftKnee',45),request('RightElbow',45)]),
-               dict(name='combined-raised-arm',requested=[request('LeftShoulder',a=60),request('RightShoulder',a=60),request('LeftElbow',90)]),
-               dict(name='combined-balance',requested=[request('LeftHip',70),request('LeftKnee',90),request('RightShoulder',a=30)])]
+    corpus=pose_corpus(evidence)
     write(out/'pose-corpus.json',corpus)
     scene=setup_camera()
     armature=next(m for m in experiment.modifiers if m.type=='ARMATURE')

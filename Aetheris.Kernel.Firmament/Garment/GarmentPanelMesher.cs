@@ -15,11 +15,13 @@ internal sealed record PanelMesh(List<Vector2> Points, List<int> Indices, Dictio
 /// Conforming edge refinement preserves directed source spans; no garment-specific sketch kernel.</summary>
 internal static class GarmentPanelMesher
 {
-    public static PanelMesh Mesh(GarmentPanel panel, float meshSize)
+    /// <param name="samples">Arc-length fractions for the segments that belong to a seam, so both sides
+    /// of the seam get matching vertices. Other segments are sampled from their own shape.</param>
+    public static PanelMesh Mesh(GarmentPanel panel, float meshSize, IReadOnlyDictionary<string, double[]>? samples = null)
     {
         try
         {
-            return MeshCore(panel, meshSize);
+            return MeshCore(panel, meshSize, samples);
         }
         catch (InvalidOperationException exception) when (exception.Message.StartsWith("planar-mesh-", StringComparison.Ordinal))
         {
@@ -27,7 +29,7 @@ internal static class GarmentPanelMesher
         }
     }
 
-    private static PanelMesh MeshCore(GarmentPanel panel, float meshSize)
+    private static PanelMesh MeshCore(GarmentPanel panel, float meshSize, IReadOnlyDictionary<string, double[]>? samples)
     {
         if (panel.Profile.Loops.Count != 1)
         {
@@ -37,7 +39,8 @@ internal static class GarmentPanelMesher
         var edges = new Dictionary<string, List<int>>(StringComparer.Ordinal);
         foreach (var segment in panel.Profile.Loops[0].Segments)
         {
-            var sampled = Sample(segment.Geometry, meshSize);
+            var sampled = samples is not null && samples.TryGetValue(segment.Name, out double[]? fractions)
+                ? SampleAt(segment.Geometry, fractions) : Sample(segment.Geometry, meshSize);
             var boundary = new List<int>();
             for (int sample = 0; sample < sampled.Count - 1; sample++)
             {
@@ -264,6 +267,48 @@ internal static class GarmentPanelMesher
             default:
                 GarmentAuthoring.Fail("garment-curve-unsupported", "Panels currently admit directed lines, circular arcs and cubic Beziers.");
                 return null!;
+        }
+    }
+
+    private static List<Vector2> SampleAt(LineArcProfileCurve2D curve, double[] fractions)
+    {
+        if (curve is LineArcCubicBezier2D cubic)
+        {
+            const int steps = 512;
+            var fine = Enumerable.Range(0, steps + 1).Select(i => At(cubic, (double)i / steps)).ToArray();
+            var lengths = new double[steps + 1];
+            for (int i = 1; i <= steps; i++)
+            {
+                lengths[i] = lengths[i - 1] + Math.Sqrt(Math.Pow(fine[i].X - fine[i - 1].X, 2) + Math.Pow(fine[i].Y - fine[i - 1].Y, 2));
+            }
+            return fractions.Select(fraction =>
+            {
+                double target = fraction * lengths[^1];
+                int i = Math.Clamp(Array.BinarySearch(lengths, target) is var found && found >= 0 ? found : ~found, 1, steps);
+                double t = (target - lengths[i - 1]) / Math.Max(lengths[i] - lengths[i - 1], 1e-12);
+                return Point((fine[i - 1].X + (fine[i].X - fine[i - 1].X) * t, fine[i - 1].Y + (fine[i].Y - fine[i - 1].Y) * t));
+            }).ToList();
+        }
+        if (curve is LineArcCircularArc2D arc)
+        {
+            return fractions.Select(fraction =>
+            {
+                double angle = arc.StartAngleRadians + arc.SweepAngleRadians * fraction;
+                return Point((arc.Center.X + arc.Radius * Math.Cos(angle), arc.Center.Y + arc.Radius * Math.Sin(angle)));
+            }).ToList();
+        }
+        if (curve is LineArcLineSegment2D line)
+        {
+            return fractions.Select(fraction => Vector2.Lerp(Point(line.Start), Point(line.End), (float)fraction)).ToList();
+        }
+        GarmentAuthoring.Fail("garment-curve-unsupported", "Panels currently admit directed lines, circular arcs and cubic Beziers.");
+        return null!;
+
+        static (double X, double Y) At(LineArcCubicBezier2D c, double t)
+        {
+            double u = 1 - t, a = u * u * u, b = 3 * u * u * t, d = 3 * u * t * t, e = t * t * t;
+            return (a * c.Start.X + b * c.Control1.X + d * c.Control2.X + e * c.End.X,
+                a * c.Start.Y + b * c.Control1.Y + d * c.Control2.Y + e * c.End.Y);
         }
     }
 

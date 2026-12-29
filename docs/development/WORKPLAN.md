@@ -70,3 +70,5 @@ Agreed 2026-12-25.
   Then Revit in; NX by journal.
 - [x] **16. Tones of a part.** `Analysis Vibration`, sizing from a note, sound in Helios and banks for Musica (`reports/2026-12/tones-of-a-part.md`). Left: a drum or bell,
   a measured bar.
+- [ ] **17. Garments.** `aetheris garment fit`: a T-shirt with set-in sleeves and a full-circle skirt fit Anatolia, with pictures an agent can
+  read. Report `reports/2026-12/garments-that-fit.md`. Then: remove the earlier solver, Templates, layers, game and DAZ export.

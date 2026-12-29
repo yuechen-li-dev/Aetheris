@@ -12,9 +12,9 @@ internal static class AssemblyMotionAuthoring
     {
         var allowed = document.Statements.OfType<DeclarationSyntax>().SelectMany(d => d.Type.Name.Text == "Assembly" && d.Modifiers.Count == 0
             ? new[] { d }.Concat(d.Body?.Statements.OfType<DeclarationSyntax>() ?? []) : [d]).ToArray();
-        var result = FirmamentSyntaxTraversal.Declarations(document).Where(d => d.Type.Name.Text is "Motion" or "Keyframes" or "Closure" or "Coupling" or "Spring").ToArray();
+        var result = FirmamentSyntaxTraversal.Declarations(document).Where(d => d.Type.Name.Text is "Motion" or "Keyframes" or "Closure" or "Coupling" or "Spring" or "AssemblyPlan").ToArray();
         foreach (var d in result.Where(d => !allowed.Contains(d)))
-            diagnostics.Add(Error("scope-unsupported", "Motion, Keyframes, Closure, Coupling and Spring belong to the root Assembly, its module or a Pattern entry, not a reusable definition or construction scope.", file, d.Span));
+            diagnostics.Add(Error("scope-unsupported", $"{d.Type.Name.Text} belongs to the root Assembly or its module, not a reusable definition or construction scope.", file, d.Span));
         var chars = source.ToCharArray();
         foreach (var d in result) Array.Fill(chars, ' ', d.Span.Start, d.Span.Length);
         source = new(chars); return result;
@@ -177,7 +177,7 @@ internal static class AssemblyMotionAuthoring
     private static bool Dimension(string? name, out AssemblyMotionDimension dimension) => Enum.TryParse(name, out dimension) && Enum.IsDefined(dimension);
     private static AssemblyDiagnostic Error(string code, string message, string file, FirmamentV2SourceSpan span) =>
         new("assembly-motion-" + code, message) { SourceSpan = new(file, span.Start, span.Length) };
-    private sealed class Reader
+    internal sealed class Reader
     {
         internal readonly DeclarationSyntax Declaration;
         internal readonly string File;

@@ -122,6 +122,7 @@ public sealed class AssemblyM0Compiler
         }
         ir = ir with { Springs = AssemblySpringAuthoring.Bind(source, ir, diagnostics) };
         ir = AssemblyPlanetary.Bind(source, ir, diagnostics);
+        ir = ir with { PlanRequest = AssemblyPlanAuthoring.Bind(source, ir, diagnostics) };
         var motions = AssemblyMotionAuthoring.Bind(source, ir, diagnostics);
         if (source.MapMotionDiagnostic is { } map)
         {
@@ -130,6 +131,7 @@ public sealed class AssemblyM0Compiler
             ir = ir with
             {
                 Planetary = ir.Planetary is { } gear ? gear with { SourceSpan = MapSpan(gear.SourceSpan) } : null,
+                PlanRequest = ir.PlanRequest is { } plan ? plan with { SourceSpan = MapSpan(plan.SourceSpan) } : null,
                 Closures = ir.Closures.Select(c => c with { SourceSpan = MapSpan(c.SourceSpan) }).ToArray(),
                 Springs = ir.Springs.Select(s => s with { SourceSpan = MapSpan(s.SourceSpan) }).ToArray(),
             };

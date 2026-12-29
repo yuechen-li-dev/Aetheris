@@ -35,6 +35,8 @@ public sealed record ResolvedDisplayMaterial(double[] BaseColor, double Roughnes
 public sealed record AssemblyDisplayMeshDocument(string Schema, string Name, string Units,
     IReadOnlyList<AssemblyDisplayMeshDefinition> Definitions, IReadOnlyList<AssemblyDisplayMeshOccurrence> Occurrences)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AssemblyRemovalResult? RemovalPlan { get; init; }
     /// <summary>Producer's sampling budget for downstream surface witnesses. Presentation
     /// bookkeeping only; excluded from the serialized display-mesh contract.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -69,6 +71,7 @@ public static class AssemblyDisplayMeshExporter
             throw new InvalidOperationException("assembly-mesh-pose-occurrence-mismatch");
         return document with
         {
+            RemovalPlan = null,
             Occurrences = document.Occurrences.Select(occurrence => occurrence with
             {
                 Transform = transforms[occurrence.Id]!.Matrix.ToArray()
@@ -154,7 +157,8 @@ public static class AssemblyDisplayMeshExporter
             { Material = DisplayProjection.Material(instance.Appearance), Kind = instance.Kind.ToString(),
                 Concepts = Visualization.ConceptDisplayProjection.Project(instance.SemanticRoot) };
         }).ToArray();
-        return new("aetheris/assembly-display-mesh/1", compilation.Ir.Name, "mm", definitions, occurrences);
+        return new("aetheris/assembly-display-mesh/1", compilation.Ir.Name, "mm", definitions, occurrences)
+            { RemovalPlan = pose == null ? compilation.Ir.RemovalPlan : null };
     }
 
     private static AssemblyDisplayMeshDefinition PreparePrism(string id, string identity, Aetheris.Kernel.Core.Brep.BrepBody body, PrismPlan plan)

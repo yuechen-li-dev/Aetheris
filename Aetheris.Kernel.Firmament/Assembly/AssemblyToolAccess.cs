@@ -11,19 +11,27 @@ public sealed record AssemblyDriveTool(string Kind, double AcrossFlats, double O
     {
         get
         {
-            if (Kind is not ("Socket" or "BoxWrench")) return "Choose Socket or BoxWrench.";
+            if (ShapeError(Kind, AcrossFlats, OuterDiameter, HandleLength, HandleWidth, Thickness) is { } reason) return reason;
             if (new[] { AcrossFlats, OuterDiameter, Engagement, Clearance, HandleLength,
                 HandleWidth, Thickness, Start, Swing }.Any(v => !double.IsFinite(v)) ||
                 AcrossFlats <= 0 || Engagement <= 0 || Clearance < 0)
                 return "Set acrossFlats, outerDiameter, engagement and nonnegative clearance in mm. A BoxWrench also needs handleLength, handleWidth, thickness, start and swing.";
-            if (OuterDiameter <= 2*AcrossFlats/Math.Sqrt(3))
-                return "The tool must fit around all six corners. Increase outerDiameter or check acrossFlats.";
-            if (Kind == "BoxWrench" && (HandleLength <= OuterDiameter/2 || HandleWidth <= 0 ||
-                HandleWidth > OuterDiameter || Thickness < Engagement || Math.Abs(Start) > 360 ||
+            if (Kind == "BoxWrench" && (Thickness < Engagement || Math.Abs(Start) > 360 ||
                 Math.Abs(Swing) is <= 0 or > 180))
                 return "Set handleLength beyond the ring, positive handleWidth up to outerDiameter, thickness at least engagement, start within ±360deg and a signed swing up to 180deg.";
             return null;
         }
+    }
+
+    internal static string? ShapeError(string kind, double flats, double diameter, double length, double width, double thickness)
+    {
+        if (kind is not ("Socket" or "BoxWrench")) return "Choose Socket or BoxWrench.";
+        if (!(double.IsFinite(flats) && flats > 0 && double.IsFinite(diameter) && diameter > 2*flats/Math.Sqrt(3)))
+            return "The tool must fit around all six corners. Increase outerDiameter or check acrossFlats.";
+        if (kind == "BoxWrench" && !(double.IsFinite(length) && length > diameter/2 &&
+                width > 0 && width <= diameter && double.IsFinite(thickness) && thickness > 0))
+            return "Set handleLength beyond the ring, positive handleWidth up to outerDiameter and positive thickness.";
+        return null;
     }
 }
 
@@ -31,7 +39,11 @@ public sealed record AssemblyToolWitness(string Id, string? ObstacleId, string[]
     double[] CenterMm, string Direction, AssemblyDriveTool Dimensions);
 
 public sealed record AssemblyToolCheck(string Part, string Tool, string Status, string Phase, string? Obstacle,
-    double? RadialGapMm, double RequiredClearanceMm, string Message, AssemblyToolWitness? Witness = null);
+    double? RadialGapMm, double RequiredClearanceMm, string Message, AssemblyToolWitness? Witness = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AssemblyToolDecision? Decision { get; init; }
+}
 
 /// <summary>Check a coaxial external hex drive on the departing occurrence.
 /// The head must present a matching hex at the requested seating depth.
@@ -59,7 +71,7 @@ internal static class AssemblyToolAccess
         double Center(int k) => (target.Low[k]+target.High[k])/2;
         var frame = new ToolFrame(axis, sign, Center((axis+1)%3), Center((axis+2)%3),
             sign > 0 ? target.High[axis] : -target.Low[axis]);
-        if (!Fits(target, frame, tool))
+        if (!Fits(target, frame, tool, budget))
             return Unknown($"Cannot confirm a {tool.AcrossFlats:G5} mm external hex at {tool.Engagement:G5} mm depth from {AssemblyRemoval.Directions[direction]}. Check the head side, acrossFlats and engagement.");
 
         var start = Ray(tool.Start);
@@ -117,7 +129,7 @@ internal static class AssemblyToolAccess
         return new(cos,sin,0);
     }
 
-    private static bool Fits(Part part, ToolFrame frame, AssemblyDriveTool tool)
+    private static bool Fits(Part part, ToolFrame frame, AssemblyDriveTool tool, Budget budget)
     {
         // A chamfered top may be circular. Use the actual slice at the bottom
         // of the engagement, then check containment all the way up to the top.
@@ -128,6 +140,7 @@ internal static class AssemblyToolAccess
         Span<Point> triangle = stackalloc Point[3], clipped = stackalloc Point[4];
         for (int i = 0; i < part.Indices.Length; i += 3)
         {
+            budget.Spend();
             for (int j = 0; j < 3; j++) triangle[j] = frame.Local(part.Vertices[part.Indices[i+j]]);
             int n = Clip(triangle, clipped, new(0,0,1), -tool.Engagement);
             foreach (var p in clipped[..n])

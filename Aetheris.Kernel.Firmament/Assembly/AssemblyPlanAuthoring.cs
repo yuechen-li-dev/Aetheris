@@ -9,6 +9,7 @@ internal static class AssemblyPlanAuthoring
     internal static AssemblyPlanRequest? Bind(AssemblySource source, AssemblyIr ir, List<AssemblyDiagnostic> diagnostics)
     {
         AssemblyPlanRequest? result = null;
+        var inventories = AssemblyToolInventoryAuthoring.Bind(source, diagnostics);
         var parts = ir.Instances.Where(i => i.Kind == AssemblyInstanceKind.Part)
             .Select(i => i.Path.ToString()).ToHashSet(StringComparer.Ordinal);
         foreach (var d in source.MotionSyntax.Where(s => s.Type.Name.Text == "AssemblyPlan"))
@@ -24,6 +25,9 @@ internal static class AssemblyPlanAuthoring
                 return path;
             }
             var anchor = Part(owner, "Base");
+            var order = owner.Fields.Reference("Order", "Fixed");
+            if (order is not ("Fixed" or "Flexible"))
+                owner.Error("plan-order", "Use Fixed for the written order or Flexible to allow reordering the listed removals.");
             var seen = new HashSet<string>(StringComparer.Ordinal) { anchor };
             var labels = new HashSet<string>(StringComparer.Ordinal);
             var prefix = new List<AssemblyPull>();
@@ -36,11 +40,14 @@ internal static class AssemblyPlanAuthoring
                     item.Error("plan-duplicate", "Give each Remove a unique name, pull each part once and leave the base in place.");
                 if (!AssemblyRemoval.Directions.Contains(direction))
                     item.Error("plan-direction", "Use a signed world direction: +X, -X, +Y, -Y, +Z or -Z.");
-                prefix.Add(new(path, direction) { Tool = ReadTool(item) });
+                var pull = new AssemblyPull(path, direction);
+                prefix.Add(item.Fields.Reference("Inventory") is { } name
+                    ? pull with { Inventory = AssemblyToolInventoryAuthoring.Resolve(item, inventories, name) }
+                    : pull with { Tool = ReadTool(item) });
                 item.Complete();
             }
             owner.Complete();
-            result = new(d.Name?.Text ?? "", anchor, required, prefix, owner.Span);
+            result = new(d.Name?.Text ?? "", anchor, required, prefix, owner.Span) { FlexibleOrder = order == "Flexible" };
         }
         return result;
     }

@@ -1,6 +1,14 @@
 import type { TelosLine, TelosMesh, TelosScene } from "./contracts.js";
 
 export interface ToolCheck {
+  readonly decision?: {
+    readonly inventory: string; readonly selectedIndex?: number | null;
+    readonly alternatives: readonly {
+      readonly name: string; readonly kind: string; readonly startDeg?: number | null;
+      readonly status: "Clear" | "Blocked" | "Unresolved"; readonly phase: string;
+      readonly obstacle?: string | null; readonly radialGapMm?: number | null; readonly reason: string;
+    }[];
+  } | null;
   readonly part: string;
   readonly tool: string;
   readonly status: "Clear" | "Blocked" | "Unresolved";

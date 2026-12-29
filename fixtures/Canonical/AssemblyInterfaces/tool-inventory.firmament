@@ -1,0 +1,65 @@
+// Inspect Tool access. The 12 mm socket cannot seat on this M8 head.
+// Of the two ring wrench positions, only +45° clears the guard.
+// Try starts: [-45deg] and rebuild. Then change order to Flexible.
+// Check the reversed installation sequence before accepting the change.
+Units: mm
+Template<L: Length> Struct Fastener {
+    StandardPart Bolt {
+        Family: HexBolt
+        StableId: "M8x50"
+        NominalDiameter: 8mm
+        Length: L
+        HeadAcrossFlats: 13mm
+        HeadHeight: 5.3mm
+        TopFlatDiameter: 12.35mm
+        TopChamferAngle: 25deg
+        TipChamferLength: 0.9375mm
+        TipDiameter: 6.125mm
+        ThreadLength: 47.5mm
+        ThreadDesignation: "M8 x 1.25"
+        PropertyClass: "8.8"
+        UnderHeadRadius: 0.2mm
+    }
+}
+Template<T: Length> Struct Spacer {
+    Box Stock { size: [48mm,48mm,T] }
+    Modify Stock { Hole<Shaft> Bore { on: +Z; center: Point2(0mm,0mm); diameter: 9mm; end: ThroughAll } }
+}
+Template<H: Length> Struct Stop {
+    Box Post { size: [4mm,4mm,H] }
+}
+Assembly Joint {
+    <Assembly Joint>
+        <Part Plate = Spacer<T: 40mm>></Part>
+        <Part Screw = Fastener<L: 50mm>> Placement ImportedOccurrence = [0,0,-1,0, 0,1,0,0, 1,0,0,0, 0,0,40,1]; </Part>
+        <Part Guard = Stop<H: 12mm>> Placement ImportedOccurrence = [1,0,0,0, 0,1,0,0, 0,0,1,0, 17,0,40,1]; </Part>
+    </Assembly>
+    Anchor: Joint.Plate;
+}
+
+ToolInventory Bench {
+    Tool Small12 { kind: Socket; acrossFlats: 12mm; outerDiameter: 16mm }
+    Tool Ring13 {
+        kind: BoxWrench
+        acrossFlats: 13mm
+        outerDiameter: 19mm
+        handleLength: 75mm
+        handleWidth: 8mm
+        thickness: 6mm
+        starts: [-45deg, 45deg]
+    }
+}
+
+AssemblyPlan Service {
+    base: Plate
+    order: Fixed
+    Remove Undo {
+        part: Screw
+        direction: +Z
+        inventory: Bench
+        engagement: 4mm
+        clearance: 0.5mm
+        swing: 90deg
+    }
+    Remove Lift { part: Guard; direction: +Z }
+}

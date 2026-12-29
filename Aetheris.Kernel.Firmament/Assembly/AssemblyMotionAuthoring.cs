@@ -12,7 +12,7 @@ internal static class AssemblyMotionAuthoring
     {
         var allowed = document.Statements.OfType<DeclarationSyntax>().SelectMany(d => d.Type.Name.Text == "Assembly" && d.Modifiers.Count == 0
             ? new[] { d }.Concat(d.Body?.Statements.OfType<DeclarationSyntax>() ?? []) : [d]).ToArray();
-        var result = FirmamentSyntaxTraversal.Declarations(document).Where(d => d.Type.Name.Text is "Motion" or "Keyframes" or "Closure" or "Coupling" or "Spring" or "AssemblyPlan").ToArray();
+        var result = FirmamentSyntaxTraversal.Declarations(document).Where(d => d.Type.Name.Text is "Motion" or "Keyframes" or "Closure" or "Coupling" or "Spring" or "AssemblyPlan" or "ToolInventory").ToArray();
         foreach (var d in result.Where(d => !allowed.Contains(d)))
             diagnostics.Add(Error("scope-unsupported", $"{d.Type.Name.Text} belongs to the root Assembly or its module, not a reusable definition or construction scope.", file, d.Span));
         var chars = source.ToCharArray();

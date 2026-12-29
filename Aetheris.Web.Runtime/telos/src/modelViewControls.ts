@@ -115,6 +115,30 @@ export function mountModelViews(host: HTMLElement, assembly: boolean, change: (v
     }
     button("Reset view", () => update(null));
     note.textContent = current.check.message;
+    const decision = current.check.decision;
+    if (decision) {
+      const details = document.createElement("details");
+      details.style.cssText = "text-align:left;max-width:440px;max-height:200px;overflow:auto;margin-left:auto";
+      const title = document.createElement("summary");
+      title.textContent = decision.inventory + " · " + decision.alternatives.length + " tool positions checked";
+      title.style.cssText = "cursor:pointer;font-weight:600;padding:4px 0";
+      details.append(title);
+      function row(label: string, reason: string) {
+        const line = document.createElement("div"), name = document.createElement("strong");
+        name.textContent = label;
+        line.style.cssText = "padding:4px 0;border-top:1px solid var(--border,#aea897)";
+        line.append(name, document.createElement("br"), reason);
+        details.append(line);
+      }
+      for (const change of plan?.orderChanges ?? []) {
+        if (change.deferred === current.check.part) row("Remove " + change.movedFirst + " first", change.reason);
+      }
+      decision.alternatives.forEach((option, i) => {
+        const pose = option.startDeg == null ? "" : " at " + option.startDeg + "°";
+        row(option.name + pose + " · " + (i === decision.selectedIndex ? "Selected" : option.status), option.reason);
+      });
+      note.append(details);
+    }
   }
   function render() {
     controls.replaceChildren();

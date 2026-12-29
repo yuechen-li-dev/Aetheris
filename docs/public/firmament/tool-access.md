@@ -45,6 +45,79 @@ Assert AssemblyPlan Service {
 Move the guard's X translation from 17 to 11 mm. The bolt still passes,
 but the socket now overlaps the guard by 0.5 mm radially.
 
+## Let the planner choose from a tool inventory
+
+[Open the inventory example](../../../fixtures/Canonical/AssemblyInterfaces/tool-inventory.firmament).
+Run `aetheris asm inspect fixtures/Canonical/AssemblyInterfaces/tool-inventory.firmament --json`.
+The 12 mm socket cannot seat on the 13 mm head. The ring wrench hits the
+guard from −45° and clears it from +45°. In **Tool access**, expand the list
+to compare the tested positions.
+
+```firmament
+ToolInventory Bench {
+    Tool Small12 { kind: Socket; acrossFlats: 12mm; outerDiameter: 16mm }
+    Tool Ring13 {
+        kind: BoxWrench
+        acrossFlats: 13mm
+        outerDiameter: 19mm
+        handleLength: 75mm
+        handleWidth: 8mm
+        thickness: 6mm
+        starts: [-45deg, 45deg]
+    }
+}
+
+AssemblyPlan Service {
+    base: Plate
+    order: Fixed
+    Remove Undo {
+        part: Screw
+        direction: +Z
+        inventory: Bench
+        engagement: 4mm
+        clearance: 0.5mm
+        swing: 90deg
+    }
+    Remove Lift { part: Guard; direction: +Z }
+}
+```
+
+List tools in shop preference order. Each `Remove` can refer to one inventory
+or specify one inline tool. The step sets the required engagement and clearance.
+Give it a signed swing if any wrench is listed. Supply only starts your drive
+can actually engage in the indicated frame. The compiler checks up to 24
+distinct starts per wrench and 64 positions per inventory. A socket counts
+as one position.
+
+JudgmentEngine admits only clear positions. It prefers the first usable tool,
+then the largest radial gap on that tool, then the first tied position.
+`removalPlan.toolChecks[].decision` records all alternatives in order and
+the zero-based `selectedIndex` when one clears. A seat mismatch is unresolved.
+If at least one tool seats but all seated tools hit something, the step is blocked.
+
+Try keeping only `starts: [-45deg]`. The written order is fixed by default.
+Change `order` to `Flexible` to let the planner remove the guard first.
+It will recheck the screw with the guard out of the workspace, then reverse
+the verified removals for installation. Read `removalPlan.orderChanges` for
+the original obstruction and the step moved ahead. Use `Assert AssemblyPlan`
+to require a complete sequence.
+
+Only opt in when the listed removals are independent. The planner keeps the
+base, directions and tool requirements fixed. It tries the written order first,
+then a movable blocker, then other listed steps in order. Unlisted parts stay
+in place until all listed steps finish. This assumes removing a part can only
+free space. It cannot infer that one part holds another up or that a hidden
+fastener must be undone first.
+
+To compare sockets, set the guard X translation to 11 mm and put these tools
+at the start of `Bench`. The regular wall overlaps the guard by 0.5 mm.
+The slim one leaves 0.75 mm and preserves the original sequence.
+
+```firmament
+Tool Regular { kind: Socket; acrossFlats: 13mm; outerDiameter: 19mm }
+Tool Slim { kind: Socket; acrossFlats: 13mm; outerDiameter: 16.5mm }
+```
+
 ## What to specify
 
 - `part` names a single external-hex occurrence. `direction` points out of

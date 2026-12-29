@@ -5,6 +5,10 @@ import type { NumericArray, TelosLine, TelosMesh, TelosScene } from "./contracts
 
 type Axis = 0 | 1 | 2;
 export interface RemovalPlan {
+  readonly orderChanges?: readonly {
+    readonly movedFirst: string; readonly deferred: string; readonly reason: string;
+    readonly previousCheck?: ToolCheck | null;
+  }[];
   readonly toolChecks?: readonly ToolCheck[];
   readonly status: "Complete" | "Blocked" | "Unresolved";
   readonly base: string;

@@ -117,6 +117,10 @@ export interface CharacteristicPlan {
 export interface DisplayMesh { readonly characteristicPlan?: CharacteristicPlan | null }
 export interface DisplayMesh { readonly removalPlan?: AssemblyRemovalPlan | null }
 export interface AssemblyRemovalPlan {
+  readonly orderChanges?: readonly {
+    readonly movedFirst: string; readonly deferred: string; readonly reason: string;
+    readonly previousCheck?: AssemblyToolCheck | null;
+  }[];
   readonly toolChecks?: readonly AssemblyToolCheck[];
   readonly status: 'Complete' | 'Blocked' | 'Unresolved';
   readonly base: string;
@@ -125,6 +129,14 @@ export interface AssemblyRemovalPlan {
   readonly blocks: readonly { readonly part: string; readonly direction: string; readonly obstacle: string }[];
 }
 export interface AssemblyToolCheck {
+  readonly decision?: {
+    readonly inventory: string; readonly selectedIndex?: number | null;
+    readonly alternatives: readonly {
+      readonly name: string; readonly kind: string; readonly startDeg?: number | null;
+      readonly status: "Clear" | "Blocked" | "Unresolved"; readonly phase: string;
+      readonly obstacle?: string | null; readonly radialGapMm?: number | null; readonly reason: string;
+    }[];
+  } | null;
   readonly part: string; readonly tool: string; readonly phase: string; readonly status: 'Clear' | 'Blocked' | 'Unresolved';
   readonly obstacle?: string | null; readonly radialGapMm?: number | null; readonly requiredClearanceMm: number;
   readonly message: string;

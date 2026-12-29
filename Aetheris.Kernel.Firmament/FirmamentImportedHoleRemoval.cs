@@ -48,8 +48,7 @@ public static partial class FirmamentBuildAndExport
             ApplicationName = "Aetheris.Firmament.ImportedHoleRemoval",
             ImportedPmi = carried.Value.Transfer,
             BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
-            ImportedRecoveryToleranceMillimetres = tolerance,
-            DistanceAccuracyMillimetres = System.Math.Max(body.ImportQualification.SourceDistanceAccuracyMillimetres ?? 0, tolerance)
+            ImportedRecoveryToleranceMillimetres = tolerance
         });
         if (!exported.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(exported.Diagnostics);
         var roundtrip = Step242Importer.ImportBody(exported.Value, new ImportPolicy(PcurveQualificationToleranceMillimetres: tolerance));

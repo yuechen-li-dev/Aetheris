@@ -86,7 +86,7 @@ public static partial class BrepThroughHoleRevision
             var suppressed = Suppress(source, region);
             RequireQualified(suppressed, request.ImportToleranceMillimetres);
             var body = SuppressThenInsert(source, suppressed, patch, region);
-            RequireQualified(body, request.ImportToleranceMillimetres);
+            BrepLocalEditValidation.RequireQualified(body, request.ImportToleranceMillimetres, source);
             var maximum = source.Topology.Faces.Max(f => f.Id.Value);
             var map = source.Topology.Faces.ToDictionary(f => f.Id, f => region.Walls.Contains(f.Id) ? new FaceId(maximum + f.Id.Value) : f.Id);
             var walls = region.Walls.OrderBy(id => id.Value).Select(id => map[id]).ToArray();
@@ -119,7 +119,7 @@ public static partial class BrepThroughHoleRevision
             if (!region.Walls.SetEquals(request.WallFaces)) throw new ArgumentException("The selected faces do not equal the complete connected cylindrical wall group.");
             Authorize(source, region, [(new(request.Within.Min, request.Within.Max), region.Cylinder.Origin)], request.ImportToleranceMillimetres);
             var body = Suppress(source, region);
-            RequireQualified(body, request.ImportToleranceMillimetres);
+            BrepLocalEditValidation.RequireQualified(body, request.ImportToleranceMillimetres, source);
             var map = body.Topology.Faces.ToDictionary(f => f.Id, f => f.Id);
             var entry = region.Openings.MaxBy(o => Coordinate(Surface(source, o.Face.Id).Plane!.Value.Origin, region.Axis)).Face.Id;
             var exit = region.Openings.Single(o => o.Face.Id != entry).Face.Id;

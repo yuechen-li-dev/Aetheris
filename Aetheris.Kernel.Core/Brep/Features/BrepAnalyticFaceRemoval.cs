@@ -141,7 +141,7 @@ public static class BrepAnalyticFaceRemoval
             var pcurves = BrepPcurveRecovery.Populate(revised.Topology, revised.Geometry, revised.Bindings);
             if (!pcurves.IsSuccess)
                 throw new ArgumentException(string.Join("; ", pcurves.Diagnostics.Select(diagnostic => diagnostic.Message)));
-            BrepLocalEditValidation.RequireQualified(revised, Tol);
+            BrepLocalEditValidation.RequireQualified(revised, Tol, source);
             return KernelResult<BrepBody>.Success(revised);
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException or KeyNotFoundException)

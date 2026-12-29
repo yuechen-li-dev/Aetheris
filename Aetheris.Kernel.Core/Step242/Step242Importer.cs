@@ -923,16 +923,18 @@ public static class Step242Importer
         if (setAsideSourcePcurves.Count > 0)
             importRepairs.Add(new("step-import-source-pcurves-rebuilt",
                 $"{setAsideSourcePcurves.Count} source pcurve(s) disagreed with their edges beyond the source's declared accuracy; each was set aside and rebuilt from its edge, whose own gap to the surface was measured."));
-        var gaps = MeasureEndpointGaps(orientation.Value, document.SourceDistanceAccuracyMillimetres);
-        var maximumGap = gaps.Values.Select(g => double.Max(g.Start, g.End)).DefaultIfEmpty().Max();
-        var disclosures = TolerantEdgeDisclosure(orientation.Value, document.SourceDistanceAccuracyMillimetres).ToList();
-        if (gaps.Count > 0)
+        var report = BrepImportQualification.Evaluate(orientation.Value, faceEntityIds.Count,
+            document.SourceDistanceAccuracyMillimetres, document.PcurveQualificationToleranceMillimetres, qualificationEvidence);
+        var boundary = BrepBoundaryEvidence.Measure(orientation.Value, report.SourceDistanceAccuracyMillimetres,
+            report.PcurveToleranceMillimetres, report.PcurveEvidence);
+        orientation.Value.BoundaryEvidence = boundary;
+        var disclosures = TolerantEdgeDisclosure(orientation.Value, report.SourceDistanceAccuracyMillimetres).ToList();
+        if (boundary.EdgesBeyondDeclaration > 0)
             disclosures.Add(new("tolerant-endpoints", FormattableString.Invariant(
-                $"{gaps.Count} edge(s) miss a vertex by up to {maximumGap:G4} mm. The original curves and vertices are unchanged.")));
-        orientation.Value.ImportQualification = BrepImportQualification.Evaluate(orientation.Value, faceEntityIds.Count,
-            document.SourceDistanceAccuracyMillimetres, document.PcurveQualificationToleranceMillimetres, qualificationEvidence) with
+                $"{boundary.EdgesBeyondDeclaration} edge(s) miss a vertex by up to {boundary.MaximumEndpointGapMillimetres:G4} mm. The original curves and vertices are unchanged.")));
+        orientation.Value.ImportQualification = report with
         {
-            Repairs = importRepairs, Tolerances = disclosures, EndpointGaps = gaps, MaximumEndpointGapMillimetres = maximumGap
+            Repairs = importRepairs, Tolerances = disclosures, MaximumEndpointGapMillimetres = boundary.MaximumEndpointGapMillimetres
         };
         return KernelResult<BrepBody>.Success(orientation.Value, validation.Diagnostics
             .Concat(shellRoleDiagnostics)
@@ -3985,27 +3987,6 @@ public static class Step242Importer
         var largest = tolerant.Max(b => b.Qualification!.MaximumLiftDeviationMillimetres);
         return [new("tolerant-edges",
             $"{edges} edge(s) ({tolerant.Length} face-local trims) are off their surfaces by up to {largest:G3} mm, beyond the source's declared accuracy of {accuracy:G3} mm; the gaps are measured and kept, not closed.")];
-    }
-
-    private static Dictionary<EdgeId, (double Start, double End)> MeasureEndpointGaps(BrepBody body, double? declared)
-    {
-        var accuracy = double.Max(1e-6, declared ?? 0d);
-        var gaps = new Dictionary<EdgeId, (double Start, double End)>();
-        foreach (var binding in body.Bindings.EdgeBindings)
-        {
-            var edge = body.Topology.GetEdge(binding.EdgeId);
-            if (binding.TrimInterval is not { } trim
-                || !body.Geometry.TryGetCurve(binding.CurveGeometryId, out var curve) || curve is null
-                || !body.TryGetVertexPoint(edge.StartVertexId, out var start)
-                || !body.TryGetVertexPoint(edge.EndVertexId, out var end)
-                || BrepExportPreflight.Evaluate(curve, trim.Start) is not { } a
-                || BrepExportPreflight.Evaluate(curve, trim.End) is not { } b) continue;
-            if (!binding.OrientedEdgeSense) (start, end) = (end, start);
-            var first = (a - start).Length;
-            var last = (b - end).Length;
-            if (double.Max(first, last) > accuracy) gaps[edge.Id] = (first, last);
-        }
-        return gaps;
     }
 
     private static double RawUvDistance(SurfaceParameterPoint left, SurfaceParameterPoint right)

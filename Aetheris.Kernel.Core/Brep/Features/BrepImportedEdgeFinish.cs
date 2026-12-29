@@ -77,7 +77,7 @@ internal static partial class BrepImportedEdgeFinish
                     $"{candidate.Id}: {candidate.Rules.Single().Result.Evidence}")));
 
             var result = winner.Value.Emit!();
-            BrepLocalEditValidation.RequireQualified(result.Body, tolerance);
+            BrepLocalEditValidation.RequireQualified(result.Body, tolerance, source);
             return KernelResult<ImportedEdgeFinishWitness>.Success(result with { Strategy = winner.Id });
         }
         catch (Exception error) when (IsPlanFailure(error))

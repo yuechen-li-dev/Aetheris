@@ -94,7 +94,6 @@ public static partial class FirmamentBuildAndExport
         {
             ProductName = document.ModelName,
             ApplicationName = "Aetheris.Firmament.ImportedHoleRevision",
-            DistanceAccuracyMillimetres = System.Math.Max(body.ImportQualification?.SourceDistanceAccuracyMillimetres ?? 0, tolerance),
             ImportedPmi = carried.Value.Transfer,
             BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
             ImportedRecoveryToleranceMillimetres = tolerance

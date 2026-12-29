@@ -67,7 +67,6 @@ public static partial class FirmamentBuildAndExport
             ProductName = document.ModelName,
             ApplicationName = "Aetheris.Firmament.ImportedEdgeFinish",
             BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
-            DistanceAccuracyMillimetres = double.Max(imported.RuntimeBody.ImportQualification?.SourceDistanceAccuracyMillimetres ?? 0, tolerance),
             ImportedRecoveryToleranceMillimetres = tolerance
         });
         if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);

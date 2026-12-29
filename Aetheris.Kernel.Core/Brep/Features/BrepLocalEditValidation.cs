@@ -61,7 +61,7 @@ internal static class BrepLocalEditValidation
         return new BrepBody(topology, source.Geometry, bindings, points, source.ShellRepresentation);
     }
 
-    internal static void RequireQualified(BrepBody body, double tolerance)
+    internal static void RequireQualified(BrepBody body, double tolerance, BrepBody? predecessor = null)
     {
         if (!double.IsFinite(tolerance) || tolerance <= 0 || tolerance > .1)
             throw new ArgumentException("Import tolerance must be positive, finite and at most 0.1 mm.");
@@ -69,7 +69,19 @@ internal static class BrepLocalEditValidation
             || body.Topology.Coedges.GroupBy(c => c.EdgeId).Any(g => g.Count() != 2 || g.First().IsReversed == g.Last().IsReversed))
             throw new ArgumentException("A single closed oriented manifold body is required.");
         var pcurves = BrepPcurveValidator.Validate(body, tolerance, requireEveryCoedge: true, samples: 257);
-        if (!pcurves.IsValid || pcurves.MaximumReconstructionDeviation > tolerance || !BrepExportPreflight.Validate(body, tolerance).IsValid)
-            throw new ArgumentException("The imported or revised body is not qualified at the requested tolerance; required trim or boundary checks failed.");
+        var boundary = BrepExportPreflight.Validate(body, tolerance);
+        if (!pcurves.IsValid || pcurves.MaximumReconstructionDeviation > tolerance || !boundary.IsValid)
+        {
+            var error = boundary.Diagnostics.FirstOrDefault(d => d.Severity == BrepExportPreflightSeverity.Error);
+            var reason = error is null ? pcurves.Diagnostics.FirstOrDefault()
+                ?? FormattableString.Invariant($"Maximum trim lift deviation {pcurves.MaximumReconstructionDeviation:G6} mm on coedge {pcurves.WorstLiftCoedge?.Value} ({pcurves.UniformSamplesPerCoedge} samples).")
+                : error.Context + ": " + error.Message + (error.MeasuredDeviation is { } measured
+                    ? FormattableString.Invariant($" Deviation {measured:G6} mm.") : "");
+            throw new ArgumentException(FormattableString.Invariant($"The imported or revised body is not qualified at the requested tolerance of {tolerance:G6} mm. {reason}"));
+        }
+
+        // Never use measurements of a candidate to admit that same candidate.
+        if (predecessor?.BoundaryEvidence is { } prior)
+            body.BoundaryEvidence = BrepBoundaryEvidence.Measure(body, prior.SourceDistanceAccuracyMillimetres, tolerance, pcurves, predecessor);
     }
 }

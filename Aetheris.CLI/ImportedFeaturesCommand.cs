@@ -60,6 +60,12 @@ internal static class ImportedFeaturesCommand
                 else
                 {
                     stdout.WriteLine($"Source {inspection.SourceHash}; qualified: {inspection.Discovery.Qualified}");
+                    if (inspection.BoundaryEvidence is { } boundary)
+                    {
+                        var declared = boundary.SourceDistanceAccuracyMillimetres?.ToString("G6", System.Globalization.CultureInfo.InvariantCulture) ?? "unspecified";
+                        stdout.WriteLine(FormattableString.Invariant($"Boundary (mm): declared {declared}, max endpoint gap {boundary.MaximumEndpointGapMillimetres:G6}, import trim lift {boundary.MaximumLiftDeviationMillimetres:G6} ({boundary.UniformSamplesPerCoedge} uniform samples per coedge), requested {inspection.Discovery.ImportToleranceMillimetres:G6}, unmeasured edges {boundary.UnmeasuredEdges}."));
+                    }
+                    foreach (var reason in inspection.Discovery.Diagnostics) stdout.WriteLine(reason);
                     foreach (var c in inspection.Discovery.Candidates)
                         stdout.WriteLine($"{c.Id}: diameter {c.Diameter:G9} mm; center {c.Center}; recognized {c.Recognized}; canPlan {c.CanPlan}. {string.Join(" | ", c.Diagnostics)}");
                 }

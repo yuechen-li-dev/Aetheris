@@ -125,6 +125,34 @@ vertices to define those boundaries. The source qualification report is retained
 qualified-trim requirements. Tessellated-only source cannot enter this exact
 part path through an automatic approximation fallback.
 
+### Checking a supplier part before editing
+
+```sh
+aetheris imported-features inspect part.step --import-tolerance 0.01 --json
+```
+
+Read `inspection.boundaryEvidence` alongside `inspection.discovery.qualified`.
+All distances below are in millimetres.
+
+| Field | Meaning |
+| --- | --- |
+| `sourceDistanceAccuracyMillimetres` | Accuracy declared by the file, or null when absent. |
+| `maximumEndpointGapMillimetres` | Largest measured distance between a trimmed curve endpoint and its vertex, including gaps inside the declaration. Check `unmeasuredEdges` for missing coverage. |
+| `maximumLiftDeviationMillimetres` | Largest sampled separation between a 3D curve and its face-local trim lifted onto the surface. |
+| `uniformSamplesPerCoedge`, `worstLiftCoedge` | Uniform probes per edge use and the use with the largest measured lift. Import uses 67 probes and can also inspect spline spans. Local edit qualification resamples at 257, so a refusal may report a different maximum. |
+| `maximumRetainedAllowanceMillimetres` | Largest individual endpoint gap eligible for measured-gap preflight. This value gives no permission to move or merge vertices. |
+| `validationToleranceMillimetres` | Budget requested for validation. A qualified edit still requires a closed body, valid trims and a clear edit region. |
+
+For example, a 0.007 mm endpoint gap can prevent an edit at 0.001 mm even if
+the file declares 0.009 mm. Review the reported edge and the surrounding
+clearances before choosing a wider budget. If a cut reaches another opening,
+move or shrink the cut. Increasing the budget cannot restore missing material.
+
+After a local edit, retained endpoint allowances follow the original curve,
+parameter and vertex. A newly cut end gets no inherited allowance. The exported
+STEP declaration accounts for the source accuracy and remaining geometry
+deviations. Choosing a larger edit budget alone does not change it.
+
 `aetheris canon` applies the same strict geometry boundary in both metadata modes:
 `deterministic` selects deterministic headers; `production` preserves source
 metadata. Both retain supported semantic PMI and report exclusions or omitted UV

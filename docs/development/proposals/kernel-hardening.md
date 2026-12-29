@@ -17,5 +17,6 @@ See the [K0 report](../reports/2026-12/kernel-k0.md) for the predicate stress te
 The [K1 report](../reports/2026-12/kernel-k1.md) records the assembly fix, 24-case comparison and six STEP handoffs per kernel. The [runner](../../../scripts/kernel-differential/README.md) retains both default and adaptive readings.
 The [K2 report](../reports/2026-12/kernel-k2.md) covers Forge MCP replay, the reduced plate regressions and recovery after a failed export.
 The [K3 report](../reports/2026-12/kernel-k3.md) records unequal polygon matching, the cyclic-start sweep and the moving-notch refusal.
+The [K4 report](../reports/2026-12/kernel-k4.md) follows measured STEP gaps through bore edits, a shortened edge and repeated exports.
 
 Each stage should leave a deterministic local regression. External kernels stay optional for the routine test lane. A numerical interval passing a finite sweep establishes coverage of that sweep only.

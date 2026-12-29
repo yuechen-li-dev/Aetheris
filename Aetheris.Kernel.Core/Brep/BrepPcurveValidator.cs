@@ -13,6 +13,8 @@ public sealed record BrepPcurveEvidence(
     bool OrientationConsistent,
     IReadOnlyList<string> Diagnostics)
 {
+    internal CoedgeId? WorstLiftCoedge { get; init; }
+    internal int UniformSamplesPerCoedge { get; init; }
     public bool LoopClosureValid { get; init; }
     public double MaximumUvLoopClosure { get; init; }
     public double RootMeanSquareReconstructionDeviation { get; init; }
@@ -42,6 +44,7 @@ public static class BrepPcurveValidator
         if (samples < 3) throw new ArgumentOutOfRangeException(nameof(samples));
         var diagnostics = new List<string>();
         var maximum = 0d;
+        CoedgeId? worstLift = null;
         var domainValid = true;
         var orientationValid = true;
         var loopClosureValid = true;
@@ -125,6 +128,7 @@ public static class BrepPcurveValidator
             if (qualifySource && binding.SourceStepPcurveEntityId is not null && coedgeMaximum <= bindingTolerance)
                 body.Bindings.SetPcurveQualification(coedge.Id, new(PcurveBindingOrigin.SourceValidated, coedgeMaximum,
                     bindingTolerance, residualSamples - startSamples, "source-qualified", surface.Kind.ToString()));
+            if (coedgeMaximum > maximum) worstLift = coedge.Id;
             maximum = double.Max(maximum, coedgeMaximum);
             if (coedgeMaximum > bindingTolerance)
                 diagnostics.Add($"surf-pcurve-invalid:coedge={coedge.Id.Value}:face={face.Id.Value}:surface={surface.Kind}:curve={curve.Kind}:pcurve={binding.Pcurve.Kind}:deviation={coedgeMaximum:R}:tolerance={bindingTolerance:R}");
@@ -209,6 +213,8 @@ public static class BrepPcurveValidator
         var valid = diagnostics.Count == 0 && domainValid && orientationValid && loopClosureValid;
         return new(valid, body.Topology.Edges.Count(), count, maximum, domainValid, orientationValid, diagnostics)
         {
+            WorstLiftCoedge = worstLift,
+            UniformSamplesPerCoedge = samples,
             LoopClosureValid = loopClosureValid,
             MaximumUvLoopClosure = maximumUvClosure,
             RootMeanSquareReconstructionDeviation = residualSamples == 0 ? 0d : double.Sqrt(squaredResidual / residualSamples)

@@ -1,6 +1,7 @@
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
+using Aetheris.Kernel.Core.Import;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Core.Tests.Step242;
@@ -10,6 +11,127 @@ namespace Aetheris.Kernel.Core.Tests.Brep.Features;
 
 public sealed class BrepThroughHoleInsertionTests
 {
+    [Theory]
+    [InlineData(.0001, -1)]
+    [InlineData(.0001, 1)]
+    [InlineData(.009, -1)]
+    [InlineData(.009, 1)]
+    public void DistantEndpointDriftSurvivesBothBoreOrdersAndThreeStepCycles(double declared, int first)
+    {
+        var source = DriftedPlate(BrepPrimitives.CreateBox(1200, 30, 8).Value, declared);
+        var (entry, exit) = Supports(source);
+        Assert.Equal(.007, source.ImportQualification!.MaximumEndpointGapMillimetres, 9);
+        var strict = BrepThroughHoleRevision.TryInsertZ(source, entry, exit, new(first, 0, 4), 1, .001);
+        Assert.False(strict.IsSuccess);
+        var body = source;
+        foreach (var x in new[] { first, -first })
+        {
+            var result = BrepThroughHoleRevision.TryInsertZ(body, entry, exit, new(x, 0, 4), 1, .01);
+            Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(d => d.Message)));
+            body = result.Value.Body;
+            Assert.NotNull(body.BoundaryEvidence);
+            Assert.Equal(declared, body.BoundaryEvidence.SourceDistanceAccuracyMillimetres);
+            Assert.Equal(.01, body.BoundaryEvidence.ValidationToleranceMillimetres);
+            Assert.Equal(.007, body.BoundaryEvidence.MaximumEndpointGapMillimetres, 9);
+            Assert.Equal(.007, body.BoundaryEvidence.MaximumRetainedAllowanceMillimetres, 9);
+            var check = BrepExportPreflight.Validate(body, .001, allowMeasuredSourceGaps: true);
+            Assert.True(check.IsValid, string.Join(" | ", check.Diagnostics.Select(d => d.Message).Distinct()));
+        }
+        for (int cycle = 0; cycle < 3; cycle++)
+        {
+            body = ReadPlate(WritePlate(body, allowMeasured: cycle != 1));
+            Assert.Equal(double.Max(declared, .007), body.ImportQualification!.SourceDistanceAccuracyMillimetres!.Value, 9);
+            Assert.Equal(.007, body.ImportQualification.MaximumEndpointGapMillimetres, 9);
+            Assert.Equal(8, body.Topology.Faces.Count());
+            Assert.Equal(new[] { -1d, 1d }, BoreCentres(body));
+            Assert.True(BrepThroughHoleRevision.Discover(body, .01).Qualified);
+            Assert.False(BrepThroughHoleRevision.Discover(body, .001).Qualified);
+        }
+        Assert.Equal(6, source.Topology.Faces.Count());
+    }
+
+    [Fact]
+    public void RemoteDriftDoesNotFuseARealFourMicronWebOrAllowAnotherOverlappingCut()
+    {
+        var stock = Reopen(BrepPrimitives.CreateBox(1200, 30, 8).Value);
+        var (entry, exit) = Supports(stock);
+        foreach (var x in new[] { 0, 1.004 })
+        {
+            var cut = BrepThroughHoleRevision.TryInsertZ(stock, entry, exit, new(x, 0, 4), 1, .0001, .001);
+            Assert.True(cut.IsSuccess, string.Join(" | ", cut.Diagnostics.Select(d => d.Message)));
+            stock = cut.Value.Body;
+        }
+        var source = DriftedPlate(stock, .0001);
+        (entry, exit) = Supports(source);
+        var before = WritePlate(source);
+        var blocked = BrepThroughHoleRevision.TryInsertZ(source, entry, exit, new(.502, 0, 4), .1, .01);
+        Assert.False(blocked.IsSuccess);
+        Assert.Contains(blocked.Diagnostics, d => d.Message.Contains("material domain"));
+        Assert.Equal(before, WritePlate(source));
+        var revised = BrepThroughHoleRevision.TryInsertZ(source, entry, exit, new(10, 0, 4), 1, .01);
+        Assert.True(revised.IsSuccess, string.Join(" | ", revised.Diagnostics.Select(d => d.Message)));
+        var reopened = ReadPlate(WritePlate(revised.Value.Body));
+        Assert.Equal(new[] { 0d, 1.004, 10d }, BoreCentres(reopened));
+        Assert.All(reopened.Topology.Faces.Select(f => reopened.GetFaceSurface(f.Id).Cylinder).OfType<CylinderSurface>(),
+            cylinder => Assert.Equal(.5, cylinder.Radius, 10));
+    }
+
+    [Fact]
+    public void ShorteningAnEdgeCarriesOnlyTheUnchangedEnd()
+    {
+        var source = DriftedPlate(BrepPrimitives.CreateBox(1200, 30, 8).Value, .0001);
+        var selected = source.Topology.Edges.Single(e => AtCorner(e.StartVertexId) && AtCorner(e.EndVertexId));
+        bool AtCorner(VertexId id) => source.TryGetVertexPoint(id, out var p) && p.X == -600 && p.Y == -15;
+        var result = BrepImportedEdgeFinish.TryApply(source, selected.Id, ImportedEdgeFinishKind.Chamfer, 1, .01);
+        Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(d => d.Message)));
+        var body = result.Value.Body;
+        var shortened = body.Topology.Edges.Single(e => AtOriginal(e.StartVertexId) && AtCut(e.EndVertexId)
+            || AtCut(e.StartVertexId) && AtOriginal(e.EndVertexId));
+        bool AtOriginal(VertexId id) => body.TryGetVertexPoint(id, out var p) && p.X == -600.007 && p.Y == 15;
+        bool AtCut(VertexId id) => body.TryGetVertexPoint(id, out var p) && p.Y == -14 && p.Z == -4;
+        var binding = body.Bindings.GetEdgeBinding(shortened.Id);
+        var trim = binding.TrimInterval!.Value;
+        var budget = body.BoundaryEvidence!;
+        var low = binding.OrientedEdgeSense ? shortened.StartVertexId : shortened.EndVertexId;
+        var high = binding.OrientedEdgeSense ? shortened.EndVertexId : shortened.StartVertexId;
+        Assert.Equal(AtOriginal(low) ? .007 : 0, budget.Allowance(binding.CurveGeometryId, low, trim.Start), 9);
+        Assert.Equal(AtOriginal(high) ? .007 : 0, budget.Allowance(binding.CurveGeometryId, high, trim.End), 9);
+        Assert.True(BrepExportPreflight.Validate(body, .001, allowMeasuredSourceGaps: true).IsValid);
+        Assert.Equal(.007, ReadPlate(WritePlate(body)).BoundaryEvidence!.MaximumEndpointGapMillimetres, 9);
+    }
+
+    private static double[] BoreCentres(BrepBody body) => body.Topology.Faces
+        .Select(f => body.GetFaceSurface(f.Id).Cylinder).Where(c => c.HasValue)
+        .Select(c => c!.Value.Origin.X).Order().ToArray();
+
+    private static BrepBody DriftedPlate(BrepBody plate, double declared)
+    {
+        // Point entities are interned. Offset the vertex alone, never a shared line or plane origin.
+        var text = Step242Exporter.ExportBody(plate, new Step242ExportOptions { DistanceAccuracyMillimetres = declared }).Value;
+        var id = text.Split('\n').Single(line => line.Contains("=CARTESIAN_POINT($,(-600,15,-4))")).Split('=')[0];
+        var vertex = text.Split('\n').Single(line => line.Contains($"=VERTEX_POINT($,{id})"));
+        return ReadPlate(text.Replace(vertex, "#999999=CARTESIAN_POINT($,(-600.007,15,-4));\n" +
+            vertex.Replace($"$,{id})", "$,#999999)", StringComparison.Ordinal), StringComparison.Ordinal));
+    }
+
+    private static string WritePlate(BrepBody body, bool allowMeasured = true)
+    {
+        var exported = Step242Exporter.ExportBody(body, new Step242ExportOptions
+        {
+            BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
+            ImportedRecoveryToleranceMillimetres = .01, AllowMeasuredSourceGaps = allowMeasured
+        });
+        Assert.True(exported.IsSuccess, string.Join(" | ", exported.Diagnostics.Select(d => d.Message)));
+        return exported.Value;
+    }
+
+    private static BrepBody ReadPlate(string text)
+    {
+        var result = Step242Importer.ImportBody(text, new ImportPolicy(PcurveQualificationToleranceMillimetres: .01));
+        Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(d => d.Message)));
+        return result.Value;
+    }
+
     [Fact]
     public void ImportedPlateGainsABoreAndKeepsItsExistingTopologyAndGeometry()
     {

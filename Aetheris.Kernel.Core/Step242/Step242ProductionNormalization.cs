@@ -47,7 +47,7 @@ public static class Step242ProductionNormalization
             .ToDictionary(v => v.Id, v => { source.TryGetVertexPoint(v.Id, out var point); return point; });
         var body = new BrepBody(source.Topology, geometry, bindings, points,
             source.ShellRepresentation, source.FaceOrientationReport);
-        var tolerance = source.ImportQualification?.PcurveToleranceMillimetres ?? 1e-3d;
+        var tolerance = source.BoundaryEvidence?.ValidationToleranceMillimetres ?? source.ImportQualification?.PcurveToleranceMillimetres ?? 1e-3d;
         body.PcurveRecoveryReport = BrepPcurveRecovery.Populate(body.Topology, geometry, bindings, tolerance,
             sampleCount: 129, sourceTolerance: null, preferExactNativeTrims: false);
         var evidence = BrepPcurveValidator.Validate(body, tolerance, requireEveryCoedge: true);
@@ -57,10 +57,16 @@ public static class Step242ProductionNormalization
         if (!preflight.IsValid)
             return Failure("Normalized engineering boundary failed: " + string.Join("; ",
                 preflight.Diagnostics.Where(d => d.Severity == BrepExportPreflightSeverity.Error).Select(d => d.Code + ": " + d.Message).Take(8)));
+        if (source.BoundaryEvidence is { } prior)
+            body.BoundaryEvidence = BrepBoundaryEvidence.Measure(body, prior.SourceDistanceAccuracyMillimetres, tolerance, evidence, source);
         if (source.ImportQualification is { } report)
         {
             body.ImportQualification = BrepImportQualification.Evaluate(body, report.ExpectedFaces,
-                report.SourceDistanceAccuracyMillimetres, tolerance, evidence) with { Repairs = report.Repairs, Tolerances = report.Tolerances };
+                report.SourceDistanceAccuracyMillimetres, tolerance, evidence) with
+            {
+                Repairs = report.Repairs, Tolerances = report.Tolerances,
+                MaximumEndpointGapMillimetres = body.BoundaryEvidence?.MaximumEndpointGapMillimetres ?? report.MaximumEndpointGapMillimetres
+            };
             if (body.ImportQualification.Shells.Any(shell => !shell.Enclosed))
                 return Failure("Normalized engineering topology is not an enclosed manifold.");
         }

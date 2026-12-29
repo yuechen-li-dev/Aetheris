@@ -60,7 +60,7 @@ public static partial class BrepThroughHoleRevision
                     throw new ArgumentException($"The region may intersect unrelated face {face.Id.Value}.");
 
             var (body, wall) = GraftZBore(source, center, radius, lower, upper, low, high, tolerance);
-            RequireQualified(body, tolerance);
+            BrepLocalEditValidation.RequireQualified(body, tolerance, source);
             return KernelResult<ThroughHoleInsertionWitness>.Success(new(body, new(entry, exit, new(box.Min, box.Max), span), wall));
         }
         catch (Exception error) when (IsRecognitionFailure(error))

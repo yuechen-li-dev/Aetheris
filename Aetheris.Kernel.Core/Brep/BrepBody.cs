@@ -51,6 +51,8 @@ public sealed class BrepBody
 
     /// <summary>Source BRep evidence; display completeness is assessed separately.</summary>
     public Aetheris.Kernel.Core.Import.BrepImportQualificationReport? ImportQualification { get; internal set; }
+    /// <summary>Remeasured after a local edit, without copying source shell or display claims.</summary>
+    public BrepBoundaryEvidence? BoundaryEvidence { get; internal set; }
     /// <summary>Exact source receipt for rebinding imported annotations. Not a geometry identity.</summary>
     public string? SourceStepTextHash { get; internal set; }
 
@@ -64,6 +66,7 @@ public sealed class BrepBody
     {
         PcurveRecoveryReport = PcurveRecoveryReport,
         ImportQualification = ImportQualification,
+        BoundaryEvidence = BoundaryEvidence,
         SourceStepTextHash = SourceStepTextHash,
     };
 

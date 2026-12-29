@@ -69,6 +69,29 @@ public sealed class FirmamentImportedHoleRevisionTests
     }
 
     [Fact]
+    public void RecoveryBudgetDoesNotBecomeTheSuccessorDistanceAccuracy()
+    {
+        var text = File.ReadAllText(StepPath);
+        var strict = FirmamentImportedFeatures.Inspect(text, .001).Value;
+        Assert.False(strict.Discovery.Qualified);
+        Assert.Contains(strict.Discovery.Diagnostics, d => d.Contains("coedge") && d.Contains("257 samples"));
+        var inspection = FirmamentImportedFeatures.Inspect(text, .02).Value;
+        Assert.Equal(67, inspection.BoundaryEvidence!.UniformSamplesPerCoedge);
+        Assert.NotNull(inspection.BoundaryEvidence.WorstLiftCoedge);
+        Assert.Equal(.01, inspection.BoundaryEvidence!.SourceDistanceAccuracyMillimetres);
+        var selected = Assert.Single(inspection.Discovery.Candidates, c => c.Id == "through-hole:step-764+765");
+        var plan = FirmamentImportedFeatures.PlanRemove(inspection, selected.Id, "MountHole", true);
+        Assert.True(plan.IsSuccess, string.Join(" | ", plan.Diagnostics.Select(d => d.Message)));
+        var evidence = plan.Value.Export.RuntimeBody!.BoundaryEvidence!;
+        Assert.True(evidence.IsRevision);
+        Assert.Equal(.02, evidence.ValidationToleranceMillimetres);
+        Assert.Equal(257, evidence.UniformSamplesPerCoedge);
+        var reopened = FirmamentImportedFeatures.Inspect(plan.Value.Export.StepText, .01).Value;
+        Assert.True(reopened.Discovery.Qualified);
+        Assert.Equal(.01, reopened.SourceDistanceAccuracyMillimetres);
+    }
+
+    [Fact]
     public void RecoveredGoldenFixture_ValidateAndBuildAgree()
     {
         var source = File.ReadAllText(Path.Combine(DirectoryPath,"ctc01-recovered-hole-move.firmament"));

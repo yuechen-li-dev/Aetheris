@@ -29,6 +29,7 @@ public sealed class ImportedFeatureInspection
     public string SourceHash { get; }
     public string SourceHashKind => "sha256-utf8-lf";
     public double? SourceDistanceAccuracyMillimetres => Body.ImportQualification?.SourceDistanceAccuracyMillimetres;
+    public BrepBoundaryEvidence? BoundaryEvidence => Body.BoundaryEvidence;
     public ThroughHoleDiscovery Discovery { get; }
     public IReadOnlyList<FaceBlendRecognition> RecognizeBlends() => BlendRecognition.Recognize(Body);
 }

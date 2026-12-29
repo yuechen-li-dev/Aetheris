@@ -231,11 +231,12 @@ public static class BrepExportPreflight
                 var endDeviation = Distance(b.Value, expectedEnd);
                 var startAllowed = EndpointTolerance(binding.OrientedEdgeSense ? edge.StartVertexId : edge.EndVertexId);
                 var endAllowed = EndpointTolerance(binding.OrientedEdgeSense ? edge.EndVertexId : edge.StartVertexId);
-                if (allowMeasuredSourceGaps && body.ImportQualification?.EndpointGaps is { } gaps
-                    && gaps.TryGetValue(edge.Id, out var gap))
+                if (allowMeasuredSourceGaps && body.BoundaryEvidence is { } evidence)
                 {
-                    startAllowed = double.Max(startAllowed, double.Min(gap.Start, BrepPcurveRecovery.TolerantGapFloorMillimetres));
-                    endAllowed = double.Max(endAllowed, double.Min(gap.End, BrepPcurveRecovery.TolerantGapFloorMillimetres));
+                    startAllowed = double.Max(startAllowed, evidence.Allowance(binding.CurveGeometryId,
+                        binding.OrientedEdgeSense ? edge.StartVertexId : edge.EndVertexId, binding.TrimInterval.Value.Start));
+                    endAllowed = double.Max(endAllowed, evidence.Allowance(binding.CurveGeometryId,
+                        binding.OrientedEdgeSense ? edge.EndVertexId : edge.StartVertexId, binding.TrimInterval.Value.End));
                 }
                 if (startDeviation > startAllowed || endDeviation > endAllowed)
                     AddError("brep-preflight-edge-curve-endpoint-mismatch", "edge", "Edge curve trim endpoints do not match the topology edge endpoints.", edgeId: edge.Id.Value,

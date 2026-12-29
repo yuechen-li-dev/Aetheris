@@ -136,7 +136,18 @@ public static class Step242Exporter
 
         var vertexPointIds = new Dictionary<VertexId, string>();
         var cartesianPointIds = new Dictionary<VertexId, string>();
+        // An imprecise supplier vertex is distinct from the intersection of its
+        // incident planes. Preserve both the vertex and the underlying curves.
+        var preserveBoundary = body.BoundaryEvidence is { } measured &&
+            (measured.IsRevision || options.AllowMeasuredSourceGaps || options.ImportedBoundaryToleranceMillimetres.HasValue
+                || options.ImportedRecoveryToleranceMillimetres.HasValue) ? measured : null;
         var vertexPoints = new VertexPointCache();
+        if (preserveBoundary is { } boundary)
+        {
+            vertexPoints.DisplacedVertices = boundary.DisplacedVertices;
+            foreach (var vertex in boundary.DisplacedVertices)
+                if (body.TryGetVertexPoint(vertex, out var point)) vertexPoints[vertex] = point;
+        }
 
         var edgeCurveIds = new Dictionary<EdgeId, string>();
         var orientedEdgeIds = new Dictionary<CoedgeId, string>();
@@ -239,8 +250,7 @@ public static class Step242Exporter
         var tolerantFloor = body.Bindings.PcurveBindings
             .Where(b => b.Qualification?.RecoveryMethod.StartsWith(BrepPcurveRecovery.SourceTolerantMethod, StringComparison.Ordinal) == true)
             .Select(b => b.Qualification!.QualificationToleranceMillimetres).DefaultIfEmpty(0d).Max();
-        if (options.AllowMeasuredSourceGaps && body.ImportQualification is { } report)
-            tolerantFloor = double.Max(tolerantFloor, report.MaximumEndpointGapMillimetres);
+        if (preserveBoundary is not null) tolerantFloor = double.Max(tolerantFloor, preserveBoundary.ExportFloor);
         var declaredAccuracy = tolerantFloor > 0d ? double.Max(options.DistanceAccuracyMillimetres ?? 0d, tolerantFloor) : options.DistanceAccuracyMillimetres;
         if (declaredAccuracy is { } accuracy)
         {
@@ -1187,11 +1197,20 @@ public static class Step242Exporter
         // EDGE_CURVE.same_sense relates the curve that is actually written to the vertex order that is actually
         // written. Most kinds are emitted exactly as stored, so the stored flag still describes them; a line is not.
         var emittedSameSense = edgeBinding.OrientedEdgeSense;
+        var lineStart = startPoint;
+        var lineEnd = endPoint;
         if (curve.Kind == CurveGeometryKind.Line3 && curve.Line3 is Line3Curve line)
         {
             if (!lineIds.TryGetValue(edgeId, out var lineId))
             {
-                var edgeVector = endPoint - startPoint;
+                if (vertexPoints is VertexPointCache { DisplacedVertices: { } displaced }
+                    && (displaced.Contains(edge.StartVertexId) || displaced.Contains(edge.EndVertexId))
+                    && edgeBinding.TrimInterval is { } interval)
+                {
+                    lineStart = line.Evaluate(edgeBinding.OrientedEdgeSense ? interval.Start : interval.End);
+                    lineEnd = line.Evaluate(edgeBinding.OrientedEdgeSense ? interval.End : interval.Start);
+                }
+                var edgeVector = lineEnd - lineStart;
                 if (!edgeVector.TryNormalizeNonzero(out var endpointDirection))
                 {
                     return Failure("Edge endpoints resolve to a degenerate line direction.", $"Edge:{edgeId.Value}");
@@ -1208,19 +1227,15 @@ public static class Step242Exporter
                     }
                 }
 
-                var originId = writer.AddEntity("CARTESIAN_POINT", "$", PointList(startPoint));
+                var originId = writer.AddEntity("CARTESIAN_POINT", "$", PointList(lineStart));
                 var directionId = writer.AddEntity("DIRECTION", "$", Step242TextWriter.List(Step242TextWriter.Number(direction.X), Step242TextWriter.Number(direction.Y), Step242TextWriter.Number(direction.Z)));
                 var vectorId = writer.AddEntity("VECTOR", "$", Step242TextWriter.Ref(directionId), Step242TextWriter.Number(1d));
                 lineId = writer.AddEntity("LINE", "$", Step242TextWriter.Ref(originId), Step242TextWriter.Ref(vectorId));
                 lineIds[edgeId] = lineId;
             }
 
-            // The line above is rebuilt from the endpoints: it starts at the start vertex and runs towards the end
-            // vertex, in both branches, because the stored direction is kept only when it already agrees. So the
-            // emitted curve agrees with the vertex order by construction, whatever the stored flag said. Writing the
-            // stored flag here told a reader that a curve running start-to-end actually ran end-to-start, and the
-            // reader then walked those edges backwards - which is what made a re-imported loop's consecutive coedges
-            // land an edge-length apart.
+            // Both line constructions follow topology order. A retained line starts at the
+            // projected endpoint, which can differ from the actual vertex by the measured gap.
             emittedSameSense = true;
             geometryCurveId = lineId;
         }
@@ -1346,7 +1361,7 @@ public static class Step242Exporter
                 .Select(binding => BuildStepPcurve(writer, binding, surfaceIds, pcurveContextId,
                     curve.Kind == CurveGeometryKind.Line3 && binding.Qualification is
                         { Origin: PcurveBindingOrigin.RecoveredAnalytic or PcurveBindingOrigin.RecoveredSpline or PcurveBindingOrigin.DerivedAnalytic or PcurveBindingOrigin.ConstructedBoundary }
-                        ? new ParameterInterval(0d, (endPoint - startPoint).Length) : null,
+                        ? new ParameterInterval(0d, (lineEnd - lineStart).Length) : null,
                     // The rewritten line starts at the start vertex. That vertex is the stored trim's end when
                     // the edge runs against its curve, and the pcurve may itself run against the edge curve.
                     reverseLineDomain: edgeBinding.OrientedEdgeSense != binding.SameSense))
@@ -1667,6 +1682,7 @@ public static class Step242Exporter
     /// built once for the export instead of a scan of every face and edge per vertex.</summary>
     private sealed class VertexPointCache : Dictionary<VertexId, Point3D>
     {
+        internal IReadOnlySet<VertexId>? DisplacedVertices { get; set; }
         private VertexIncidence? incidence;
 
         public VertexIncidence Incidence(TopologyModel model)

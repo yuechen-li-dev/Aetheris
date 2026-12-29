@@ -1,0 +1,43 @@
+schema SectionChain
+Model AnchoredTransition {
+    units: mm
+    Polygon2 Octagon { points: [
+        [10mm, 0mm],
+        [7.0710678119mm, 7.0710678119mm],
+        [0mm, 10mm],
+        [-7.0710678119mm, 7.0710678119mm],
+        [-10mm, 0mm],
+        [-7.0710678119mm, -7.0710678119mm],
+        [0mm, -10mm],
+        [7.0710678119mm, -7.0710678119mm]
+    ] }
+    Polygon2 Decagon { points: [
+        [9.510565163mm, 1.2360679775mm],
+        [5.8778525229mm, 3.2360679775mm],
+        [0mm, 4mm],
+        [-5.8778525229mm, 3.2360679775mm],
+        [-9.510565163mm, 1.2360679775mm],
+        [-9.510565163mm, -1.2360679775mm],
+        [-5.8778525229mm, -3.2360679775mm],
+        [0mm, -4mm],
+        [5.8778525229mm, -3.2360679775mm],
+        [9.510565163mm, -1.2360679775mm]
+    ] }
+    Profile Inlet { Loop Outer { Octagon |> TraceLoop } }
+    Profile Outlet { Loop Outer { Decagon |> TraceLoop } }
+
+    SectionChain Body {
+        continuity: G0
+        transition: Ruled
+        Section Base { at: 0mm; profile: Inlet }
+        Section End { at: 10mm; profile: Outlet }
+        Correspond Corners {
+            from: Base
+            to: End
+            Vertex0_Vertex1 -> Vertex0_Vertex1
+            Vertex1_Vertex2 -> Vertex2_Vertex3
+        }
+        start: Cap
+        end: Cap
+    }
+}

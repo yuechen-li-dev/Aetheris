@@ -1,6 +1,27 @@
 # Two-section loft
 
-`Loft` makes a capped solid between two named 2D outlines. `Loft<Hollow>` derives inner outlines from a positive nominal thickness to make a thin-wall solid. Both forms use the G0 `SectionChain` ruled materializer and support STEP AP242. Use explicit frames for a `Circle2` or `Ellipse2`, or a circular guide for centered square profiles.
+`Loft` makes a capped solid between two named 2D outlines. `Loft<Hollow>` derives inner outlines from a positive nominal thickness to make a thin-wall solid. Both forms use the G0 `SectionChain` ruled materializer and support STEP AP242.
+
+## Polygons with different corner counts
+
+Use `correspondence: Auto` on two parallel frames. In the [triangle-to-square example](../../../fixtures/Regression/Loft/triangle-to-square.firmament), the square has an extra corner opposite the triangle's hypotenuse. The loft splits that straight edge in half. Both section outlines stay exact.
+
+```firmament
+Loft Body {
+    rearProfile: Inlet
+    rearFrame: Lower
+    frontProfile: Outlet
+    frontFrame: Upper
+    rule: Ruled
+    correspondence: Auto
+}
+```
+
+Run `aetheris section-chain inspect fixtures/Regression/Loft/triangle-to-square.firmament --json` to see the paired spans and their fractional intervals in `resolvedCorrespondence`. A decreasing interval means the edge is traversed in reverse. Build the solid with `aetheris build fixtures/Regression/Loft/triangle-to-square.firmament --out artifacts/local/transition.step`.
+
+Each profile must have one closed loop of 3–64 straight spans. Omit `Reference`, `Thickness` and `Twist` for this form. Automatic matching considers cyclic starts and winding, then ranks ordered pairings by corner travel and edge distortion. It can split straight edges but cannot collapse them onto points. A pairing with a turn of 90° or more between corresponding edges is refused. For deliberate rotation use the [rotation along the span](#rotation-along-the-span) form where applicable.
+
+When two pairings tie, use a [SectionChain](section-chains.md) with explicit seams or corresponding vertices to specify which features belong together. A crossing diagnostic identifies the spans and the approximate fraction of the distance between stations. Move the indicated corners or change the anchors before trying again.
 
 ## Explicit frames
 

@@ -76,7 +76,8 @@ public static class LoftAuthoringParser
         var rearFrameName = fields.Word("RearFrame"); var frontFrameName = fields.Word("FrontFrame");
         var rule = fields.Word("Rule"); var correspondence = fields.Word("Correspondence");
         if (rule != "Ruled") diagnostics.Add($"loft-rule-unsupported:{rule ?? "<missing>"}:expected=Ruled");
-        if (correspondence != "CommonRay") diagnostics.Add($"loft-correspondence-unsupported:{correspondence ?? "<missing>"}:expected=CommonRay");
+        var polygon = correspondence == "Auto";
+        if (correspondence != "CommonRay" && !polygon) diagnostics.Add($"loft-correspondence-unsupported:{correspondence ?? "<missing>"}:expected=CommonRay-or-Auto");
         if (rearProfileName is null || frontProfileName is null || rearFrameName is null || frontFrameName is null)
             diagnostics.Add("loft-section-input-missing:RearProfile,FrontProfile,RearFrame,FrontFrame-required");
 
@@ -87,7 +88,9 @@ public static class LoftAuthoringParser
         var twistDegrees = fields.Number("Twist", "deg", 0d);
         if (!double.IsFinite(twistDegrees) || Math.Abs(twistDegrees) > 180) diagnostics.Add("loft-twist-invalid:range=-180..180deg");
         Vector3D reference = default;
-        if (!fields.Vector("Reference", "", out var coordinates) || coordinates.Length != 3 || (reference = new(coordinates[0], coordinates[1], coordinates[2])).Length < 1e-8)
+        if (polygon && (hollow || twistDegrees != 0))
+            diagnostics.Add("loft-auto-requires-solid-untwisted-polygons");
+        if (!polygon && (!fields.Vector("Reference", "", out var coordinates) || coordinates.Length != 3 || (reference = new(coordinates[0], coordinates[1], coordinates[2])).Length < 1e-8))
             diagnostics.Add("loft-reference-invalid:nonzero-world-direction-required");
         fields.Complete();
         if (diagnostics.Count > 0) return Fail(diagnostics.ToArray());
@@ -100,6 +103,28 @@ public static class LoftAuthoringParser
         var frontFrame = ProfileAuthoringParser.ResolveNamedConstructionPlane(source, frontFrameName!, diagnostics);
         if (rearFrame is null) diagnostics.Add($"loft-frame-unresolved:Rear:{rearFrameName}");
         if (frontFrame is null) diagnostics.Add($"loft-frame-unresolved:Front:{frontFrameName}");
+        if (polygon)
+        {
+            if (rear is null || front is null || rearFrame is null || frontFrame is null || diagnostics.Count != 0)
+                return Fail(diagnostics.ToArray());
+            static bool IsPolygon(ResolvedProfile2D profile) => profile.Loops.Count == 1 &&
+                profile.Loops[0].Segments.Count >= 3 && profile.Loops[0].Segments.All(s => s.Geometry is LineArcLineSegment2D);
+            if (!IsPolygon(rear) || !IsPolygon(front))
+                return Fail("loft-auto-profile-invalid:use one closed, straight-sided loop per section");
+            Section Station(string id, ConstructionPlane plane, ResolvedProfile2D profile)
+            {
+                var spans = profile.Loops[0].Segments.SelectMany(s => SectionChainAuthoringParser.ConvertSpans(s, diagnostics, id)).ToArray();
+                return new(id, new(plane.Origin, plane.AxisX, plane.AxisY, plane.AxisZ), new(profile.Name, spans, spans[0].SpanId));
+            }
+            var auto = new SectionChain(name, [Station("Rear", rearFrame, rear), Station("Front", frontFrame, front)],
+                [], SectionTransitionPolicy.Ruled, SectionTermination.Cap, SectionTermination.Cap) { MatchPolygons = true };
+            if (diagnostics.Count != 0) return Fail(diagnostics.ToArray());
+            var authored = new LoftAuthoredBinding(name, rearProfileName!, rearFrameName!, frontProfileName!, frontFrameName!,
+                [], 0, declaration.Span, fields.AuthoredFields) { Correspondence = "Auto" };
+            var built = materialize ? SectionChainMaterializer.Materialize(auto) : null;
+            if (built is not null) diagnostics.AddRange(built.Diagnostics.Select(item => $"{item.Code}:{item.Message}"));
+            return new(diagnostics.Count == 0, auto, built, diagnostics, authored);
+        }
         var rearOutline = rear is null ? null : Outline(rear, "Rear", thickness, diagnostics);
         var frontOutline = front is null ? null : Outline(front, "Front", thickness, diagnostics);
         if (diagnostics.Count > 0 || rearOutline is null || frontOutline is null || rearFrame is null || frontFrame is null)

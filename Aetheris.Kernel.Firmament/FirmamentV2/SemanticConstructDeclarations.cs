@@ -155,8 +155,8 @@ public static class HelixSemanticDeclaration { }
 [FirmamentField("FrontFrame", "FrontFrame", FirmamentSchemaValueKind.ConstructionPlane, Required = true, Description = "Placement of the front section.")]
 [FirmamentField("Guide", "Guide", FirmamentSchemaValueKind.ConstructReference, Description = "XY circular Path that places both centered square sections. Replaces explicit frames and correspondence.")]
 [FirmamentField("Rule", "Rule", FirmamentSchemaValueKind.Choice, Required = true, Choices = ["Ruled"], Description = "Section interpolation rule.")]
-[FirmamentField("Correspondence", "Correspondence", FirmamentSchemaValueKind.Choice, Required = true, Choices = ["CommonRay"], Description = "Point correspondence between sections.")]
-[FirmamentField("Reference", "Reference", FirmamentSchemaValueKind.Vector, Required = true, Description = "Reference ray for section correspondence.")]
+[FirmamentField("Correspondence", "Correspondence", FirmamentSchemaValueKind.Choice, Required = true, Choices = ["CommonRay", "Auto"], Description = "CommonRay for conics or Auto for parallel polygons.")]
+[FirmamentField("Reference", "Reference", FirmamentSchemaValueKind.Vector, Description = "World direction required for CommonRay. Omit for Auto.")]
 [FirmamentField("Twist", "Twist", FirmamentSchemaValueKind.Angle, Default = "0deg", Description = "Relative section rotation.")]
 public static class LoftSemanticDeclaration { }
 

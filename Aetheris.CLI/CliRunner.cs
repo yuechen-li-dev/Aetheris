@@ -887,6 +887,15 @@ public static class CliRunner
             else foreach (var diagnostic in materialized.Diagnostics) stderr.WriteLine($"error: {diagnostic.Code}: {diagnostic.Message}");
             return 1;
         }
+        object resolvedCorrespondence = materialized.PolygonMatch is { } polygon
+            ? new[] { new { source = chain.Sections[0].SectionId, target = chain.Sections[1].SectionId,
+                resolution = "PolygonRefinement", spans = polygon.Strips } }
+            : Enumerable.Range(0, chain.Sections.Count - 1).Select(index => new
+        {
+            source = chain.Sections[index].SectionId, target = chain.Sections[index + 1].SectionId,
+            resolution = chain.Correspondence.Any(item => item.SourceSectionId == chain.Sections[index].SectionId && item.TargetSectionId == chain.Sections[index + 1].SectionId) ? "Explicit" : "InferredSemanticIdentity",
+            spans = chain.Sections[index].Profile.Spans.Select((span, spanIndex) => new { source = span.SpanId, target = chain.Sections[index + 1].Profile.Spans[spanIndex].SpanId })
+        });
         if (operation is "inspect" or "validate")
         {
             var inspection = new
@@ -898,12 +907,7 @@ public static class CliRunner
                 chain.CircularGuide,
                 sections = chain.Sections.Select(section => new { section.SectionId, section.Frame, profile = section.Profile.StableId, spans = section.Profile.Spans.Select(span => span.SpanId), seam = section.Profile.SeamSpanId }),
                 chain.Correspondence,
-                resolvedCorrespondence = Enumerable.Range(0, chain.Sections.Count - 1).Select(index => new
-                {
-                    source = chain.Sections[index].SectionId, target = chain.Sections[index + 1].SectionId,
-                    resolution = chain.Correspondence.Any(item => item.SourceSectionId == chain.Sections[index].SectionId && item.TargetSectionId == chain.Sections[index + 1].SectionId) ? "Explicit" : "InferredSemanticIdentity",
-                    spans = chain.Sections[index].Profile.Spans.Select((span, spanIndex) => new { source = span.SpanId, target = chain.Sections[index + 1].Profile.Spans[spanIndex].SpanId })
-                }),
+                resolvedCorrespondence, materialized.PolygonMatch,
                 chain.TransitionPolicy, chain.Continuity, chain.SmoothPolicy, chain.StartTermination, chain.EndTermination,
                 transitions = materialized.Transitions, pcurves = materialized.Pcurves, selfIntersection = materialized.SelfIntersection,
                 continuityEvidence = materialized.ContinuityEvidence, smoothSelection = materialized.SmoothSelection,
@@ -933,12 +937,7 @@ public static class CliRunner
                 chain.StableId, sectionCount = chain.Sections.Count, transitionCount = materialized.Transitions.Count,
                 sections = chain.Sections.Select(section => new { section.SectionId, frame = section.Frame, profile = section.Profile.StableId, spans = section.Profile.Spans.Select(span => span.SpanId), seam = section.Profile.SeamSpanId }),
                 correspondence = chain.Correspondence,
-                resolvedCorrespondence = Enumerable.Range(0, chain.Sections.Count - 1).Select(index => new
-                {
-                    source = chain.Sections[index].SectionId, target = chain.Sections[index + 1].SectionId,
-                    resolution = chain.Correspondence.Any(item => item.SourceSectionId == chain.Sections[index].SectionId && item.TargetSectionId == chain.Sections[index + 1].SectionId) ? "Explicit" : "InferredSemanticIdentity",
-                    spans = chain.Sections[index].Profile.Spans.Select((span, spanIndex) => new { source = span.SpanId, target = chain.Sections[index + 1].Profile.Spans[spanIndex].SpanId })
-                }),
+                resolvedCorrespondence, materialized.PolygonMatch,
                 transitionPolicy = chain.TransitionPolicy,
                 continuity = chain.Continuity, smoothPolicy = chain.SmoothPolicy,
                 startTermination = chain.StartTermination, endTermination = chain.EndTermination,

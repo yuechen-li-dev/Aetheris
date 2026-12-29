@@ -44,7 +44,11 @@ public abstract record SectionProfileCurve
 }
 
 public sealed record SectionProfileSpan(string SpanId, SectionProfileCurve Curve);
-public sealed record SectionProfile(string StableId, IReadOnlyList<SectionProfileSpan> Spans, string SeamSpanId);
+public sealed record SectionProfile(string StableId, IReadOnlyList<SectionProfileSpan> Spans, string SeamSpanId)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ExplicitSeam { get; init; }
+}
 public sealed record Section(string SectionId, SectionFrame Frame, SectionProfile Profile);
 public sealed record SectionSpanCorrespondence(string SourceSpanId, string TargetSpanId);
 public sealed record AdjacentSectionCorrespondence(
@@ -75,6 +79,8 @@ public sealed record SectionChain(
     public SectionChainCapContinuity EndContinuity { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SectionCircularGuide? CircularGuide { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool MatchPolygons { get; init; }
 }
 
 public static class SectionChainCanonical
@@ -145,6 +151,7 @@ public sealed record SectionChainMaterializationResult(
     public SectionChainSelfIntersectionEvidence? SelfIntersection { get; init; }
     public SectionChainContinuityEvidence? ContinuityEvidence { get; init; }
     public SectionChainSmoothSelectionEvidence? SmoothSelection { get; init; }
+    public PolygonLoftMatch? PolygonMatch { get; init; }
     /// <summary>Wireframe preview of the body. Rendered on first read (BUILD-PERF-M4: only the CLI
     /// reads it, and rendering was ~7% of a guitar build) from a snapshot taken at materialization.</summary>
     public string? PreviewSvg { get => previewSvg?.Value; init => previewSvg = new(() => value); }
@@ -234,13 +241,39 @@ public static partial class SectionChainMaterializer
         var profileMs = Stopwatch.GetElapsedTime(profileStarted).TotalMilliseconds;
 
         var correspondenceStarted = Stopwatch.GetTimestamp();
+        var authoredChain = chain;
+        PolygonLoftMatch? match = null;
+        var unequal = prepared.Length == 2 && prepared[0].Boundaries.Length != prepared[1].Boundaries.Length;
+        if (chain.MatchPolygons || (unequal && chain.TransitionPolicy == SectionTransitionPolicy.Ruled))
+        {
+            var errors = Validate(chain, prepared, matching: true).ToList();
+            if (errors.Count == 0)
+            {
+                var plan = PolygonLoftPlanner.Match(chain, errors);
+                if (plan is not null)
+                {
+                    (chain, match) = plan.Value;
+                    prepared = chain.Sections.Select(Prepare).ToArray();
+                }
+            }
+            if (errors.Count > 0)
+                return Failure(authoredChain, errors, profileMs, Stopwatch.GetElapsedTime(correspondenceStarted).TotalMilliseconds);
+        }
         var diagnostics = Validate(chain, prepared).ToList();
+        if (diagnostics.Count == 0 && match is null && chain.TransitionPolicy == SectionTransitionPolicy.Ruled)
+        {
+            for (int i = 1; i < prepared.Length; i++)
+            {
+                var a = prepared[i - 1]; var b = prepared[i];
+                if (PolygonLoftPlanner.CheckStrip(a.Section, b.Section) is { } problem)
+                    diagnostics.Add(problem);
+            }
+        }
         var resolved = diagnostics.Count == 0 ? ResolveCorrespondence(chain) : [];
         var correspondenceMs = Stopwatch.GetElapsedTime(correspondenceStarted).TotalMilliseconds;
         if (diagnostics.Count > 0)
-            return Failure(chain, diagnostics, profileMs, correspondenceMs);
+            return Failure(authoredChain, diagnostics, profileMs, correspondenceMs);
 
-        var authoredChain = chain;
         SectionProfileNormalizationResult? normalization = null;
         if (chain.TransitionPolicy == SectionTransitionPolicy.SmoothPolynomial)
         {
@@ -295,7 +328,7 @@ public static partial class SectionChainMaterializer
         }
         var transitionMs = Stopwatch.GetElapsedTime(transitionStarted).TotalMilliseconds;
         if (diagnostics.Count > 0)
-            return Failure(chain, diagnostics, profileMs, correspondenceMs, transitionMs);
+            return Failure(authoredChain, diagnostics, profileMs, correspondenceMs, transitionMs);
 
         var selfIntersection = SectionChainSelfIntersectionValidator.Validate(chain,
             transitionPatches.SelectMany(entry => entry.Patches.Select((patch, span) =>
@@ -305,7 +338,7 @@ public static partial class SectionChainMaterializer
         if (!selfIntersection.Passed)
         {
             diagnostics.Add(new("section-chain-self-intersection", selfIntersection.Detail));
-            return Failure(chain, diagnostics, profileMs, correspondenceMs, transitionMs);
+            return Failure(authoredChain, diagnostics, profileMs, correspondenceMs, transitionMs);
         }
 
         var stitchStarted = Stopwatch.GetTimestamp();
@@ -381,11 +414,11 @@ public static partial class SectionChainMaterializer
         if (diagnostics.Count > 0) body = null;
         return new(authoredChain, body, Structure(chain), evidence, diagnostics,
             new(profileMs, correspondenceMs, transitionMs, stitchMs, validationMs))
-        { GeometricJoins = geometricJoins, ProfileNormalization = normalization, Pcurves = pcurveEvidence, SelfIntersection = selfIntersection.Evidence, ContinuityEvidence = continuityEvidence,
+        { PolygonMatch = match, GeometricJoins = geometricJoins, ProfileNormalization = normalization, Pcurves = pcurveEvidence, SelfIntersection = selfIntersection.Evidence, ContinuityEvidence = continuityEvidence,
             SmoothSelection = smoothSelection, PreviewSource = body?.Clone(), StartCap = startCap, EndCap = endCap };
     }
 
-    private static IReadOnlyList<SurfacingDiagnostic> Validate(SectionChain chain, IReadOnlyList<PreparedSection> sections)
+    private static IReadOnlyList<SurfacingDiagnostic> Validate(SectionChain chain, IReadOnlyList<PreparedSection> sections, bool matching = false)
     {
         var diagnostics = new List<SurfacingDiagnostic>();
         if (string.IsNullOrWhiteSpace(chain.StableId)) diagnostics.Add(new("section-chain-id-invalid", "SectionChain requires a stable identity."));
@@ -423,12 +456,13 @@ public static partial class SectionChainMaterializer
                 if ((prepared.EndPoints[index] - prepared.StartPoints[index]).Length <= Tolerance)
                     diagnostics.Add(new("section-chain-profile-span-degenerate", $"Section '{section.SectionId}' span '{section.Profile.Spans[index].SpanId}' is degenerate."));
             }
-            if (SignedArea(section.Profile) <= Tolerance)
+            if ((matching ? Math.Abs(SignedArea(section.Profile)) : SignedArea(section.Profile)) <= Tolerance)
                 diagnostics.Add(new("section-chain-profile-orientation-mismatch", $"Section '{section.SectionId}' profile must be counter-clockwise in its frame and use a stable seam."));
             if (ProfileSelfIntersects(section.Profile))
                 diagnostics.Add(new("section-chain-profile-self-intersection", $"Section '{section.SectionId}' profile intersects itself."));
         }
 
+        if (matching) return diagnostics;
         if (sections.Count > 1)
         {
             var count = sections[0].Section.Profile.Spans.Count;
@@ -442,7 +476,10 @@ public static partial class SectionChainMaterializer
             var source = sections[index]; var target = sections[index + 1];
             if ((target.Section.Frame.Origin - source.Section.Frame.Origin).Length <= Tolerance)
                 diagnostics.Add(new("section-chain-section-spacing-invalid", $"Sections '{source.Section.SectionId}' and '{target.Section.SectionId}' are coincident."));
-            var correspondence = chain.Correspondence.SingleOrDefault(item => item.SourceSectionId == source.Section.SectionId && item.TargetSectionId == target.Section.SectionId);
+            var maps = chain.Correspondence.Where(item => item.SourceSectionId == source.Section.SectionId && item.TargetSectionId == target.Section.SectionId).ToArray();
+            if (maps.Length > 1)
+                diagnostics.Add(new("section-chain-correspondence-duplicate", "Use one correspondence per adjacent station pair."));
+            var correspondence = maps.FirstOrDefault();
             var semanticIdentity = source.Section.Profile.Spans.Select(span => span.SpanId).SequenceEqual(target.Section.Profile.Spans.Select(span => span.SpanId));
             if (correspondence is null && !semanticIdentity)
                 diagnostics.Add(new("section-chain-correspondence-missing", $"{source.Section.SectionId}:{target.Section.SectionId}: explicit span correspondence is required."));
@@ -450,7 +487,7 @@ public static partial class SectionChainMaterializer
             {
                 if (correspondence.Spans.Count != source.Section.Profile.Spans.Count)
                     diagnostics.Add(new("section-chain-correspondence-incomplete", $"{source.Section.SectionId}:{target.Section.SectionId}: expected {source.Section.Profile.Spans.Count} span mappings."));
-                for (var span = 0; span < Math.Min(correspondence.Spans.Count, source.Section.Profile.Spans.Count); span++)
+                for (var span = 0; span < Math.Min(correspondence.Spans.Count, Math.Min(source.Section.Profile.Spans.Count, target.Section.Profile.Spans.Count)); span++)
                 {
                     if (correspondence.Spans[span].SourceSpanId != source.Section.Profile.Spans[span].SpanId
                         || correspondence.Spans[span].TargetSpanId != target.Section.Profile.Spans[span].SpanId)
@@ -779,7 +816,11 @@ public static partial class SectionChainMaterializer
             var u = uIndex / 16d;
             for (var vIndex = 0; vIndex <= 4; vIndex++)
             {
-                var v = vIndex / 4d; const double h = 1e-5;
+                // A bilinear patch is linear on both isoparameters. The full chord is its
+                // exact derivative. Tiny finite differences can fall below linear tolerance.
+                var v = vIndex / 4d;
+                var h = patch is RuledSectionChainTransitionPatch
+                    { Patch.Ir: { BoundaryA: RuledBoundary.Line, BoundaryB: RuledBoundary.Line } } ? 1d : 1e-5;
                 var du = patch.Evaluate(Math.Min(1, u + h), v) - patch.Evaluate(Math.Max(0, u - h), v);
                 var dv = patch.Evaluate(u, Math.Min(1, v + h)) - patch.Evaluate(u, Math.Max(0, v - h));
                 if (!du.TryNormalize(out var tangentU) || !dv.TryNormalize(out var tangentV)) return true;

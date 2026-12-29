@@ -184,8 +184,8 @@ public static class FirmamentFieldProjector
             "Loft.FrontProfile" => new("Profile", binding.FrontProfile),
             "Loft.FrontFrame" => new("ConstructionPlane", binding.FrontFrame),
             "Loft.Rule" => new("Choice", "Ruled"),
-            "Loft.Correspondence" => new("Choice", "CommonRay"),
-            "Loft.Reference" => new("Vector", "[" + string.Join(", ", binding.Reference.Select(Format)) + "]",
+            "Loft.Correspondence" => new("Choice", binding.Correspondence),
+            "Loft.Reference" when binding.Reference.Count > 0 => new("Vector", "[" + string.Join(", ", binding.Reference.Select(Format)) + "]",
                 Components: binding.Reference),
             "Loft.Twist" => new("Angle", Format(binding.TwistDegrees) + " deg", binding.TwistDegrees, Unit: "deg"),
             _ => null

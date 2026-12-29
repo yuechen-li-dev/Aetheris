@@ -35,7 +35,20 @@ Section0 -> Section1 -> Section2 -> Section3
 
 Each `Section` owns a stable `SectionId`, a complete right-handed frame (`Origin`, `XAxis`, `YAxis`, `Normal`), and one closed outer `SectionProfile`. A profile is an ordered loop of semantic spans such as `South`, `East`, `North`, and `West`; its declared seam identifies the first span. X3's qualified profile curves are line, circular arc, and non-rational polynomial B-spline.
 
-Adjacent sections use one-to-one semantic span correspondence. Matching IDs may establish strong semantic identity, while explicit `AdjacentSectionCorrespondence` records the mapping in the flagship. Aetheris does not silently use nearest points, nearest edges, or tessellated vertex indices to define topology. The X3 lane requires the same span count and seam-relative order on both sides of a transition.
+Adjacent sections normally use one-to-one semantic span correspondence. Two parallel, straight-sided sections with unequal counts can instead use [automatic polygon matching](loft.md#polygons-with-different-corner-counts) with `continuity: G0` and `transition: Ruled`. The matcher splits spans before building the ruled faces. For this case a `seam` pins the start of that span to the opposite seam (the first vertex by default). A `Correspond` row pins a pair of span starts. Missing or conflicting pins fail the build.
+
+For example, replace the `Loft` in the [triangle-to-square source](../../../fixtures/Regression/Loft/triangle-to-square.firmament) with this block to fix the first corners together. For a case that needs two independent pins, see the [octagon-to-decagon transition](../../../fixtures/Regression/Loft/anchored-octagon-to-decagon.firmament). Removing the second row of `Correspond Corners` leaves a tie on the far side.
+
+```firmament
+SectionChain Body {
+    continuity: G0
+    transition: Ruled
+    Section Bottom { at: 0mm; profile: Inlet; seam: Vertex0_Vertex1 }
+    Section Top { at: 3mm; profile: Outlet; seam: Vertex0_Vertex1 }
+    start: Cap
+    end: Cap
+}
+```
 
 Continuity intent and transition law are separate. `Continuity: G0` selects the existing `Ruled` law. `Continuity: G1` selects local `SmoothPolynomial` transitions. G0 makes adjacent surfaces meet. G1 also makes their tangent planes agree, so highlights and silhouettes flow smoothly across section boundaries.
 
@@ -101,7 +114,7 @@ SectionChain Fairing {
 }
 ```
 
-Equal ordered span identities infer correspondence. When identities differ, author a `Correspond` block with `From`, `To`, and explicit `Source -> Target` rows. Missing, incomplete, reordered, or duplicate mappings fail before BRep construction. Omit `Continuity` for the G1 default, or write `Continuity: G0` and `Transition: Ruled` for intentionally faceted/straight-generator construction. G1 applies to the internal section joins. `Cap` and `Open` remain separate termination intent. Planar caps default to G0.
+For equal span counts, matching ordered identities infer correspondence. When identities differ, author a `Correspond` block with `From`, `To`, and explicit `Source -> Target` rows. Missing, incomplete, reordered, or duplicate mappings fail before BRep construction. Omit `Continuity` for the G1 default, or write `Continuity: G0` and `Transition: Ruled` for straight generators. G1 applies to the internal section joins. `Cap` and `Open` remain separate termination intent. Planar caps default to G0.
 
 ```firmament
 Correspond NoseToFront {
@@ -155,7 +168,7 @@ The current canonical grip qualifies 24 faces, 50 edges, 28 vertices, and 100 pc
 
 ## Current limits
 
-The standalone lane has one closed outer loop, no holes, same-topology one-to-one correspondence, G0/G1 pairwise transitions, and Cap/Open terminals. It checks frame handedness, loop closure/orientation, profile self-intersection, physical spacing, semantic mapping order, transition Jacobian foldover, bounded overshoot, non-neighbour crossings, remote cap penetration, pcurves, and realized continuity. The triangle proxy is conservative detection evidence, not a global proof. BodyState composition remains limited to the planar housing support lanes; arbitrary supports, branches, G2, rail lofts, topology-changing correspondence, and arbitrary freeform Boolean composition fail closed.
+Standalone chains support one closed outer loop, G0/G1 pairwise transitions and Cap/Open terminals. They check frame handedness, loop closure and orientation, profile self-intersection, spacing, mapping order, foldover, overshoot, non-neighbour crossings, remote cap penetration, pcurves and continuity. Parallel ruled polygons also undergo an interval check for crossing edges and backtracking between stations. Other transitions use sampled checks that cannot prove global separation. BodyState composition remains limited to planar housing supports. Branching and changes in loop count are unsupported.
 
 Stable diagnostic families include `section-chain-correspondence-missing`, `section-chain-correspondence-duplicate`, `section-chain-profile-orientation-mismatch`, `section-chain-transition-foldover`, `section-chain-self-intersection`, and `section-chain-pcurve-error`. `section-chain validate` returns a nonzero exit status and emits no STEP when any of these blocks materialization. Transition identities are formatted `SourceSection->TargetSection` in structured evidence and diagnostic detail.
 

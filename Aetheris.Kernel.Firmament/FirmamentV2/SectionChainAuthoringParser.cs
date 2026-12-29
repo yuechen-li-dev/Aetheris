@@ -22,7 +22,10 @@ public sealed record SectionChainProfileDerivation(string Section, string Profil
 
 public sealed record LoftAuthoredBinding(string Name, string RearProfile, string RearFrame,
     string FrontProfile, string FrontFrame, IReadOnlyList<double> Reference, double TwistDegrees,
-    FirmamentV2SourceSpan ConstructSpan, IReadOnlyList<FirmamentV2AuthoredField> Fields);
+    FirmamentV2SourceSpan ConstructSpan, IReadOnlyList<FirmamentV2AuthoredField> Fields)
+{
+    public string Correspondence { get; init; } = "CommonRay";
+}
 
 /// <summary>
 /// Domain binder for Firmament SectionChain declarations. Profiles remain ordinary
@@ -161,7 +164,8 @@ public static class SectionChainAuthoringParser
             if (profile.Loops.Count != 1) diagnostics.Add($"section-chain-profile-loop-count-invalid:{authored.Name!.Text}");
             var spans = outer.Segments.SelectMany(segment => ConvertSpans(segment, diagnostics, authored.Name!.Text)).ToArray();
             var seamId = seam ?? spans.FirstOrDefault()?.SpanId ?? string.Empty;
-            sections.Add(new(authored.Name!.Text, new(plane.Origin, plane.AxisX, plane.AxisY, plane.AxisZ), new(profile.Name, spans, seamId)));
+            sections.Add(new(authored.Name!.Text, new(plane.Origin, plane.AxisX, plane.AxisY, plane.AxisZ),
+                new(profile.Name, spans, seamId) { ExplicitSeam = seam is not null }));
         }
         if (sections.Count < 2) diagnostics.Add("section-chain-section-count-invalid:minimum=2");
 
@@ -237,7 +241,7 @@ public static class SectionChainAuthoringParser
         string Slice(FirmamentV2SourceSpan span) => source.Substring(span.Start, span.Length);
     }
 
-    private static IEnumerable<SectionProfileSpan> ConvertSpans(ResolvedProfileSegment2D segment, List<string> diagnostics, string section)
+    internal static IEnumerable<SectionProfileSpan> ConvertSpans(ResolvedProfileSegment2D segment, List<string> diagnostics, string section)
     {
         // One closed circle has four deterministic semantic quadrants. Feed exact
         // arcs to the existing ruled materializer; do not approximate the circle or

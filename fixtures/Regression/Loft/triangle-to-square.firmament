@@ -1,0 +1,22 @@
+schema SectionChain
+Model TriangleToSquare {
+    units: mm
+    Concept Struct Stations {
+        Bottom: Plane { Origin: [0mm, 0mm, 0mm]; Normal: [0, 0, 1]; Up: [0, 1, 0] }
+        Top: Plane { Origin: [0mm, 0mm, 3mm]; Normal: [0, 0, 1]; Up: [0, 1, 0] }
+    }
+    Construction Plane Lower { Trace: Stations.Bottom }
+    Construction Plane Upper { Trace: Stations.Top }
+    Polygon2 Triangle { points: [[0mm, 0mm], [4mm, 0mm], [0mm, 4mm]] }
+    Polygon2 Square { points: [[0mm, 0mm], [4mm, 0mm], [4mm, 4mm], [0mm, 4mm]] }
+    Profile Inlet { Loop Outer { Triangle |> TraceLoop } }
+    Profile Outlet { Loop Outer { Square |> TraceLoop } }
+    Loft Body {
+        rearProfile: Inlet
+        rearFrame: Lower
+        frontProfile: Outlet
+        frontFrame: Upper
+        rule: Ruled
+        correspondence: Auto
+    }
+}

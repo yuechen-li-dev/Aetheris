@@ -15,6 +15,7 @@ aetheris garment fit fixtures/Canonical/Garment/tee.firmament --body antonia.gam
 | `sheet.png` | Four views, where the cloth is tight, how much room it has, and four horizontal cuts through body and cloth |
 | `film.png` | The panels as laid out, then every stage up to the finished garment, front and back |
 | `garment.obj` | One closed sheet, metres, Z up, grouped by panel. Texture coordinates are the flat cut in metres, so the weave runs along the real grain |
+| `garment.usda` | The same sheet for USD, with a face subset for each panel |
 | `body.obj` | The body in the finished pose |
 | `fit.json` | The measurements, and under `problems` what still has to be put right, in words |
 
@@ -57,5 +58,3 @@ coarser cut first and then refined through the flat pattern.
 - Finer cloth behaves slightly stretchier than coarse cloth of the same fabric.
 - The shape is the simulation mesh: triangles, no thickness, no hems, and not yet a game or DAZ asset.
 - About one minute for a T-shirt of 7,400 points on two processor cores.
-
-`garment drape` still runs the earlier solver and will be removed.

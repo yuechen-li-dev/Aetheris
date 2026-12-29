@@ -1,6 +1,10 @@
 schema Garment
 
-// A straight two-panel skirt. Pattern width equals a half-cylinder circumference.
+// A straight two-panel skirt, gathered at the waist by elastic.
+Pose fitting { figure: Anatolia; from: TPose; }
+Pose wearing { figure: Anatolia; from: APose; }
+PoseTransition lowerArms { from: fitting; to: wearing; duration: 1.2s; easing: SmoothStep; }
+
 Feature SkirtPanel(width: Length = 612.61057mm, height: Length = 450mm) -> Profile {
   let halfHeight: Length = height / 2;
   Rect2 cut { center: [0mm, halfHeight]; size: [width, height] }
@@ -10,20 +14,13 @@ Feature skirtCut = SkirtPanel();
 
 Record SidePlacement { origin: Point3; direction: Float; }
 Static sides: Set<SidePlacement> {
-  front => SidePlacement { origin: Point3(0mm, -35mm, 650mm); direction: 1; }
-  back => SidePlacement { origin: Point3(0mm, -35mm, 650mm); direction: -1; }
+  front => SidePlacement { origin: Point3(0mm, 150mm, 710mm); direction: 1; }
+  back => SidePlacement { origin: Point3(0mm, -210mm, 710mm); direction: -1; }
 }
 
 Garment BasicSkirt {
-  meshSize: 65mm;
-  Fabric cotton {
-    arealDensity: 0.2;
-    thickness: 2mm;
-    warpCompliance: 0.000001;
-    weftCompliance: 0.000001;
-    diagonalCompliance: 0.000004;
-    bendCompliance: 1000;
-  }
+  meshSize: 20mm;
+  Fabric cloth { kind: Cotton; }
 
   Pattern panels over sides {
     side => Panel sheet {
@@ -31,9 +28,7 @@ Garment BasicSkirt {
       origin: side.origin;
       u: [side.direction, 0, 0];
       v: [0, 0, 1];
-      wrapRadius: 195mm;
       grain: [0, 1];
-      pin: [Top];
     }
   }
 
@@ -47,5 +42,6 @@ Garment BasicSkirt {
     b: panels.back.edges.Left;
     orientation: Reversed;
   }
-  Drape { figure: Anatolia; pose: Rest; }
+  Stay waist { edges: [panels.front.edges.Top, panels.back.edges.Top]; length: 0.62; }
+  Drape { figure: Anatolia; pose: fitting; transition: lowerArms; clearance: 3mm; }
 }

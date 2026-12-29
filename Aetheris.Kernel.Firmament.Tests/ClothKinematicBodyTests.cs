@@ -11,7 +11,7 @@ public sealed class ClothKinematicBodyTests
     public void RefitMatchesRebuiltHierarchyAndRejectsInvalidGeometryAtomically()
     {
         // Eighteen triangles exercise internal nodes as well as leaves.
-        var grid = ClothDefinition3D.Grid("body", 4, 4, new(1, 1), Vector3.Zero);
+        var grid = Grid();
         var surface = new ClothTriangleBody3D(grid.Positions, grid.Indices);
         var moved = grid.Positions.Select(point => new Vector3(point.X * 1.2f + .2f,
             .1f * point.X + .3f, point.Z * .8f - .2f)).ToImmutableArray();
@@ -39,43 +39,23 @@ public sealed class ClothKinematicBodyTests
     }
 
     [Fact]
-    public void MovingContactSamplesExplicitSubstepTimesAndReplaysExactly()
+    public void ABodyThatMovedReportsHowFarItsSkinMoved()
     {
-        var plan = ClothDefinition3D.Grid("moving-contact", 2, 2, new(.1f, .1f), Vector3.Zero).Compile();
-        using var solver = new ClothSolver3D(plan);
-        var body = new MovingPlane();
-        var contacts = new ClothContacts3D { BodySurface = body, BodyTimeSeconds = .25 };
-        var options = new ClothStepOptions3D { DeltaSeconds = .04f, Substeps = 4, Gravity = Vector3.Zero };
-        var before = solver.Capture();
-        solver.Step(options, contacts);
-        Assert.Equal(5, body.Times.Count);
-        for (int index = 0; index < 5; index++)
-        {
-            Assert.InRange(Math.Abs(body.Times[index] - (.25 + index * .01)), 0, 1e-8);
-        }
-        var expected = solver.Capture();
-        Assert.All(expected.Positions, position => Assert.True(position.Y > .02f));
-        solver.Restore(before);
-        solver.Step(options, contacts);
-        Assert.Equal(expected.Positions.ToArray(), solver.Capture().Positions.ToArray());
-        Assert.Equal(expected.Velocities.ToArray(), solver.Capture().Velocities.ToArray());
-        Assert.Throws<ArgumentException>(() => solver.Step(options, contacts with { BodyTimeSeconds = double.NaN }));
+        var (positions, indices) = Grid();
+        var surface = new ClothTriangleBody3D(positions, indices);
+        Assert.Equal(Vector3.Zero, surface.Query(new(.5f, .1f, .5f)).Motion);
+        surface.Refit(positions.Select(point => point + new Vector3(0, .01f, .02f)).ToImmutableArray());
+        Assert.InRange(Vector3.Distance(new(0, .01f, .02f), surface.Query(new(.5f, .1f, .5f)).Motion), 0, 1e-6f);
     }
 
-    private sealed class MovingPlane : IClothKinematicBodySurface3D
+    private static (ImmutableArray<Vector3> Positions, ImmutableArray<int> Indices) Grid()
     {
-        public List<double> Times { get; } = [];
-        private float height;
-
-        public void Sample(double seconds)
+        var positions = Enumerable.Range(0, 16).Select(i => new Vector3(i % 4 / 3f, 0, i / 4 / 3f)).ToImmutableArray();
+        var indices = Enumerable.Range(0, 9).SelectMany(cell =>
         {
-            Times.Add(seconds);
-            height = (float)seconds * .1f;
-        }
-
-        public ClothBodySample3D Query(Vector3 position)
-        {
-            return new(new(position.X, height, position.Z), Vector3.UnitY, position.Y - height);
-        }
+            int a = cell / 3 * 4 + cell % 3;
+            return new[] { a, a + 4, a + 1, a + 1, a + 4, a + 5 };
+        }).ToImmutableArray();
+        return (positions, indices);
     }
 }

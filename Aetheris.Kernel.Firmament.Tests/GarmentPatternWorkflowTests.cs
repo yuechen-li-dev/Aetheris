@@ -20,13 +20,13 @@ public sealed class GarmentPatternWorkflowTests
         Assert.Equal(8, fit.Chest.Segments);
         var original = CompileDress(body);
         var enlarged = CompileDress(BoxBody(1.2));
-        Assert.NotEqual(original.Cloth.ContentKey, enlarged.Cloth.ContentKey);
-        Assert.NotEqual(original.Cloth.Definition.Positions.ToArray(), enlarged.Cloth.Definition.Positions.ToArray());
+        Assert.NotEqual(original.Cut.ContentKey, enlarged.Cut.ContentKey);
+        Assert.NotEqual(original.Cut.Positions.ToArray(), enlarged.Cut.Positions.ToArray());
         Assert.Equal(original.Source.SourceHash, enlarged.Source.SourceHash);
         Assert.Single(original.Source.FigureFits);
         Assert.Equal("dressLayout.body", original.Source.FigureFits[0].Identity);
         Assert.Equal("synthetic-box", original.Source.FigureFits[0].Measurements.BodyId);
-        Assert.Throws<InvalidOperationException>(() => GarmentDraping.Settle(original, BoxBody(1.2), 1));
+        Assert.Throws<InvalidOperationException>(() => GarmentFitting.Fit(original, BoxBody(1.2)));
     }
 
     [Fact]
@@ -45,18 +45,12 @@ public sealed class GarmentPatternWorkflowTests
     }
 
     [Fact]
-    public void FigureFieldsComeFromTheGeneratedSchemaAndSundressUsesTheSamePipeline()
+    public void FigureFieldsComeFromTheGeneratedSchema()
     {
         string source = "schema Garment\nConcept Struct fit { FigureFit body {\n ";
         var completion = FirmamentLanguageService.Complete(source, "dress.firmament", "1", source.Length);
         Assert.Equal("FigureFit", completion.Context);
         Assert.Contains(completion.Fields, field => field.Name == "ChestHeight");
-        string dress = File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/Garment/sundress.firmament"));
-        var result = GarmentCompiler.Compile(dress, figureBinding: new("Anatolia", BoxBody()));
-        Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics));
-        Assert.Equal(4, result.Garment!.Source.Stitches.Length);
-        Assert.Contains(result.Garment.Panels[0].Edges.Keys, name => name == "rightArmholeLower");
-        Assert.DoesNotContain(result.Garment.Source.Stitches, seam => seam.A.Contains("Armhole", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -64,7 +58,7 @@ public sealed class GarmentPatternWorkflowTests
     {
         var binding = new GarmentFigureBinding("Anatolia", BoxBody());
         var coarse = GarmentAuthoring.Parse(Dress(), figureBinding: binding);
-        var fine = GarmentAuthoring.Parse(Dress().Replace("meshSize: 55mm", "meshSize: 35mm"), figureBinding: binding);
+        var fine = GarmentAuthoring.Parse(Dress().Replace("meshSize: 20mm", "meshSize: 14mm"), figureBinding: binding);
         Assert.True(coarse.IsSuccess, string.Join("; ", coarse.Diagnostics));
         Assert.True(fine.IsSuccess, string.Join("; ", fine.Diagnostics));
         string svg = GarmentPatternPreview.Svg(coarse.Source!);
@@ -77,12 +71,11 @@ public sealed class GarmentPatternWorkflowTests
         Assert.Equal(8, GarmentPatternInspection.Inspect(coarse.Source!).Count);
         Assert.All(GarmentPatternInspection.Inspect(coarse.Source!), seam => Assert.InRange(seam.Mismatch, 0, 1e-9));
         var compiled = GarmentCompiler.Compile(Dress(), figureBinding: binding);
-        var remeshed = GarmentCompiler.Compile(Dress().Replace("meshSize: 55mm", "meshSize: 35mm"), figureBinding: binding);
+        var remeshed = GarmentCompiler.Compile(Dress().Replace("meshSize: 20mm", "meshSize: 14mm"), figureBinding: binding);
         Assert.True(compiled.IsSuccess, string.Join("; ", compiled.Diagnostics));
         Assert.True(remeshed.IsSuccess, string.Join("; ", remeshed.Diagnostics));
         Assert.All(compiled.Garment!.Panels, panel => Assert.Equal(panel.Edges.Keys.Order(),
             remeshed.Garment!.Panels.Single(other => other.Identity == panel.Identity).Edges.Keys.Order()));
-        Assert.Empty(compiled.Garment.Cloth.Definition.Pins);
     }
 
     [Fact]
@@ -95,22 +88,14 @@ public sealed class GarmentPatternWorkflowTests
     }
 
     [Fact]
-    public void PosedDressKeepsTheSameFlatPatternAndExplicitMeasurementPose()
+    public void APatternIsMeasuredAtRestAndSewnInItsFittingPose()
     {
         var binding = new GarmentFigureBinding("Anatolia", BoxBody());
-        string Source(string name) => File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath(
-            "fixtures/Canonical/Garment/" + name + ".firmament"));
-        var baseline = GarmentCompiler.Compile(Source("sundress"), figureBinding: binding);
-        var posed = GarmentCompiler.Compile(Source("sundress-posed"), figureBinding: binding);
-        Assert.True(baseline.IsSuccess, string.Join("; ", baseline.Diagnostics));
-        Assert.True(posed.IsSuccess, string.Join("; ", posed.Diagnostics));
-        Assert.Equal(baseline.Garment!.Cloth.ContentKey, posed.Garment!.Cloth.ContentKey);
-        Assert.Equal("Rest", Assert.Single(posed.Garment.Source.FigureFits).Pose);
-        Assert.Equal("fitting", posed.Garment.Source.Pose);
-        Assert.Equal("lowerArms", posed.Garment.Source.Transition);
-        var mismatch = GarmentCompiler.Compile(Source("sundress-posed").Replace("pose: fitting;", "pose: wearing;"),
-            figureBinding: binding);
-        Assert.False(mismatch.IsSuccess);
+        var garment = CompileDress(BoxBody());
+        Assert.Equal("Rest", Assert.Single(garment.Source.FigureFits).Pose);
+        Assert.Equal("fitting", garment.Source.Pose);
+        Assert.Equal("lowerArms", garment.Source.Transition);
+        var mismatch = GarmentCompiler.Compile(Dress().Replace("pose: fitting;", "pose: wearing;"), figureBinding: binding);
         Assert.Contains(mismatch.Diagnostics, diagnostic => diagnostic.Code == "garment-pose-transition-binding");
     }
 

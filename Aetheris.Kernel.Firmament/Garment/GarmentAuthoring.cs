@@ -14,15 +14,13 @@ namespace Aetheris.Kernel.Firmament.Garment;
 
 public sealed record GarmentDiagnostic(string Code, string Message, string SourceIdentity);
 public sealed record GarmentPanel(string Name, string Identity, ResolvedProfile2D Profile,
-    Vector3 Origin, Vector3 U, Vector3 V, Vector2 Grain, ImmutableArray<string> Pins,
+    Vector3 Origin, Vector3 U, Vector3 V, Vector2 Grain,
     float? WrapRadius, float WrapAngle, float? WrapTopRadius, Vector3? WrapTopOrigin, float WrapTopAngle);
-public sealed record GarmentStitch(string Name, string A, string B, bool Reversed, float Ease, float Compliance);
+public sealed record GarmentStitch(string Name, string A, string B, bool Reversed, float Ease);
 /// <summary>A tape or elastic sewn along named edges. Length is a share of the cut length.</summary>
 public sealed record GarmentStay(string Name, ImmutableArray<string> Edges, float Length, float Stiffness);
-public sealed record GarmentFittingGuide(string Name, string ConceptPlane, ImmutableArray<string> Edges,
-    Vector3 Normal, float Offset, float Compliance, int ReleaseAfter);
 public sealed record GarmentSource(string Name, string SourceIdentity, string SourceHash,
-    ClothMaterial3D Fabric, float MeshSize, ImmutableArray<GarmentPanel> Panels,
+    ClothFabric3D Fabric, float MeshSize, ImmutableArray<GarmentPanel> Panels,
     ImmutableArray<GarmentStitch> Stitches, string? Figure, string? Pose,
     IReadOnlyList<FirmamentV2FeatureInvocation> Features,
     IReadOnlyList<FirmamentV2CanonicalPatternDecl> Patterns, float BodyClearance)
@@ -30,9 +28,7 @@ public sealed record GarmentSource(string Name, string SourceIdentity, string So
     public IReadOnlyList<GarmentFigureFitEvidence> FigureFits { get; init; } = [];
     public FirmamentPoseDocument? Posing { get; init; }
     public string? Transition { get; init; }
-    public ImmutableArray<GarmentFittingGuide> FittingGuides { get; init; } = [];
     public ImmutableArray<GarmentStay> Stays { get; init; } = [];
-    public ClothFabric3D Cloth { get; init; } = new();
 }
 public sealed record GarmentParseResult(GarmentSource? Source, IReadOnlyList<GarmentDiagnostic> Diagnostics)
 {
@@ -171,11 +167,9 @@ public static class GarmentAuthoring
         var body = new FirmamentBlockReader(bodyText, Fail);
         var panels = ImmutableArray.CreateBuilder<GarmentPanel>();
         var stitches = ImmutableArray.CreateBuilder<GarmentStitch>();
-        var guides = ImmutableArray.CreateBuilder<GarmentFittingGuide>();
         var stays = ImmutableArray.CreateBuilder<GarmentStay>();
-        ClothFabric3D? cloth = null;
+        ClothFabric3D? fabric = null;
         var names = new HashSet<string>(StringComparer.Ordinal);
-        ClothMaterial3D? fabric = null;
         float meshSize = .06f;
         bool hasMeshSize = false;
         string? figure = null;
@@ -241,30 +235,6 @@ public static class GarmentAuthoring
             string declarationBody = body.Block();
             switch (kind)
             {
-                case "Fitting":
-                {
-                    var fields = Fields(declarationBody, ["On", "Edges", "Compliance", "ReleaseAfter"]);
-                    string reference = Required(fields, "On");
-                    if (!ConceptIrResolver.TryResolvePlane(source, reference, out var plane, out var diagnostic))
-                    {
-                        Fail("garment-fitting-plane", diagnostic ?? reference);
-                    }
-                    Vector3 normal = new((float)plane!.Normal.X, (float)plane.Normal.Y, (float)plane.Normal.Z);
-                    Vector3 origin = new((float)plane.Origin.X * .001f, (float)plane.Origin.Y * .001f, (float)plane.Origin.Z * .001f);
-                    float compliance = Scalar(fields.GetValueOrDefault("Compliance", "0.000001"));
-                    float release = Scalar(Required(fields, "ReleaseAfter"));
-                    var edges = List(Required(fields, "Edges")).ToImmutableArray();
-                    float offset = Vector3.Dot(normal, origin);
-                    if (guides.Count >= 32 || edges.IsEmpty || edges.Length > 64
-                        || edges.Distinct().Count() != edges.Length || !float.IsFinite(normal.LengthSquared())
-                        || MathF.Abs(normal.LengthSquared() - 1) > .0001f || !float.IsFinite(offset)
-                        || compliance < 0 || release is < 0 or > 585 || release != MathF.Floor(release))
-                    {
-                        Fail("garment-fitting-properties", "Fitting requires a unit Concept plane, unique edges, nonnegative compliance and an integer releaseAfter of 0..585 settling frames.");
-                    }
-                    guides.Add(new(declarationName, reference, edges, normal, offset, compliance, (int)release));
-                    break;
-                }
                 case "Stay":
                 {
                     var fields = Fields(declarationBody, ["Edges", "Length", "Stiffness"]);
@@ -284,30 +254,21 @@ public static class GarmentAuthoring
                     {
                         Fail("garment-fabric-unsupported", "This milestone admits one shared fabric per garment.");
                     }
-                    var fields = Fields(declarationBody, ["Kind", "ArealDensity", "Thickness", "WarpCompliance", "WeftCompliance", "DiagonalCompliance", "BendCompliance"]);
+                    var fields = Fields(declarationBody, ["Kind", "ArealDensity", "Thickness"]);
                     if (!GarmentFabrics.TryGet(fields.GetValueOrDefault("Kind", "Cotton"), out var known))
                     {
                         Fail("garment-fabric-unknown", "kind is one of " + string.Join(", ", GarmentFabrics.Names) + ".");
                     }
-                    cloth = known! with
+                    fabric = known! with
                     {
                         ArealDensity = fields.TryGetValue("ArealDensity", out string? density) ? Scalar(density) : known.ArealDensity,
                         Thickness = fields.TryGetValue("Thickness", out string? depth) ? Length(depth) : known.Thickness,
-                    };
-                    fabric = new()
-                    {
-                        ArealDensity = Scalar(fields.GetValueOrDefault("ArealDensity", "0.2")),
-                        Thickness = Length(fields.GetValueOrDefault("Thickness", "2mm")),
-                        WarpCompliance = Scalar(fields.GetValueOrDefault("WarpCompliance", "0.000001")),
-                        WeftCompliance = Scalar(fields.GetValueOrDefault("WeftCompliance", "0.000001")),
-                        DiagonalCompliance = Scalar(fields.GetValueOrDefault("DiagonalCompliance", "0.000004")),
-                        BendCompliance = Scalar(fields.GetValueOrDefault("BendCompliance", "1000")),
                     };
                     break;
                 }
                 case "Panel":
                 {
-                    var fields = Fields(declarationBody, ["Profile", "Origin", "U", "V", "Grain", "Pin", "PatternIdentity", "WrapRadius",
+                    var fields = Fields(declarationBody, ["Profile", "Origin", "U", "V", "Grain", "PatternIdentity", "WrapRadius",
                         "WrapAngle", "WrapTopRadius", "WrapTopOrigin", "WrapTopAngle"]);
                     string profileName = Required(fields, "Profile");
                     var profile = ProfileAuthoringParser.ResolveNamedProfile(source, profileName, out var diagnostics);
@@ -350,25 +311,24 @@ public static class GarmentAuthoring
                         Fail("garment-wrap-invalid", "Lofted wrap placement requires a positive base wrapRadius.");
                     panels.Add(new(declarationName, fields.GetValueOrDefault("PatternIdentity", declarationName), profile!,
                         Vector(Required(fields, "Origin"), true), u, v, grain,
-                        fields.TryGetValue("Pin", out string? pin) ? List(pin).ToImmutableArray() : [], wrapRadius,
+                        wrapRadius,
                         wrapAngle, topRadius, topOrigin, topAngle));
                     break;
                 }
                 case "Interface":
                 {
-                    var fields = Fields(declarationBody, ["A", "B", "Orientation", "Ease", "Compliance"]);
+                    var fields = Fields(declarationBody, ["A", "B", "Orientation", "Ease"]);
                     string orientation = fields.GetValueOrDefault("Orientation", "Reversed");
                     if (orientation is not ("Same" or "Reversed"))
                     {
                         Fail("garment-stitch-orientation", "orientation is Same or Reversed.");
                     }
                     float ease = Scalar(fields.GetValueOrDefault("Ease", "0"));
-                    float compliance = Scalar(fields.GetValueOrDefault("Compliance", "0.00000001"));
-                    if (ease is < 0 or > .25f || compliance < 0)
+                    if (ease is < 0 or > .25f)
                     {
-                        Fail("garment-stitch-properties", "ease is a 0..0.25 length mismatch allowance; compliance is nonnegative.");
+                        Fail("garment-stitch-properties", "ease is a 0..0.25 length mismatch allowance.");
                     }
-                    stitches.Add(new(declarationName, Required(fields, "A"), Required(fields, "B"), orientation == "Reversed", ease, compliance));
+                    stitches.Add(new(declarationName, Required(fields, "A"), Required(fields, "B"), orientation == "Reversed", ease));
                     break;
                 }
                 default:
@@ -382,7 +342,7 @@ public static class GarmentAuthoring
         }
         if (fabric is null)
         {
-            Fail("garment-fabric-missing", "Declare one Fabric with explicit authoring properties.");
+            Fail("garment-fabric-missing", "Declare one Fabric, for example Fabric cloth { kind: Cotton; }.");
         }
         string hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(original)));
         var garment = new GarmentSource(name, identity, hash, fabric!, meshSize, panels.ToImmutable(), stitches.ToImmutable(),
@@ -391,9 +351,7 @@ public static class GarmentAuthoring
             FigureFits = figureFits,
             Posing = posing,
             Transition = transition,
-            FittingGuides = guides.ToImmutable(),
             Stays = stays.ToImmutable(),
-            Cloth = cloth!,
         };
         if (figureFits.Any(fit => fit.Figure != figure))
         {

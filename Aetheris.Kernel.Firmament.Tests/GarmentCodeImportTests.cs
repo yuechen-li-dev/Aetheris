@@ -4,7 +4,6 @@ using System.Text.Json.Nodes;
 using Aetheris.Kernel.Firmament.FirmamentV2;
 using Aetheris.Kernel.Firmament.Garment;
 using Aetheris.Kernel.Firmament.Materializer;
-using Aetheris.Cloth3D;
 
 namespace Aetheris.Kernel.Firmament.Tests;
 
@@ -17,13 +16,11 @@ public sealed class GarmentCodeImportTests
         var imported = GarmentCodeImport.Import(Fixture("dress.json"));
         var garment = GarmentCompiler.Compile(imported.Source!).Garment!;
         var quality = GarmentMeshInspection.Measure(garment);
-        Assert.InRange(garment.Cloth.Definition.Positions.Length, 550, 650);
+        Assert.InRange(garment.Cut.Positions.Length, 3000, 6000);
         Assert.All(garment.Seams, seam => Assert.NotEmpty(seam.Pairs));
         Assert.Equal(0, quality.UnreferencedVertices);
         Assert.Equal(0, quality.TrianglesBelowTenDegrees);
-        Assert.InRange(quality.MinimumTriangleAngleDegrees, 10, 11);
-        Assert.InRange(quality.MinimumEdgeLength, .006, .007);
-        Assert.InRange(quality.MaximumLumpedAreaRatio, 25, 27);
+        Assert.True(quality.MinimumEdgeLength > .002, "shortest edge " + quality.MinimumEdgeLength);
         Assert.InRange(quality.MaximumEdgeLength, 0, garment.Source.MeshSize * 1.001);
         foreach (var panel in garment.Source.Panels)
         {
@@ -31,11 +28,12 @@ public sealed class GarmentCodeImportTests
             double area = 0;
             for (int face = mesh.IndexStart; face < mesh.IndexStart + mesh.IndexCount; face += 3)
             {
-                var a = garment.Cloth.Definition.Positions[garment.Cloth.Definition.Indices[face]];
-                var b = garment.Cloth.Definition.Positions[garment.Cloth.Definition.Indices[face + 1]];
-                var c = garment.Cloth.Definition.Positions[garment.Cloth.Definition.Indices[face + 2]];
-                Assert.True(Vector3.Cross(b - a, c - a).Z > 0);
-                area += Vector3.Cross(b - a, c - a).Length() * .5;
+                var a = garment.Cut.Positions[garment.Cut.Indices[face]];
+                var b = garment.Cut.Positions[garment.Cut.Indices[face + 1]];
+                var c = garment.Cut.Positions[garment.Cut.Indices[face + 2]];
+                double twice = (double)(b.X - a.X) * (c.Y - a.Y) - (double)(b.Y - a.Y) * (c.X - a.X);
+                Assert.True(twice > 0);
+                area += twice * .5;
             }
             double analyticArea = ResolvedProfile2DValidator.Validate(panel.Profile).SignedArea;
             // Curved edges are approximated with <=1mm geometric error, never replaced by a new cut.
@@ -46,31 +44,6 @@ public sealed class GarmentCodeImportTests
     }
 
     [Fact]
-    public void StaticReferenceBodyUsesSharedSewingAndReplayWithoutInventingARig()
-    {
-        const string source = """
-            schema Garment
-            Rect2 blank { center: [0mm, 0mm]; size: [100mm, 100mm] }
-            Profile cut { from: blank; }
-            Garment test {
-              Fabric cotton { thickness: 2mm; arealDensity: 0.2; }
-              Panel sheet { profile: cut; origin: [0mm, 0mm, 1000mm]; }
-            }
-            """;
-        var garment = GarmentCompiler.Compile(source).Garment!;
-        var drape = GarmentDraping.SettleOnSurface(garment, new GroundPlane(), "reference", "plane", 1);
-        Assert.True(drape.ReplayExact);
-        Assert.True(drape.Metrics.Finite);
-        Assert.Equal("reference", drape.BodyId);
-        Assert.Empty(drape.BodyPositions);
-        Assert.Empty(drape.Frames);
-        var bound = GarmentCompiler.Compile(source.Replace("Panel sheet", "Drape { figure: Anatolia; pose: Rest; } Panel sheet")).Garment!;
-        var rejected = Assert.Throws<InvalidOperationException>(() =>
-            GarmentDraping.SettleOnSurface(bound, new GroundPlane(), "reference", "plane", 1));
-        Assert.StartsWith("garment-reference-surface-static", rejected.Message);
-    }
-
-    [Fact]
     public void KnownDressTemplateChangesItsHemWithoutGuessingNewArmholesOrNecklines()
     {
         string path = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(FixturePath("dress.json")))!, "garmentcode-dress-template.firmament");
@@ -78,11 +51,11 @@ public sealed class GarmentCodeImportTests
         var baseline = GarmentCompiler.Compile(source);
         Assert.True(baseline.IsSuccess, string.Join("; ", baseline.Diagnostics));
         var upstream = GarmentCompiler.Compile(GarmentCodeImport.Import(Fixture("dress.json")).Source!);
-        Assert.Equal(upstream.Garment!.Cloth.ContentKey, baseline.Garment!.Cloth.ContentKey);
+        Assert.Equal(upstream.Garment!.Cut.ContentKey, baseline.Garment!.Cut.ContentKey);
         string modified = source.Replace("Pattern();", "Pattern(hemDrop: 100mm);");
         var longer = GarmentCompiler.Compile(modified);
         Assert.True(longer.IsSuccess, string.Join("; ", longer.Diagnostics));
-        Assert.NotEqual(baseline.Garment.Cloth.ContentKey, longer.Garment!.Cloth.ContentKey);
+        Assert.NotEqual(baseline.Garment.Cut.ContentKey, longer.Garment!.Cut.ContentKey);
         foreach (var panel in baseline.Garment.Source.Panels)
         {
             var original = GarmentPatternInspection.Boundaries(panel);
@@ -145,11 +118,10 @@ public sealed class GarmentCodeImportTests
         var compiled = GarmentCompiler.Compile(imported.Source!);
         Assert.True(compiled.IsSuccess, string.Join("; ", compiled.Diagnostics));
         var repeated = GarmentCompiler.Compile(GarmentCodeImport.Import(json).Source!);
-        Assert.Equal(compiled.Garment!.Cloth.ContentKey, repeated.Garment!.Cloth.ContentKey);
-        Assert.All(compiled.Garment.Cloth.Definition.Positions, point => Assert.Equal(0, point.Z));
-        Assert.NotEmpty(compiled.Garment.Cloth.Definition.Stitches);
+        Assert.Equal(compiled.Garment!.Cut.ContentKey, repeated.Garment!.Cut.ContentKey);
+        Assert.All(compiled.Garment.Seams, seam => Assert.NotEmpty(seam.Pairs));
         string formatted = FirmamentLanguageAnalysisService.Format(imported.Source!, "import.firmament", "1").Text;
-        Assert.Equal(compiled.Garment.Cloth.ContentKey, GarmentCompiler.Compile(formatted).Garment!.Cloth.ContentKey);
+        Assert.Equal(compiled.Garment.Cut.ContentKey, GarmentCompiler.Compile(formatted).Garment!.Cut.ContentKey);
     }
 
     [Fact]
@@ -266,10 +238,5 @@ public sealed class GarmentCodeImportTests
         }
         Assert.NotNull(directory);
         return Path.Combine(directory!.FullName, "fixtures/Canonical/Garment/GarmentCode", name);
-    }
-
-    private sealed class GroundPlane : IClothBodySurface3D
-    {
-        public ClothBodySample3D Query(Vector3 position) => new(new(position.X, position.Y, 0), Vector3.UnitZ, position.Z);
     }
 }

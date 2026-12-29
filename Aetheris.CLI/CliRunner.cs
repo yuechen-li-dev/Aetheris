@@ -699,7 +699,7 @@ public static class CliRunner
             if (domain == FirmamentCommandDomain.Analysis)
                 return RunFea([sourcePath,"--out-dir",outPath??Path.GetFullPath(Path.Combine("artifacts","local","analysis",Path.GetFileNameWithoutExtension(sourcePath))),..(json?new[]{"--json"}:[])],stdout,stderr);
             if (domain == FirmamentCommandDomain.Garment)
-            { stderr.WriteLine("garment-step-export-unsupported: Fabric is a material-space surface; use garment build or garment drape."); return 1; }
+            { stderr.WriteLine("garment-step-export-unsupported: Fabric is a material-space surface; use garment fit."); return 1; }
             if (domain == FirmamentCommandDomain.Scene)
             { stderr.WriteLine("scene-step-export-unsupported: Scene is a spatial product; use scene export-usd or scene export-glb."); return 1; }
             if (domain == FirmamentCommandDomain.Assembly)
@@ -5957,7 +5957,7 @@ Model CanonicalPanel {
         stdout.WriteLine("  drawing    Compile production drawings or inspect/highlight PDFs with source-linked Drawing Notes.");
         stdout.WriteLine("  asm        Inspect, execute, import, and export Firmament V2 assemblies.");
         stdout.WriteLine("  scene      Inspect spatial scenes and export OpenUSD or GLB.");
-        stdout.WriteLine("  garment    Compile panels and stitches, export patterns, and drape on a humanoid.");
+        stdout.WriteLine("  garment    Sew panels on a body, check the fit and draw it.");
         stdout.WriteLine("  modules    Inspect built-in engineering Modules and capabilities.");
         stdout.WriteLine("  sheetmetal Inspect/recover sheet semantics and generate manufacturing flat-pattern SVG.");
         stdout.WriteLine("  sculpture  Build bounded non-manufacturing virtual sculpture artifacts.");

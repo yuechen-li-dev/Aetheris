@@ -4,62 +4,14 @@ namespace Aetheris.CLI.Tests;
 
 public sealed class GarmentCommandTests
 {
-    [Fact]
-    public void FittingBuildExportsCompiledCommandsWithoutMaterializingConceptGeometry()
-    {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
-        while (root is not null && !File.Exists(Path.Combine(root.FullName, "Aetheris.slnx")))
-        {
-            root = root.Parent;
-        }
-        string input = Path.Combine(root!.FullName, "fixtures/Canonical/Garment/temporary-fitting.firmament");
-        string output = Path.Combine(root.FullName, "artifacts/local/tests/garment", Guid.NewGuid().ToString("N"));
-        var stdout = new StringWriter();
-        var stderr = new StringWriter();
-        int code = CliRunner.Run(["garment", "build", input, "--out-dir", output, "--json"], stdout, stderr);
-        Assert.Equal(0, code);
-        using var evidence = JsonDocument.Parse(stdout.ToString());
-        var document = evidence.RootElement;
-        Assert.Equal(0, document.GetProperty("pins").GetInt32());
-        Assert.Equal(1, document.GetProperty("panels").GetArrayLength());
-        var guide = Assert.Single(document.GetProperty("fittingGuides").EnumerateArray());
-        Assert.Equal("guides.collarFloor", guide.GetProperty("conceptPlane").GetString());
-        Assert.Equal(1, guide.GetProperty("offset").GetSingle());
-        Assert.Equal(5, guide.GetProperty("releaseAfter").GetInt32());
-        Assert.Equal(JsonValueKind.Null, document.GetProperty("drape").ValueKind);
-        Assert.DoesNotContain("collarFloor", File.ReadAllText(Path.Combine(output, "garment.obj")));
-        Assert.DoesNotContain("collarFloor", File.ReadAllText(Path.Combine(output, "garment.usda")));
-    }
-
     [Theory]
-    [InlineData("--substeps", "0")]
-    [InlineData("--substeps", "65")]
-    [InlineData("--iterations", "0")]
-    [InlineData("--iterations", "65")]
-    public void InvalidSolverBudgetsStopBeforeReadingInput(string option, string value)
+    [InlineData("drape")]
+    [InlineData("build")]
+    public void RetiredCommandsPointToTheOneThatSews(string operation)
     {
         var stderr = new StringWriter();
-        Assert.Equal(1, CliRunner.Run(["garment", "drape", "missing.firmament", option, value], new StringWriter(), stderr));
-        Assert.Contains("Unknown or incomplete garment option", stderr.ToString());
-    }
-
-    [Theory]
-    [InlineData("--substeps", "8")]
-    [InlineData("--iterations", "24")]
-    [InlineData("--until-settled", null)]
-    public void SolverOptionsCannotSilentlyAffectBuildOrPreview(string option, string? value)
-    {
-        foreach (string operation in new[] { "build", "preview", "inspect", "pose" })
-        {
-            var args = new List<string> { "garment", operation, "missing.firmament", option };
-            if (value is not null)
-            {
-                args.Add(value);
-            }
-            var stderr = new StringWriter();
-            Assert.Equal(1, CliRunner.Run(args.ToArray(), new StringWriter(), stderr));
-            Assert.Contains("Solver and settling options belong to garment drape", stderr.ToString());
-        }
+        Assert.Equal(1, CliRunner.Run(["garment", operation, "missing.firmament"], new StringWriter(), stderr));
+        Assert.Contains("aetheris garment fit", stderr.ToString());
     }
 
     [Fact]
@@ -83,7 +35,7 @@ public sealed class GarmentCommandTests
         Assert.Equal(4, evidence.RootElement.GetProperty("panels").GetArrayLength());
         Assert.Equal(original, File.ReadAllText(Path.Combine(output, "specification.json")));
         string source = Path.Combine(output, "garment.firmament");
-        Assert.Equal(0, CliRunner.Run(["garment", "build", source, "--out-dir", Path.Combine(output, "build"), "--json"],
+        Assert.Equal(0, CliRunner.Run(["garment", "inspect", source, "--json"],
             new StringWriter(), stderr));
         string invalidInput = Path.Combine(output, "invalid.json");
         File.WriteAllText(invalidInput, "{}");
@@ -134,7 +86,7 @@ public sealed class GarmentCommandTests
     }
 
     [Fact]
-    public void RealSchemaRoutesThroughValidateInspectBuildAndLanguageFormatting()
+    public void RealSchemaRoutesThroughValidateInspectAndPreview()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "Aetheris.slnx")))
@@ -153,7 +105,6 @@ public sealed class GarmentCommandTests
             Assert.True(report.RootElement.GetProperty("success").GetBoolean());
             Assert.Equal("Garment", report.RootElement.GetProperty("domain").GetString());
         }
-        var buildOutput = new StringWriter();
         var errors = new StringWriter();
         string previewDirectory = Path.Combine(output, "preview");
         var previewOutput = new StringWriter();
@@ -162,17 +113,14 @@ public sealed class GarmentCommandTests
         using var preview = JsonDocument.Parse(previewOutput.ToString());
         Assert.False(preview.RootElement.GetProperty("meshed").GetBoolean());
         Assert.False(preview.RootElement.GetProperty("simulated").GetBoolean());
-        Assert.True(CliRunner.Run(["garment", "build", input, "--out-dir", output, "--json"], buildOutput, errors) == 0, errors.ToString());
-        foreach (string file in new[] { "garment.json", "garment.obj", "garment.usda", "patterns.svg", "evidence.json" })
-            Assert.True(new FileInfo(Path.Combine(output, file)).Length > 0, file);
-        using var artifact = JsonDocument.Parse(File.ReadAllText(Path.Combine(output, "garment.json")));
-        using var buildEvidence = JsonDocument.Parse(buildOutput.ToString());
-        Assert.Equal(0, buildEvidence.RootElement.GetProperty("meshQuality").GetProperty("unreferencedVertices").GetInt32());
-        Assert.True(buildEvidence.RootElement.GetProperty("meshQuality").GetProperty("minimumEdgeLength").GetDouble() > 0);
-        Assert.Equal("aetheris.garment.v1", artifact.RootElement.GetProperty("schema").GetString());
+        var inspectOutput = new StringWriter();
+        Assert.True(CliRunner.Run(["garment", "inspect", input, "--json"], inspectOutput, errors) == 0, errors.ToString());
+        using var inspected = JsonDocument.Parse(inspectOutput.ToString());
+        Assert.Equal(0, inspected.RootElement.GetProperty("meshQuality").GetProperty("unreferencedVertices").GetInt32());
+        Assert.Equal("Cotton", inspected.RootElement.GetProperty("fabric").GetProperty("name").GetString());
         Assert.NotEqual(0, CliRunner.Run(["build", input], new StringWriter(), errors));
         Assert.Contains("garment-step-export-unsupported", errors.ToString());
-        Assert.NotEqual(0, CliRunner.Run(["garment", "drape", input], new StringWriter(), errors));
+        Assert.NotEqual(0, CliRunner.Run(["garment", "fit", input], new StringWriter(), errors));
         Assert.Contains("garment-body-required", errors.ToString());
     }
 }

@@ -6,8 +6,8 @@ using Aetheris.Kernel.Firmament.Garment;
 
 namespace Aetheris.Kernel.Firmament.Humanoid;
 
-/// <summary>One-way authored motion. Skinning preserves the bind skeleton; only collision positions are refitted.</summary>
-internal sealed class HumanoidClothMotion : IClothKinematicBodySurface3D
+/// <summary>The body moving from its fitting pose into the pose a garment is worn in.</summary>
+internal sealed class HumanoidClothMotion
 {
     private readonly HumanoidGameplayBody body;
     private readonly FirmamentHumanoidPose from;
@@ -15,7 +15,6 @@ internal sealed class HumanoidClothMotion : IClothKinematicBodySurface3D
     private readonly FirmamentPoseTransition? transition;
     private readonly IReadOnlyList<AnatomicalJointRequest> fromRequests;
     private readonly IReadOnlyList<AnatomicalJointRequest> toRequests;
-    private double previousTime;
     private double previousFraction = -1;
 
     public HumanoidClothMotion(HumanoidGameplayBody body, FirmamentPoseDocument document,
@@ -33,7 +32,7 @@ internal sealed class HumanoidClothMotion : IClothKinematicBodySurface3D
         fromRequests = HumanoidPoseAuthoring.Requests(from, body);
         toRequests = HumanoidPoseAuthoring.Requests(to, body);
         Positions = body.EvaluatePositions(CurrentPose);
-        Surface = GarmentDraping.BodySurface(body, Positions);
+        Surface = GarmentFitting.BodySurface(body, Positions);
         previousFraction = 0;
     }
 
@@ -41,12 +40,6 @@ internal sealed class HumanoidClothMotion : IClothKinematicBodySurface3D
     public SolvedHumanoidPose CurrentPose { get; private set; }
     public IReadOnlyList<Point3D> Positions { get; private set; }
     public double DurationSeconds => transition?.DurationSeconds ?? 0;
-    public float MaximumSubstepTravel { get; private set; }
-
-    public ClothBodySample3D Query(Vector3 position)
-    {
-        return Surface.Query(position);
-    }
 
     public void Sample(double seconds)
     {
@@ -57,7 +50,6 @@ internal sealed class HumanoidClothMotion : IClothKinematicBodySurface3D
         double fraction = DurationSeconds == 0 ? 0 : Math.Clamp(seconds / DurationSeconds, 0, 1);
         if (fraction == previousFraction)
         {
-            previousTime = seconds;
             return;
         }
         double eased = fraction;
@@ -71,23 +63,8 @@ internal sealed class HumanoidClothMotion : IClothKinematicBodySurface3D
         var updated = body.EvaluatePositions(solved);
         var collisionPositions = updated.Select(point => new Vector3((float)point.X, (float)point.Y, (float)point.Z) * .001f).ToArray();
         Surface.Refit(collisionPositions);
-        // Backward samples are legal for replay; only forward substep travel is measured.
-        if (seconds > previousTime && seconds - previousTime <= .1)
-        {
-            for (int vertex = 0; vertex < updated.Count; vertex++)
-            {
-                float distance = (float)(updated[vertex] - Positions[vertex]).Length * .001f;
-                MaximumSubstepTravel = MathF.Max(MaximumSubstepTravel, distance);
-            }
-        }
         Positions = updated;
         CurrentPose = solved;
         previousFraction = fraction;
-        previousTime = seconds;
-    }
-
-    public ConstrainedSurfaceEvidence Inspect()
-    {
-        return HumanoidConstrainedSurface.Inspect(body.Surface, body.Skeleton, CurrentPose.GlobalTransforms, Positions);
     }
 }

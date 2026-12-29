@@ -36,7 +36,15 @@ The finished gameplay body was not in `artifacts/local` any more. `scripts/rebui
 original and the scripts in this repository; all 53 qualified poses pass with no reversals. The file is not byte-identical to the earlier
 one, which was made with another Blender version.
 
+## The earlier solver is gone
+
+Removed with its quad, spline and offset-contact experiments, the Vulkan twin and scene agent in Copeland, temporary fitting guides, pins,
+compliances, `garment drape` and `garment build`: about 12,000 lines in the two repositories. The compiler now keeps its own small `GarmentCut`.
+Nine experiment notes went too; they are in git history before this change. Aurelian has no moving cloth until a new bridge is written.
+
+Two old specimens fit after being laid out properly: the straight skirt, now gathered by elastic instead of pinned in space, and the T-shirt
+dress. The shorts do not: a straight rise bunches at the crotch.
+
 ## Next
 
-Remove the earlier solver and its experiments (Copeland's Vulkan twin reads the same definitions, so both move together); Templates for shirt,
-skirt and trousers; layers; clean quads, thickness and hems for export.
+Templates for shirt, skirt and trousers (with a curved rise); layers; clean quads, thickness and hems for export.

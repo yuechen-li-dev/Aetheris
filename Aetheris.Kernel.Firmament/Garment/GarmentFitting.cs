@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Numerics;
 using Aetheris.Cloth3D;
 using Aetheris.Humanoid;
@@ -88,17 +89,40 @@ public static class GarmentFitting
 {
     private const float CoarseMesh = .022f;
 
+    /// <summary>The outer skin of a body, in metres.</summary>
+    public static ClothTriangleBody3D BodySurface(HumanoidGameplayBody body, IReadOnlyList<Point3D>? posed = null)
+    {
+        ArgumentNullException.ThrowIfNull(body);
+        var positions = (posed ?? body.Surface.Vertices.Select(vertex => vertex.Position).ToArray())
+            .Select(point => new Vector3((float)point.X, (float)point.Y, (float)point.Z) * .001f).ToImmutableArray();
+        var skin = body.Surface.Components.Where(component => component.Kind == HumanoidComponentKind.OuterSkin)
+            .SelectMany(component => component.FaceIndices).Distinct().Order().Select(index => body.Surface.Faces[index]).ToArray();
+        if (skin.Length == 0)
+        {
+            throw new InvalidDataException("garment-body-skin-missing: Body needs its declared OuterSkin component.");
+        }
+        return new(positions, skin.SelectMany(face => new[] { face.A, face.B, face.C }).ToImmutableArray());
+    }
+
     /// <summary>Sew on the authored fitting pose, then move the body into the pose it is worn in.</summary>
-    public static GarmentFit Fit(CompiledGarment garment, HumanoidGameplayBody body, ClothFabric3D fabric,
+    public static GarmentFit Fit(CompiledGarment garment, HumanoidGameplayBody body,
         GarmentFitSettings? settings = null, Action<string>? progress = null)
     {
         if (garment.Source.Figure is null || garment.Source.Pose is null)
         {
             throw new InvalidOperationException("garment-drape-binding-required: Declare a Drape figure and pose, and supply its body artifact.");
         }
+        if (garment.Source.FigureFits.Count > 0)
+        {
+            string surface = HumanoidFigureFitting.SurfaceHash(body);
+            if (garment.Source.FigureFits.Any(fit => fit.Measurements.BodyId != body.Id || fit.Measurements.RestSurfaceHash != surface))
+            {
+                throw new InvalidOperationException("garment-fit-body-changed: Recompile the pattern for the supplied body before fitting it.");
+            }
+        }
         if (garment.Source.Pose == "Rest" && garment.Source.Transition is null)
         {
-            return Fit(garment, GarmentDraping.BodySurface(body), fabric, settings, progress) with
+            return Fit(garment, BodySurface(body), settings, progress) with
             {
                 BodyPositions = body.Surface.Vertices.Select(vertex => vertex.Position).ToArray(),
             };
@@ -106,26 +130,27 @@ public static class GarmentFitting
         var posing = garment.Source.Posing ?? throw new InvalidOperationException(
             "garment-pose-program-required: Compile the authored pose declarations before draping.");
         var motion = new HumanoidClothMotion(body, posing, garment.Source.Figure, garment.Source.Pose, garment.Source.Transition);
-        return Fit(garment, motion.Surface, fabric, settings, progress, motion);
+        return Fit(garment, motion.Surface, settings, progress, motion);
     }
 
     /// <summary>Sew the flat panels around the body without gravity, close the seams into one sheet,
     /// then let the garment hang until it is still.</summary>
-    public static GarmentFit Fit(CompiledGarment garment, IClothBodySurface3D body, ClothFabric3D fabric,
-        GarmentFitSettings? settings = null, Action<string>? progress = null) => Fit(garment, body, fabric, settings, progress, null);
+    public static GarmentFit Fit(CompiledGarment garment, IClothBodySurface3D body,
+        GarmentFitSettings? settings = null, Action<string>? progress = null) => Fit(garment, body, settings, progress, null);
 
-    private static GarmentFit Fit(CompiledGarment garment, IClothBodySurface3D body, ClothFabric3D fabric,
+    private static GarmentFit Fit(CompiledGarment garment, IClothBodySurface3D body,
         GarmentFitSettings? settings, Action<string>? progress, HumanoidClothMotion? motion)
     {
         settings ??= new();
+        var fabric = garment.Source.Fabric;
         // Sewing and moving are the hard part and need no detail. They are done on a coarse cut; the fine one
         // starts from that result, found again through the flat pattern both share.
         if (garment.Source.MeshSize < CoarseMesh * .85f)
         {
             var rough = GarmentCompiler.Compile(garment.Source with { MeshSize = CoarseMesh });
-            return Refine(garment, Fit(rough, body, fabric, settings, progress, motion), body, settings, progress);
+            return Refine(garment, Fit(rough, body, settings, progress, motion), body, settings, progress);
         }
-        var definition = garment.Cloth.Definition;
+        var definition = garment.Cut;
         int count = definition.Positions.Length;
         int[] corners = [.. definition.Indices];
         var rest = corners.Select(index => definition.Coordinates[index]).ToArray();
@@ -134,7 +159,7 @@ public static class GarmentFitting
         var step = new ClothFabricStep3D { Substeps = settings.Substeps, Body = body, Clearance = clearance };
 
         var (sheet, joined) = Join(garment);
-        var pieces = new ClothFabricSolver3D(new(count, corners, rest), fabric, definition.InitialPositions, definition.Pins, garment.Stays, sheet);
+        var pieces = new ClothFabricSolver3D(new(count, corners, rest), fabric, definition.Placed, null, garment.Stays, sheet);
         int frames = 0;
         const int sewing = 60;
         for (int frame = 0; frame < 5 * sewing / 2; frame++, frames++)
@@ -164,7 +189,7 @@ public static class GarmentFitting
         progress?.Invoke($"closed into one sheet of {positions.Length} vertices, {crossed} crossings");
 
         var solver = Sheet(garment, fabric, mesh, sheet, positions);
-        var stages = new List<GarmentFitStage> { new("laid out", definition.InitialPositions, corners, motion?.Positions ?? []) };
+        var stages = new List<GarmentFitStage> { new("laid out", definition.Placed, corners, motion?.Positions ?? []) };
         void Stage(string name) => stages.Add(new(name, solver.Positions.ToArray(), mesh.Triangles, motion?.Positions ?? []));
 
         Stage("sewn");
@@ -220,7 +245,7 @@ public static class GarmentFitting
 
     private static int[] PanelOfTriangles(CompiledGarment garment)
     {
-        var panel = new int[garment.Cloth.Definition.Indices.Length / 3];
+        var panel = new int[garment.Cut.Indices.Length / 3];
         for (int p = 0; p < garment.Panels.Length; p++)
         {
             Array.Fill(panel, p, garment.Panels[p].IndexStart / 3, garment.Panels[p].IndexCount / 3);
@@ -231,7 +256,7 @@ public static class GarmentFitting
     /// <summary>Which vertex of the finished sheet every cut vertex belongs to, once all seams are closed.</summary>
     private static (int[] Sheet, int Count) Join(CompiledGarment garment)
     {
-        int[] root = Enumerable.Range(0, garment.Cloth.Definition.Positions.Length).ToArray();
+        int[] root = Enumerable.Range(0, garment.Cut.Positions.Length).ToArray();
         foreach (var (a, b) in garment.Seams.SelectMany(seam => seam.Pairs))
         {
             int ra = Root(a), rb = Root(b);
@@ -269,7 +294,7 @@ public static class GarmentFitting
 
     private static ClothFabricSolver3D Sheet(CompiledGarment garment, ClothFabric3D fabric, ClothFabricMesh3D mesh, int[] sheet, Vector3[] positions)
     {
-        return new(mesh, fabric, positions, garment.Cloth.Definition.Pins.Select(pin => sheet[pin]).Distinct(),
+        return new(mesh, fabric, positions, null,
             garment.Stays.Select(stay => stay with { A = sheet[stay.A], B = sheet[stay.B] }).Where(stay => stay.A != stay.B).ToArray());
     }
 
@@ -305,8 +330,8 @@ public static class GarmentFitting
     private static GarmentFit Refine(CompiledGarment garment, GarmentFit rough, IClothBodySurface3D body,
         GarmentFitSettings settings, Action<string>? progress)
     {
-        var fine = garment.Cloth.Definition;
-        var coarse = rough.Garment.Cloth.Definition;
+        var fine = garment.Cut;
+        var coarse = rough.Garment.Cut;
         var cut = new Vector3[fine.Positions.Length];
         for (int p = 0; p < garment.Panels.Length; p++)
         {

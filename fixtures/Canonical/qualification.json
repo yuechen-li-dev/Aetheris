@@ -709,14 +709,6 @@
   ],
   "expectedRejections": [
     {
-      "path": "Garment/garmentcode-dress-guided.firmament",
-      "exitCode": 1,
-      "codes": [
-        "garment-fit-body-required"
-      ],
-      "level": "ExternalBodyRequired"
-    },
-    {
       "path": "Garment/tshirt-dress.firmament",
       "exitCode": 1,
       "codes": [
@@ -725,7 +717,7 @@
       "level": "ExternalBodyRequired"
     },
     {
-      "path": "Garment/sundress.firmament",
+      "path": "Garment/tee.firmament",
       "exitCode": 1,
       "codes": [
         "garment-fit-body-required"
@@ -733,7 +725,7 @@
       "level": "ExternalBodyRequired"
     },
     {
-      "path": "Garment/sundress-posed.firmament",
+      "path": "Garment/circle-skirt.firmament",
       "exitCode": 1,
       "codes": [
         "garment-fit-body-required"

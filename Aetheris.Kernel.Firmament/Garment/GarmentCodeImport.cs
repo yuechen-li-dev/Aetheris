@@ -124,15 +124,8 @@ public static class GarmentCodeImport
             Fail("garmentcode-panel-budget", "Import between 1 and 128 panels.");
         }
         text.AppendLine("Garment ImportedGarment {");
-        text.AppendLine("  meshSize: 60mm;");
-        text.AppendLine("  // Aetheris cotton defaults; upstream JSON does not specify fabric physics.");
-        text.AppendLine("  Fabric cotton {");
-        text.AppendLine("    thickness: 2mm;");
-        text.AppendLine("    arealDensity: 0.2;");
-        text.AppendLine("    warpCompliance: 0.00000001;");
-        text.AppendLine("    weftCompliance: 0.00000001;");
-        text.AppendLine("    diagonalCompliance: 0.00000004;");
-        text.AppendLine("  }");
+        text.AppendLine("  meshSize: 20mm;");
+        text.AppendLine("  Fabric cloth { kind: Cotton; }  // The specification does not name a fabric.");
         foreach (var panel in panels)
         {
             text.AppendLine($"  Panel {panel.Name} {{");

@@ -47,7 +47,7 @@ public sealed class FirmamentSemanticSchemaTests
         string[] expectedNames =
         [
             "Appearance", "FrameTransform", "Placement", "Pmi", "Note", "Provenance",
-            "Box", "Circle2", "Compose", "Base", "Concept", "Points", "Cone", "ConvexHull", "Cylinder", "Declare", "Door", "Drape", "EdgeFinish", "Ellipsoid", "Extrude", "Fabric", "FigureFit", "Fitting", "Frustum", "Garment",
+            "Box", "Circle2", "Compose", "Base", "Concept", "Points", "Cone", "ConvexHull", "Cylinder", "Declare", "Door", "Drape", "EdgeFinish", "Ellipsoid", "Extrude", "Fabric", "FigureFit", "Frustum", "Garment",
             "Groove", "Helix", "Hole", "Interface<Contact>", "Interface<Fixed>", "Interface<Prismatic>", "Interface<Revolute>",
             "Interface<Stitch>", "Inventory", "Joint", "Loft", "Model", "Modify", "Region", "Panel", "Path3", "Corner", "Follow", "Station", "Perforation", "Material", "Linear", "Series", "Polyhedron", "Pose", "PoseTransition",
             "Profile", "Rect2", "Rib", "Room", "RoundedBox", "RoundedRect2", "Scene", "Camera", "Section", "Slot2", "Sphere", "Stay", "Thread", "Torus", "Window",

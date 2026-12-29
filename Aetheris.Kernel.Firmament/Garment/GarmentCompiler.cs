@@ -1,35 +1,39 @@
 using System.Collections.Immutable;
 using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Aetheris.Cloth3D;
 
 namespace Aetheris.Kernel.Firmament.Garment;
 
-public sealed record CompiledGarment(GarmentSource Source, CompiledCloth3D Cloth, ImmutableArray<GarmentMeshPanel> Panels)
+/// <summary>The flat pieces, cut and meshed. Positions are the pattern in metres; Coordinates are the same points
+/// along warp and weft; Placed is where each piece is laid out around the body.</summary>
+public sealed record GarmentCut(ImmutableArray<Vector2> Positions, ImmutableArray<Vector2> Coordinates,
+    ImmutableArray<Vector3> Placed, ImmutableArray<int> Indices)
 {
-    public ImmutableArray<CompiledGarmentFittingGuide> FittingGuides { get; init; } = [];
+    public string ContentKey { get; } = Key(Positions, Coordinates, Placed, Indices);
+
+    private static string Key(ImmutableArray<Vector2> positions, ImmutableArray<Vector2> coordinates,
+        ImmutableArray<Vector3> placed, ImmutableArray<int> indices)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(MemoryMarshal.AsBytes(positions.AsSpan()));
+        hash.AppendData(MemoryMarshal.AsBytes(coordinates.AsSpan()));
+        hash.AppendData(MemoryMarshal.AsBytes(placed.AsSpan()));
+        hash.AppendData(MemoryMarshal.AsBytes(indices.AsSpan()));
+        return Convert.ToHexStringLower(hash.GetHashAndReset());
+    }
+}
+
+public sealed record CompiledGarment(GarmentSource Source, GarmentCut Cut, ImmutableArray<GarmentMeshPanel> Panels)
+{
     /// <summary>Tapes and elastics, as edges of the cut panels.</summary>
     public ImmutableArray<ClothStay3D> Stays { get; init; } = [];
     /// <summary>Matching vertices on the two sides of every seam, in sewing order.</summary>
     public ImmutableArray<GarmentSeam> Seams { get; init; } = [];
-    public float MaximumSeamGap(ClothSnapshot3D snapshot)
-    {
-        ClothState3D.ValidateSnapshot(Cloth, snapshot);
-        float maximum = 0;
-        foreach (var stitch in Cloth.Definition.Stitches)
-        {
-            Vector3 gap = Vector3.Zero;
-            for (int i = 0; i < stitch.Vertices.Length; i++)
-            {
-                gap += snapshot.Positions[stitch.Vertices[i]] * stitch.Weights[i];
-            }
-            maximum = MathF.Max(maximum, gap.Length());
-        }
-        return maximum;
-    }
 }
 
 public sealed record GarmentSeam(string Name, ImmutableArray<(int A, int B)> Pairs);
-public sealed record CompiledGarmentFittingGuide(string ConceptPlane, ClothHalfSpaceGuide3D Constraint, int ReleaseAfter);
 
 public sealed record GarmentCompilationResult(CompiledGarment? Garment, IReadOnlyList<GarmentDiagnostic> Diagnostics)
 {
@@ -62,11 +66,10 @@ public static class GarmentCompiler
     internal static CompiledGarment Compile(GarmentSource source)
     {
         _ = GarmentPatternInspection.Inspect(source);
-        var rest = new List<Vector3>();
+        var rest = new List<Vector2>();
         var initial = new List<Vector3>();
         var coordinates = new List<Vector2>();
         var indices = new List<int>();
-        var pins = new HashSet<int>();
         var panels = ImmutableArray.CreateBuilder<GarmentMeshPanel>();
         var seamSamples = GarmentSeamSampling.Plan(source);
         foreach (var panel in source.Panels)
@@ -80,7 +83,7 @@ public static class GarmentCompiler
             panels.Add(new(panel.Name, panel.Identity, offset, mesh.Points.Count, indices.Count, mesh.Indices.Count, edges));
             foreach (Vector2 point in mesh.Points)
             {
-                rest.Add(new(point.X, point.Y, 0));
+                rest.Add(point);
                 Vector3 placed = panel.Origin + panel.U * point.X + panel.V * point.Y;
                 if (panel.WrapRadius is { } radius)
                 {
@@ -99,17 +102,8 @@ public static class GarmentCompiler
                 coordinates.Add(new(Vector2.Dot(point, panel.Grain), Vector2.Dot(point, across)));
             }
             indices.AddRange(mesh.Indices.Select(index => index + offset));
-            foreach (string edge in panel.Pins)
-            {
-                if (!edges.TryGetValue(edge, out var boundary))
-                {
-                    GarmentAuthoring.Fail("garment-pin-edge-unknown", panel.Name + ".edges." + edge);
-                }
-                pins.UnionWith(boundary);
-            }
         }
         var compiledPanels = panels.ToImmutable();
-        var stitches = ImmutableArray.CreateBuilder<ClothStitch3D>();
         var usedEdges = new HashSet<string>(StringComparer.Ordinal);
         var seams = ImmutableArray.CreateBuilder<GarmentSeam>();
         foreach (var seam in source.Stitches)
@@ -126,43 +120,7 @@ public static class GarmentCompiler
             }
             seams.Add(new(seam.Name, a.Select((vertex, i) => (vertex, b[seam.Reversed ? b.Length - 1 - i : i]))
                 .Where(pair => pair.Item1 != pair.Item2).ToImmutableArray()));
-            float[] distancesA = Distances(a);
-            float[] distancesB = Distances(b);
-            float lengthA = distancesA[^1];
-            float lengthB = distancesB[^1];
-            // PatternInspection already validates the analytic cut lengths and authored ease.
-            // Different curved edges acquire different chord errors during meshing; those
-            // errors must not redefine the sewing pattern's physical ease allowance.
-            var samples = distancesA.Select(distance => distance / lengthA)
-                .Concat(distancesB.Select(distance => seam.Reversed ? 1 - distance / lengthB : distance / lengthB))
-                .Order().Aggregate(new List<float>(), (list, value) =>
-                {
-                    if (list.Count == 0 || value - list[^1] > 1e-5f)
-                    {
-                        list.Add(value);
-                    }
-                    return list;
-                });
-            for (int sample = 0; sample < samples.Count; sample++)
-            {
-                var weights = new SortedDictionary<int, float>();
-                Bind(a, distancesA, samples[sample], 1, weights);
-                Bind(b, distancesB, seam.Reversed ? 1 - samples[sample] : samples[sample], -1, weights);
-                var nonzero = weights.Where(entry => MathF.Abs(entry.Value) > 1e-7f).ToArray();
-                stitches.Add(new(seam.Name + "/" + sample, nonzero.Select(entry => entry.Key).ToImmutableArray(),
-                    nonzero.Select(entry => entry.Value).ToImmutableArray(), seam.Compliance));
-            }
         }
-        var definition = new ClothDefinition3D(source.Name, rest.ToImmutableArray(), coordinates.ToImmutableArray(), indices.ToImmutableArray())
-        {
-            InitialPositions = initial.ToImmutableArray(),
-            Stitches = stitches.ToImmutable(),
-            Pins = pins.Order().ToImmutableArray(),
-            Material = source.Fabric,
-        };
-        var guides = source.FittingGuides.Select(guide => new CompiledGarmentFittingGuide(guide.ConceptPlane,
-            new(guide.Name, guide.Edges.SelectMany(reference => Boundary(reference, false)).Distinct().Order().ToImmutableArray(),
-                guide.Normal, guide.Offset, guide.Compliance), guide.ReleaseAfter)).ToImmutableArray();
         var stays = ImmutableArray.CreateBuilder<ClothStay3D>();
         foreach (var stay in source.Stays)
         {
@@ -172,27 +130,29 @@ public static class GarmentCompiler
                 for (int i = 1; i < boundary.Length; i++)
                 {
                     stays.Add(new(boundary[i - 1], boundary[i],
-                        Vector3.Distance(rest[boundary[i - 1]], rest[boundary[i]]) * stay.Length, stay.Stiffness));
+                        Vector2.Distance(rest[boundary[i - 1]], rest[boundary[i]]) * stay.Length, stay.Stiffness));
                 }
             }
         }
-        var cloth = definition.Compile();
-        ClothState3D.ValidateStep(cloth, new(), new() { Guides = guides.Select(guide => guide.Constraint).ToImmutableArray() });
-        return new(source, cloth, compiledPanels) { FittingGuides = guides, Seams = seams.ToImmutable(), Stays = stays.ToImmutable() };
+        return new(source, new(rest.ToImmutableArray(), coordinates.ToImmutableArray(), initial.ToImmutableArray(), indices.ToImmutableArray()), compiledPanels)
+        {
+            Seams = seams.ToImmutable(),
+            Stays = stays.ToImmutable(),
+        };
 
         ImmutableArray<int> Boundary(string reference, bool seam = true)
         {
             int separator = reference.IndexOf(".edges.", StringComparison.Ordinal);
             if (separator < 1)
             {
-                GarmentAuthoring.Fail(seam ? "garment-stitch-reference" : "garment-fitting-reference", "Use panel.edges.namedSpan: " + reference);
+                GarmentAuthoring.Fail(seam ? "garment-stitch-reference" : "garment-stay-reference", "Use panel.edges.namedSpan: " + reference);
             }
             string panelName = reference[..separator];
             string edgeName = reference[(separator + 7)..];
             var panel = compiledPanels.SingleOrDefault(panel => panel.Name == panelName || panel.Identity == panelName);
             if (panel is null || !panel.Edges.ContainsKey(edgeName))
             {
-                GarmentAuthoring.Fail(seam ? "garment-stitch-edge-unknown" : "garment-fitting-edge-unknown", reference);
+                GarmentAuthoring.Fail(seam ? "garment-stitch-edge-unknown" : "garment-stay-edge-unknown", reference);
             }
             string canonical = panel!.Identity + ".edges." + edgeName;
             if (seam && !usedEdges.Add(canonical))
@@ -200,33 +160,6 @@ public static class GarmentCompiler
                 GarmentAuthoring.Fail("garment-stitch-edge-reused", canonical + " already has a seam.");
             }
             return panel.Edges[edgeName];
-        }
-        float[] Distances(ImmutableArray<int> boundary)
-        {
-            float[] distances = new float[boundary.Length];
-            for (int i = 1; i < boundary.Length; i++)
-            {
-                distances[i] = distances[i - 1] + Vector3.Distance(rest[boundary[i - 1]], rest[boundary[i]]);
-            }
-            return distances;
-        }
-    }
-
-    private static void Bind(ImmutableArray<int> boundary, float[] distances, float fraction, float sign, SortedDictionary<int, float> weights)
-    {
-        float target = Math.Clamp(fraction, 0, 1) * distances[^1];
-        int segment = 0;
-        while (segment + 2 < distances.Length && distances[segment + 1] < target)
-        {
-            segment++;
-        }
-        float t = Math.Clamp((target - distances[segment]) / (distances[segment + 1] - distances[segment]), 0, 1);
-        Add(boundary[segment], sign * (1 - t));
-        Add(boundary[segment + 1], sign * t);
-        void Add(int vertex, float weight)
-        {
-            weights.TryGetValue(vertex, out float existing);
-            weights[vertex] = existing + weight;
         }
     }
 }

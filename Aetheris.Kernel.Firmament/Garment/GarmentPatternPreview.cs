@@ -19,7 +19,7 @@ public static class GarmentPatternPreview
         svg.AppendLine($"<rect width=\"1600\" height=\"{height}\" fill=\"#f5f3ee\"/>");
         svg.AppendLine("<g font-family=\"sans-serif\" fill=\"#24344c\">");
         svg.AppendLine($"<text x=\"30\" y=\"38\" font-size=\"26\">{Escape(source.Name)} — resolved material patterns (mm)</text>");
-        svg.AppendLine("<text x=\"30\" y=\"68\" font-size=\"15\">Matching seam colors · blue open boundaries · green supports · arrows indicate seam correspondence</text>");
+        svg.AppendLine("<text x=\"30\" y=\"68\" font-size=\"15\">Matching seam colors · blue open boundaries · green tapes · arrows indicate seam correspondence</text>");
         svg.AppendLine("<text x=\"30\" y=\"92\" font-size=\"15\">Analytic profiles before meshing. Cut boundary; no seam allowance added.</text>");
         for (int ordinal = 0; ordinal < source.Panels.Length; ordinal++)
         {
@@ -43,8 +43,8 @@ public static class GarmentPatternPreview
                     .Where(boundary => boundary.Segments.Any(child => child.Name == segment.Name))
                     .Select(boundary => boundary.Name).ToArray();
                 int seamIndex = FindSeam(seams, panel, boundaryNames);
-                bool pinned = panel.Pins.Any(boundaryNames.Contains);
-                string color = BoundaryColor(seamIndex, pinned);
+                bool taped = boundaryNames.Any(name => Taped(source, panel, name));
+                string color = BoundaryColor(seamIndex, taped);
                 svg.AppendLine($"<path data-boundary=\"{Escape(segment.Name)}\" d=\"{Path(segment.Geometry)}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"2\" vector-effect=\"non-scaling-stroke\"/>");
             }
             double cx = (minX + maxX) / 2;
@@ -60,7 +60,7 @@ public static class GarmentPatternPreview
                 bool unnamedChild = (panel.Profile.BoundaryEdits ?? []).Any(edit => edit.Descendants.Contains(boundary.Name)
                     && boundary.Name.StartsWith(edit.Name + "_Span", StringComparison.Ordinal));
                 bool unselectedGroup = (panel.Profile.BoundaryEdits ?? []).Any(edit => edit.Name == boundary.Name)
-                    && FindSeam(seams, panel, [boundary.Name]) < 0 && !panel.Pins.Contains(boundary.Name)
+                    && FindSeam(seams, panel, [boundary.Name]) < 0 && !Taped(source, panel, boundary.Name)
                     && !(panel.Profile.BoundaryEdits ?? []).Any(edit => edit.Name == boundary.Name
                         && edit.Descendants.All(name => name.StartsWith(edit.Name + "_Span", StringComparison.Ordinal)));
                 if (unnamedChild || unselectedGroup)
@@ -68,9 +68,9 @@ public static class GarmentPatternPreview
                     continue;
                 }
                 int seamIndex = FindSeam(seams, panel, [boundary.Name]);
-                bool pinned = panel.Pins.Contains(boundary.Name);
-                string color = BoundaryColor(seamIndex, pinned);
-                string correspondence = pinned ? "support" : "open";
+                bool taped = Taped(source, panel, boundary.Name);
+                string color = BoundaryColor(seamIndex, taped);
+                string correspondence = taped ? "taped" : "open";
                 if (seamIndex >= 0)
                 {
                     string direction = seams[seamIndex].Reversed ? " ↔ reversed" : " → same";
@@ -83,6 +83,11 @@ public static class GarmentPatternPreview
         }
         svg.AppendLine("</g></svg>");
         return svg.ToString();
+    }
+
+    private static bool Taped(GarmentSource source, GarmentPanel panel, string edge)
+    {
+        return source.Stays.Any(stay => stay.Edges.Contains(panel.Identity + ".edges." + edge) || stay.Edges.Contains(panel.Name + ".edges." + edge));
     }
 
     private static int FindSeam(IReadOnlyList<GarmentPatternSeam> seams, GarmentPanel panel, string[] names)
@@ -102,9 +107,9 @@ public static class GarmentPatternPreview
         return -1;
     }
 
-    private static string BoundaryColor(int seamIndex, bool pinned)
+    private static string BoundaryColor(int seamIndex, bool taped)
     {
-        if (pinned)
+        if (taped)
         {
             return "#16835b";
         }

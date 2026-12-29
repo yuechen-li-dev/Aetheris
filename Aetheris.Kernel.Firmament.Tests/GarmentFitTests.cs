@@ -53,7 +53,7 @@ public sealed class GarmentFitTests
         Assert.Equal(0, fit.Report.SkinThroughMm);
         Assert.InRange(WaistHeight(fit), .97f, 1.08f);
         // One sheet: every seam vertex exists once.
-        Assert.Equal(fit.Garment.Cloth.Definition.Positions.Length - fit.Garment.Seams.Sum(seam => seam.Pairs.Length), fit.Mesh.VertexCount);
+        Assert.Equal(fit.Garment.Cut.Positions.Length - fit.Garment.Seams.Sum(seam => seam.Pairs.Length), fit.Mesh.VertexCount);
     }
 
     [Fact]
@@ -105,7 +105,7 @@ public sealed class GarmentFitTests
     {
         var compiled = GarmentCompiler.Compile(source);
         Assert.True(compiled.IsSuccess, string.Join("; ", compiled.Diagnostics));
-        return GarmentFitting.Fit(compiled.Garment!, Surface(), compiled.Garment!.Source.Cloth, settings);
+        return GarmentFitting.Fit(compiled.Garment!, Surface(), settings);
     }
 
     private static float WaistHeight(GarmentFit fit)

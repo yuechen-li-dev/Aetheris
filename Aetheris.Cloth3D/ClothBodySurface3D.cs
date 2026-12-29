@@ -15,13 +15,6 @@ public interface IClothBodySurface3D
     ClothBodySample3D Query(Vector3 position);
 }
 
-/// <summary>Externally authored motion sampled at an explicit absolute time.
-/// Replay requires the same BodyTimeSeconds input alongside the cloth snapshot.</summary>
-public interface IClothKinematicBodySurface3D : IClothBodySurface3D
-{
-    void Sample(double seconds);
-}
-
 /// <summary>Topology-owned pose snapshot with a nearest-triangle BVH. Refit is an explicit,
 /// externally synchronized operation between solver substeps. Outward triangle winding
 /// is a caller contract. This is a discrete oriented surface query, not a watertight SDF or CCD.</summary>
@@ -45,7 +38,7 @@ public sealed class ClothTriangleBody3D : IClothBodySurface3D
         }
         foreach (var position in positions)
         {
-            ClothValidation3D.Finite(position);
+            Finite(position);
         }
         this.positions = positions.ToArray();
         this.indices = indices.ToArray();
@@ -85,7 +78,7 @@ public sealed class ClothTriangleBody3D : IClothBodySurface3D
         var updatedNormals = new Vector3[positions.Length];
         foreach (var position in updatedPositions)
         {
-            ClothValidation3D.Finite(position);
+            Finite(position);
         }
         for (int face = 0; face < indices.Length; face += 3)
         {
@@ -140,7 +133,7 @@ public sealed class ClothTriangleBody3D : IClothBodySurface3D
 
     public ClothBodySample3D Query(Vector3 position)
     {
-        ClothValidation3D.Finite(position);
+        Finite(position);
         float bestDistance = float.PositiveInfinity;
         int bestTriangle = -1;
         TriangleProximity3D closest = default;
@@ -208,6 +201,14 @@ public sealed class ClothTriangleBody3D : IClothBodySurface3D
                 Visit(node.Right);
                 Visit(node.Left);
             }
+        }
+    }
+
+    private static void Finite(Vector3 value)
+    {
+        if (!float.IsFinite(value.X) || !float.IsFinite(value.Y) || !float.IsFinite(value.Z))
+        {
+            throw new ArgumentException("Nonfinite cloth vector.");
         }
     }
 

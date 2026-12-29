@@ -42,14 +42,7 @@ public static class GarmentPatternInspection
             {
                 GarmentAuthoring.Fail("garment-profile-holes-unsupported", panel.Identity);
             }
-            var boundaries = Boundaries(panel);
-            foreach (var pin in panel.Pins)
-            {
-                if (!boundaries.ContainsKey(pin))
-                {
-                    GarmentAuthoring.Fail("garment-pin-edge-unknown", panel.Identity + ".edges." + pin);
-                }
-            }
+            _ = Boundaries(panel);
         }
         foreach (var seam in source.Stitches)
         {

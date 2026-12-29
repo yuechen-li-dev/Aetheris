@@ -22,9 +22,9 @@ dotnet Aetheris.CLI/bin/Release/net10.0/aetheris.dll garment import-garmentcode 
   fixtures/Canonical/Garment/GarmentCode/dress.json `
   --out-dir artifacts/local/garment/imported-dress --json
 
-dotnet Aetheris.CLI/bin/Release/net10.0/aetheris.dll garment build `
+dotnet Aetheris.CLI/bin/Release/net10.0/aetheris.dll garment inspect `
   artifacts/local/garment/imported-dress/garment.firmament `
-  --out-dir artifacts/local/garment/imported-dress/build --json
+  --json
 ```
 
 Import emits `garment.firmament`, the retained `specification.json`, an analytic
@@ -88,69 +88,5 @@ Pattern-only Python dependencies used in the isolated research venv:
 `numpy<2`, `pyyaml`, `scipy`, `svgwrite`, `svgpathtools`, `psutil`, `matplotlib`,
 `CairoSVG`. The venv and checkout remain under `artifacts/local/garment/research/`.
 
-For a matching **external** unrigged reference mesh, the shared
-`GarmentDraping.SettleOnSurface` API runs the same sewing/settling/replay path
-using `IClothBodySurface3D`, without inventing skeletons or skin weights.
-It rejects named figure/pose bindings and measured fits; those must use their
-actual humanoid binding. The bounded research harness accepts upstream Y-up,
-metre, triangle-only OBJ input:
-
-```powershell
-dotnet run --file scripts/qualify-garmentcode-reference.cs -c Release -- `
-  artifacts/local/garment/imported-dress/garment.firmament `
-  <external-checkout>/assets/bodies/mean_all.obj `
-  artifacts/local/garment/reference-body
-```
-
-The harness retains body/specification hashes, actual solver metrics, replay,
-contact/stretch outliers and OBJ artifacts. A failure returns code 2. These are
-discrete one-way CPU contact experiments without friction, CCD or self-contact;
-they do not qualify animation or production cloth. Body meshes and the separate
-GarmentCodeData dataset are not included or relicensed by this source adoption.
-
-## Current experiment results
-
-Follow-up: [garment draping research](draping-research.md) audits the
-retained mesh and strain distribution, compares primary research, and defines
-the next controlled experiments. It does not relax these qualification gates.
-The [mesh and settling implementation](meshing-settling-experiment.md)
-records the new mesh, residual histories and solver split experiment separately
-from these historical controls. The dress still fails qualification.
-
-The real upstream shirt and dress patterns match their independently generated
-curve oracles (five samples and length per edge, 0.00001mm tolerance), then build
-through the normal CLI mesher. A 100mm native hem extension keeps collar and
-armhole geometry unchanged; zero reproduces the reference compiled cloth.
-
-The first drape controls use the same 60mm mesh request, cotton defaults,
-30 sewing ticks and 30 gravity ticks. Blender renders only the retained solver
-OBJ output. These controls **fail** the existing 15% peak strain budget:
-
-| Control | Peak stretch | Maximum seam gap | Maximum surface penetration | Replay |
-|---|---:|---:|---:|---|
-| Original upstream sizing/arrangement on Anatolia | 42.35% | 3.51mm | <0.001mm | Exact |
-| Original cut on matching upstream `mean_all` reference body | 85.62% | 11.30mm | <0.001mm | Exact |
-| Matching reference body, arrangement raised 100mm, cut unchanged | 154.72% | 4.20mm | 1.49mm | Exact |
-| Anatolia, same raised arrangement and unchanged cut | 50.82% | 1.28mm | <0.001mm | Exact |
-
-The unraised dress slips below the shoulders on both bodies. Raising arrangement
-improves seam closure but worsens peak strain, so an arrangement offset alone is
-not a qualified fix. The raised control's largest outlier is a 1.48mm rest link
-near the front neckline, despite the 60mm mesh request. This isolates mesh quality
-and sewing/body-contact convergence as the next investigation; it does not prove
-that short links alone caused the failure. Neither changing the reference cut
-nor relaxing the acceptance budget is justified by these results.
-
-Retained evidence: `artifacts/local/garment/garmentcode-dress/` contains imports,
-sources, `antonia-reference-sizing/`, `reference-body/`, `raised-reference-body/`
-and their metric/outlier reports. The upstream simulator was not run. No
-production garment fit, animation or new-body automatic measurement mapping is
-claimed by these pattern/interchange controls.
-
-The raised arrangement stays on the shoulders in the reference-body render;
-its improved silhouette does not override the failed strain check. The same
-arrangement is retained as `anatolia-raised.firmament` and `anatolia-raised/`,
-with an unchanged flat cut and no hidden supports. Both still need solver/mesh
-convergence work. Both Release solution builds passed; the full Aetheris suite
-passed 4,479 tests, and the Aurelian consumer suite passed 1,217 with its installed
-Naga selected through `AURELIAN_NAGA`.
+An imported pattern has no `Drape` yet. Add one with a figure and poses, then run `aetheris garment fit`; see
+[fitting a garment](fit.md). The panels keep their upstream placement, which was made for another body.

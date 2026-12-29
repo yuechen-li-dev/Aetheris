@@ -9,7 +9,7 @@ namespace Aetheris.CLI;
 
 internal static class GarmentCommand
 {
-    internal const string Usage = "aetheris garment <pose|preview|inspect|build|drape> <garment.firmament> [--body gameplay-body.json] [--figure Anatolia] [--pose namedPose] [--ticks 1..600] [--substeps 1..64] [--iterations 1..64] [--until-settled] [--out-dir directory] [--json]\naetheris garment fit <garment.firmament> --body gameplay-body.json [--figure Anatolia] [--settle seconds] [--out-dir directory] [--json]\naetheris garment import-garmentcode <specification.json> [--out-dir directory] [--json]";
+    internal const string Usage = "aetheris garment fit <garment.firmament> --body gameplay-body.json [--figure Anatolia] [--settle seconds] [--out-dir directory] [--json]\naetheris garment <pose|preview|inspect> <garment.firmament> [--body gameplay-body.json] [--figure Anatolia] [--pose namedPose] [--out-dir directory] [--json]\naetheris garment import-garmentcode <specification.json> [--out-dir directory] [--json]";
 
     /// <summary>Sew a garment on a body and draw it: sheet.png shows the result, film.png shows how it got there.</summary>
     private static int Fit(string[] args, TextWriter stdout, TextWriter stderr)
@@ -45,10 +45,10 @@ internal static class GarmentCommand
             return 1;
         }
         var watch = Stopwatch.StartNew();
-        var fit = GarmentFitting.Fit(compiled.Garment!, body, compiled.Garment!.Source.Cloth, settings,
+        var fit = GarmentFitting.Fit(compiled.Garment!, body, settings,
             message => stderr.WriteLine(FormattableString.Invariant($"garment fit {watch.Elapsed.TotalSeconds,6:0.0}s {message}")));
         output ??= Path.GetFullPath(Path.Combine("artifacts", "local", "garment", Path.GetFileNameWithoutExtension(input), "fit"));
-        string[] files = ["sheet.png", "film.png", "garment.obj", "body.obj", "fit.json"];
+        string[] files = ["sheet.png", "film.png", "garment.obj", "garment.usda", "body.obj", "fit.json"];
         if (files.Any(name => Path.Combine(output, name).Equals(input, StringComparison.OrdinalIgnoreCase)
             || Path.Combine(output, name).Equals(bodyPath, StringComparison.OrdinalIgnoreCase)))
         {
@@ -56,9 +56,10 @@ internal static class GarmentCommand
         }
         Directory.CreateDirectory(output);
         var skin = GarmentSheet.Body(body, fit.BodyPositions);
-        File.WriteAllBytes(Path.Combine(output, "sheet.png"), GarmentSheet.Png(fit, skin, GarmentDraping.BodySurface(body, fit.BodyPositions)));
+        File.WriteAllBytes(Path.Combine(output, "sheet.png"), GarmentSheet.Png(fit, skin, GarmentFitting.BodySurface(body, fit.BodyPositions)));
         File.WriteAllBytes(Path.Combine(output, "film.png"), GarmentSheet.FilmStrip(fit, skin));
         File.WriteAllText(Path.Combine(output, "garment.obj"), GarmentExport.Obj(fit));
+        File.WriteAllText(Path.Combine(output, "garment.usda"), GarmentExport.Usd(fit));
         File.WriteAllText(Path.Combine(output, "body.obj"), GarmentExport.BodyObj(body, fit.BodyPositions));
         string report = JsonSerializer.Serialize(new
         {
@@ -99,7 +100,7 @@ internal static class GarmentCommand
             {
                 return Fit(args, stdout, stderr);
             }
-            if (args.Length < 2 || args[0] is not ("pose" or "preview" or "inspect" or "build" or "drape")) throw new ArgumentException(Usage);
+            if (args.Length < 2 || args[0] is not ("pose" or "preview" or "inspect")) throw new ArgumentException(Usage);
             string operation = args[0];
             string input = Path.GetFullPath(args[1]);
             bool json = false;
@@ -107,9 +108,6 @@ internal static class GarmentCommand
             string? outputDirectory = null;
             string figureName = "Anatolia";
             string? poseName = null;
-            int ticks = 60;
-            var drapeSettings = new GarmentDrapeSettings();
-            bool drapeOptions = false;
             for (int i = 2; i < args.Length; i++)
             {
                 switch (args[i])
@@ -119,28 +117,13 @@ internal static class GarmentCommand
                     case "--figure" when i + 1 < args.Length: figureName = args[++i]; break;
                     case "--pose" when i + 1 < args.Length: poseName = args[++i]; break;
                     case "--out-dir" when i + 1 < args.Length: outputDirectory = Path.GetFullPath(args[++i]); break;
-                    case "--ticks" when i + 1 < args.Length && int.TryParse(args[++i], out ticks) && ticks is >= 1 and <= 600: break;
-                    case "--substeps" when i + 1 < args.Length && int.TryParse(args[++i], out int substeps) && substeps is >= 1 and <= 64:
-                        drapeSettings = drapeSettings with { Substeps = substeps };
-                        drapeOptions = true;
-                        break;
-                    case "--iterations" when i + 1 < args.Length && int.TryParse(args[++i], out int iterations) && iterations is >= 1 and <= 64:
-                        drapeSettings = drapeSettings with { Iterations = iterations };
-                        drapeOptions = true;
-                        break;
-                    case "--until-settled":
-                        drapeSettings = drapeSettings with { StopWhenSettled = true };
-                        drapeOptions = true;
-                        break;
                     default: throw new ArgumentException("Unknown or incomplete garment option: " + args[i]);
                 }
             }
-            if (operation != "drape" && ticks != 60) throw new ArgumentException("--ticks belongs to garment drape.");
-            if (operation != "drape" && drapeOptions) throw new ArgumentException("Solver and settling options belong to garment drape.");
             if (operation == "inspect" && outputDirectory is not null) throw new ArgumentException("inspect does not write output.");
             if (operation != "pose" && poseName is not null)
             {
-                throw new ArgumentException("--pose belongs to garment pose; drape selects its pose in Firmament.");
+                throw new ArgumentException("--pose belongs to garment pose; fit takes its poses from the Drape in the source.");
             }
             var watch = Stopwatch.StartNew();
             string source = File.ReadAllText(input);
@@ -225,133 +208,32 @@ internal static class GarmentCommand
                 return 1;
             }
             var garment = compiled.Garment!;
-            GarmentDrapeResult? drape = null;
-            if (operation == "drape")
-            {
-                if (bodyPath is null) throw new ArgumentException("garment-body-required: Bind the declared figure with --body gameplay-body.json.");
-                drape = GarmentDraping.Settle(garment, body!, ticks, progress => stderr.WriteLine(
-                    FormattableString.Invariant($"garment {progress.Phase}: {progress.Completed}/{progress.Total} ({progress.ElapsedSeconds:F1}s)")), drapeSettings);
-            }
-            if (operation != "inspect")
-            {
-                outputDirectory ??= Path.GetFullPath(Path.Combine("artifacts", "local", "garment", Path.GetFileNameWithoutExtension(input)));
-                string[] names = ["garment.json", "garment.obj", "garment.usda", "patterns.svg", "body.obj", "evidence.json",
-                    "guided-garment.obj", "guided-body.obj",
-                    "fitting-garment.obj", "fitting-body.obj", "midway-garment.obj", "midway-body.obj", "wearing-garment.obj", "wearing-body.obj"];
-                if (names.Select(name => Path.Combine(outputDirectory, name)).Any(path => path.Equals(input, StringComparison.OrdinalIgnoreCase)
-                    || path.Equals(bodyPath, StringComparison.OrdinalIgnoreCase)))
-                {
-                    throw new ArgumentException("Garment output must not replace an input artifact.");
-                }
-                Directory.CreateDirectory(outputDirectory);
-                Write("garment.json", GarmentExport.Artifact(garment, drape?.Snapshot));
-                Write("garment.obj", GarmentExport.Obj(garment, drape?.Snapshot));
-                Write("garment.usda", GarmentExport.Usd(garment, drape?.Snapshot));
-                Write("patterns.svg", GarmentExport.PatternsSvg(garment));
-                foreach (var checkpoint in drape?.FittingCheckpoints ?? [])
-                {
-                    Write(checkpoint.Name + "-garment.obj", GarmentExport.Obj(garment, checkpoint.Snapshot));
-                }
-                if (body is not null)
-                {
-                    var positions = drape?.BodyPositions;
-                    if (positions is null && garment.Source.Pose is not null && garment.Source.Pose != "Rest")
-                    {
-                        var recipe = garment.Source.Posing!.Resolve(garment.Source.Pose, garment.Source.Figure!);
-                        positions = body.EvaluatePositions(HumanoidPoseAuthoring.Solve(recipe, body));
-                    }
-                    Write("body.obj", GarmentExport.BodyObj(body, positions));
-                    foreach (var frame in drape?.Frames ?? [])
-                    {
-                        Write(frame.Name + "-garment.obj", GarmentExport.Obj(garment, frame.Snapshot));
-                        Write(frame.Name + "-body.obj", GarmentExport.BodyObj(body, frame.BodyPositions));
-                    }
-                    foreach (var checkpoint in drape?.FittingCheckpoints ?? [])
-                    {
-                        Write(checkpoint.Name + "-body.obj", GarmentExport.BodyObj(body, checkpoint.BodyPositions));
-                    }
-                }
-            }
-            bool qualified = drape is null || (drape.ReplayExact && drape.TransitionReplayExact
-                && drape.GuidesReleased
-                && GarmentDrapeLimits.Accept(drape.Metrics, drape.MaximumSeamGap)
-                && drape.Frames.All(frame => frame.BodyEvidence.IsAdmissible
-                    && GarmentDrapeLimits.Accept(frame.Metrics, frame.MaximumSeamGap)));
             var report = new
             {
-                success = qualified,
+                success = true,
                 domain = "Garment",
                 name = garment.Source.Name,
                 garment.Source.SourceHash,
-                garment.Cloth.ContentKey,
+                garment.Cut.ContentKey,
                 units = "m",
                 upAxis = "Z",
-                vertices = garment.Cloth.Definition.Positions.Length,
-                triangles = garment.Cloth.Definition.Indices.Length / 3,
+                vertices = garment.Cut.Positions.Length,
+                triangles = garment.Cut.Indices.Length / 3,
                 meshQuality = GarmentMeshInspection.Measure(garment),
-                pins = garment.Cloth.Definition.Pins.Length,
-                seamConstraints = garment.Cloth.Definition.Stitches.Length,
+                fabric = garment.Source.Fabric,
                 panels = garment.Panels.Select(panel => new { panel.Identity, panel.VertexCount, edges = panel.Edges.Keys }),
+                seams = GarmentPatternInspection.Inspect(garment.Source),
+                stays = garment.Source.Stays,
                 features = garment.Source.Features,
                 figureFits = garment.Source.FigureFits,
-                fittingGuides = garment.FittingGuides.Select(guide => new
-                {
-                    guide.ConceptPlane,
-                    guide.ReleaseAfter,
-                    guide.Constraint.Id,
-                    guide.Constraint.Vertices,
-                    normal = new[] { guide.Constraint.Normal.X, guide.Constraint.Normal.Y, guide.Constraint.Normal.Z },
-                    guide.Constraint.Offset,
-                    guide.Constraint.Compliance,
-                }),
                 posing = garment.Source.Posing,
                 transition = garment.Source.Transition,
                 patterns = garment.Source.Patterns,
-                drape = drape is null ? null : new
-                {
-                    settleTicks = ticks,
-                    sewingTicks = 30,
-                    drape.CompletedSettlingTicks,
-                    drape.StopReason,
-                    drape.Settings,
-                    drape.Samples,
-                    drape.GuidesReleased,
-                    fittingCheckpoints = drape.FittingCheckpoints.Select(checkpoint => new { checkpoint.Name, checkpoint.Snapshot.Tick }),
-                    snapshotTick = drape.Snapshot.Tick,
-                    bodyArtifactHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(bodyPath!))),
-                    drape.BodyId,
-                    drape.BodyTopology,
-                    drape.InitialSeamGap,
-                    drape.MaximumSeamGap,
-                    drape.Metrics,
-                    drape.ReplayExact,
-                    drape.TransitionReplayExact,
-                    drape.MaximumBodySubstepTravel,
-                    frames = drape.Frames.Select(frame => new
-                    {
-                        frame.Name,
-                        frame.MotionSeconds,
-                        tick = frame.Snapshot.Tick,
-                        frame.Metrics,
-                        frame.MaximumSeamGap,
-                        frame.StretchOutliers,
-                        frame.BodyEvidence,
-                        frame.Joints,
-                    }),
-                    drape.ContactOutliers,
-                    drape.SurfaceContactOutliers,
-                    drape.StretchOutliers,
-                    qualification = qualified ? "passed" : "failed; inspect the retained geometry and metrics",
-                    limits = new[] { "Authored one-way body poses", "Explicit authored supports", "Discrete oriented body contact", "No CCD, friction or garment self-contact", "CPU body-contact backend", "Checkpoint qualification does not certify every intermediate surface" },
-                },
-                outputDirectory,
                 elapsedMilliseconds = watch.Elapsed.TotalMilliseconds,
             };
             string evidence = JsonSerializer.Serialize(report, CliRunner.JsonOptions);
-            if (outputDirectory is not null) Write("evidence.json", evidence);
-            stdout.WriteLine(json ? evidence : $"Garment {garment.Source.Name}: {report.vertices} vertices, {report.triangles} triangles, {report.seamConstraints} seam constraints; "
-                + (qualified ? "passed" : "drape qualification failed") + (outputDirectory is null ? "." : "; artifacts: " + outputDirectory));
-            return qualified ? 0 : 2;
+            stdout.WriteLine(json ? evidence : $"Garment {report.name}: {report.vertices} vertices, {report.triangles} triangles, {garment.Seams.Length} seams.");
+            return 0;
 
             void Write(string name, string text) => File.WriteAllText(Path.Combine(outputDirectory!, name), text, new UTF8Encoding(false));
         }

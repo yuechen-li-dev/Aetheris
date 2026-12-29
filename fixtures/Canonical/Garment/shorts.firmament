@@ -1,8 +1,12 @@
 schema Garment
 
+// Loose shorts with an elastic waist.
+Pose fitting { figure: Anatolia; from: TPose; }
+Pose wearing { figure: Anatolia; from: APose; }
+PoseTransition lowerArms { from: fitting; to: wearing; duration: 1.2s; easing: SmoothStep; }
 // Four cut panels; center-rise seams connect the two leg assemblies.
-Feature ShortsPanel(length: Length = 400mm) -> Profile {
-  let crotchHeight: Length = length - 290mm;
+Feature ShortsPanel(length: Length = 440mm) -> Profile {
+  let crotchHeight: Length = length - 345mm;
   let hipHeight: Length = length - 50mm;
   Point2 hemInner { position: [-125mm, 0mm] }
   Point2 hemOuter { position: [175mm, 0mm] }
@@ -32,55 +36,35 @@ Plane center { origin: [0mm, 0mm, 0mm]; normal: [1, 0, 0]; up: [0, 0, 1] }
 Mirrored Profile backCut from frontCut { across: center }
 
 Garment BasicShorts {
-  meshSize: 60mm;
-  Fabric cotton { thickness: 2mm; arealDensity: 0.2; }
+  meshSize: 20mm;
+  Fabric cloth { kind: Linen; }
   Panel rightFront {
     profile: frontCut;
-    origin: [90mm, -40mm, 700mm];
+    origin: [180mm, 150mm, 730mm];
     u: [1, 0, 0];
     v: [0, 0, 1];
-    wrapRadius: 110mm;
-    wrapTopRadius: 195mm;
-    wrapTopOrigin: [0mm, -35mm, 1100mm];
-    wrapTopAngle: 45deg;
     grain: [0, 1];
-    pin: [waist];
   }
   Panel rightBack {
     profile: backCut;
-    origin: [90mm, -40mm, 700mm];
+    origin: [180mm, -210mm, 730mm];
     u: [-1, 0, 0];
     v: [0, 0, 1];
-    wrapRadius: 110mm;
-    wrapTopRadius: 195mm;
-    wrapTopOrigin: [0mm, -35mm, 1100mm];
-    wrapTopAngle: -45deg;
     grain: [0, 1];
-    pin: [waist];
   }
   Panel leftFront {
     profile: backCut;
-    origin: [-90mm, -40mm, 700mm];
+    origin: [-180mm, 150mm, 730mm];
     u: [1, 0, 0];
     v: [0, 0, 1];
-    wrapRadius: 110mm;
-    wrapTopRadius: 195mm;
-    wrapTopOrigin: [0mm, -35mm, 1100mm];
-    wrapTopAngle: -45deg;
     grain: [0, 1];
-    pin: [waist];
   }
   Panel leftBack {
     profile: frontCut;
-    origin: [-90mm, -40mm, 700mm];
+    origin: [-180mm, -210mm, 730mm];
     u: [-1, 0, 0];
     v: [0, 0, 1];
-    wrapRadius: 110mm;
-    wrapTopRadius: 195mm;
-    wrapTopOrigin: [0mm, -35mm, 1100mm];
-    wrapTopAngle: 45deg;
     grain: [0, 1];
-    pin: [waist];
   }
   Interface<Stitch> rightOuterLeg {
     a: rightFront.edges.outerLeg;
@@ -122,5 +106,6 @@ Garment BasicShorts {
     b: leftBack.edges.rise;
     orientation: Reversed;
   }
-  Drape { figure: Anatolia; pose: Rest; }
+  Stay waist { edges: [rightFront.edges.waist, rightBack.edges.waist, leftFront.edges.waist, leftBack.edges.waist]; length: 0.62; }
+  Drape { figure: Anatolia; pose: fitting; transition: lowerArms; clearance: 3mm; }
 }

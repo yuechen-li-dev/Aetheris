@@ -122,15 +122,8 @@ Feature right_ftorsoPattern(hemDrop: Length = 0mm) -> Profile {
 }
 Feature right_ftorsoCut = right_ftorsoPattern();
 Garment ImportedGarment {
-  meshSize: 60mm;
-  // Aetheris cotton defaults; upstream JSON does not specify fabric physics.
-  Fabric cotton {
-    thickness: 2mm;
-    arealDensity: 0.2;
-    warpCompliance: 0.00000001;
-    weftCompliance: 0.00000001;
-    diagonalCompliance: 0.00000004;
-  }
+  meshSize: 20mm;
+  Fabric cloth { kind: Cotton; }  // The specification does not name a fabric.
   Panel left_btorso {
     profile: left_btorsoCut;
     origin: [0mm, -250mm, 545.535950181744mm];

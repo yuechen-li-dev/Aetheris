@@ -25,18 +25,11 @@ body is promoted to production. The Antonia body is a development base.
 
 ## Garments and cloth
 
-Panels, stitch interfaces and draping on a body. The cloth solver, fitting and
-pattern import run end to end, but no garment passes the strain gates yet.
+Flat patterns, seams and a solver that sews them on a body. A T-shirt, a T-shirt dress and two skirts fit the Anatolia body.
 
-- [Garment authoring foundation](garments/garments.md) — start here
+- [Fitting a garment](garments/fit.md) — start here
+- [Writing garment patterns](garments/garments.md)
 - [Starting from GarmentCode sewing patterns](garments/garmentcode.md)
-- [Temporary fitting from Concept geometry](garments/temporary-fitting.md)
-- Experiments: [quad surfaces](garments/surface-experiment.md),
-  [body-fitted splines](garments/spline-experiment.md),
-  [meshing and settling](garments/meshing-settling-experiment.md),
-  [armholes](garments/armhole-experiment.md),
-  [fit and resolution](garments/fit-resolution-experiment.md)
-- [Draping research plan](garments/draping-research.md)
 
 ## Exterior reconstruction
 

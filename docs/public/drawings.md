@@ -74,7 +74,9 @@ centers from the finished edges. A hatched cut across the pocket gives the
 depth below the deck. On sheet 2 the H labels identify individual axes in
 the basic coordinate table. Apply the position control for each group.
 Read both mounting diameters and the seat depth on the enlarged axial cut.
-The boss outside diameter and the through bore are separate callouts.
+Follow the radial arrows on the plan view. The outer hub, the through
+bore and a representative counterbore each have their own arrow. If the
+pattern changes, the seat arrow follows an actual hole in the revised part.
 
 The source specifies a 45 degree break without an angular tolerance. The
 default sheets mark that angle nominal and flag the missing requirement.
@@ -334,7 +336,7 @@ The same PMI becomes a 3D model with callouts:
 aetheris mesh nist_ctc_01_asme1_ap242-e1.stp --format glb --output artifacts/local/mesh/ctc01.glb --json
 ```
 
-The GLB holds the part in millimetres and one callout per requirement, regenerated
+The GLB holds the part in millimetres and one semantic record per requirement, regenerated
 from the semantic records: feature control frames, datum symbols, sizes with their
 limits, angles in degrees, and the parameters above. The file's own presentation
 glyphs are not reused. A requirement on several faces, or on a cone, torus or
@@ -345,6 +347,14 @@ callout on all of them; one size on holes of different diameters rejects with
 `NOT LOCATED ON PART`. On a crowded part a callout slides sideways along its face
 before reaching further out; one with no free place rejects with
 `pmi-display-layout-no-space`.
+
+In plan, read the baseline dimensions from the datum edges. A boxed
+coordinate is basic. A repeated value such as `3X 45 ±0.2` covers three
+distinct centers at that distance from the same edge. They share a label
+only when the limits and visibility group agree. Each center retains its
+own mark, face references and inspection identity. The layout checks the
+plan and two front oblique views. Rotate toward the annotation plane or
+isolate a bundle if another angle puts text edge-on or behind other ink.
 
 ## Authored drawings and formats
 

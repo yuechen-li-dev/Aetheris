@@ -216,7 +216,10 @@ public static class PmiDisplayProjection
         }
 
         // 2. Group records that describe the same feature into one callout (size above its frames).
-        var layout = new Layout(height, minX, maxX, minY, maxY, minZ, maxZ);
+        var planWalls = patches.Values.Where(p => body.GetFaceSurface(p.FaceId).Cylinder is { } c
+            && Math.Abs(c.Axis.ToVector().Z) > 1 - 1e-7).Select(p => body.GetFaceSurface(p.FaceId).Cylinder!.Value)
+            .DistinctBy(CylinderKey).ToArray();
+        var layout = new Layout(height, minX, maxX, minY, maxY, minZ, maxZ, planWalls);
         var output = new Dictionary<int, PmiDisplayAnnotation>();
         var groups = specs.GroupBy(s => (Group(s.Item), string.Join(",", s.Item.GeometricFaceEntityIds.Order()))).Select(g => g.ToArray()).ToArray();
         var datumFaces = specs.Where(s => s.Item.Kind == "Datum" && s.Feature is PlanarFeature)
@@ -283,7 +286,22 @@ public static class PmiDisplayProjection
             var point = new Point3D((feature.Min(p => p.X) + feature.Max(p => p.X)) / 2, (feature.Min(p => p.Y) + feature.Max(p => p.Y)) / 2, feature.Max(p => p.Z));
             locations.Add((item.EntityId, n, datumOffset, point, words.Contains("basic"), Limits(item)));
         }
-        var basics = BasicDimensions(specs, datumFaces, locations, layout);
+        // A repeated location can share ink only within one visibility group.
+        // Keep each inspection identity, face list and axis marker independent.
+        var locationItems = projected.ToDictionary(i => i.EntityId);
+        var owners = new Dictionary<int, int>();
+        foreach (var group in locations.GroupBy(l =>
+        {
+            var item = locationItems[l.Owner];
+            return (Group(item), l.Normal, l.DatumOffset, l.Boxed, item.Value, item.TolerancePlus,
+                item.ToleranceMinus, Coordinate: (l.Point - Point3D.Origin).Dot(l.Normal));
+        }))
+        {
+            var distinct = group.Select(l => (l.Point.X, l.Point.Y)).Distinct().Count() == group.Count();
+            var nearest = group.MinBy(l => Math.Abs(l.Normal.X) > .5 ? l.Point.Y : l.Point.X);
+            foreach (var l in group) owners[l.Owner] = distinct ? nearest.Owner : l.Owner;
+        }
+        var basics = BasicDimensions(specs, datumFaces, locations, layout, owners);
         var dimensionPlane = new PmiPlane(new Point3D(0, 0, layout.DimensionLevel), new Vector3D(1, 0, 0), new Vector3D(0, 1, 0));
 
         var attachedTo = new Dictionary<int, int>(); // records drawn as part of another record's line
@@ -291,6 +309,14 @@ public static class PmiDisplayProjection
         double[][] palette = [[.1, .36, .78], [.86, .5, .04], [.12, .56, .3], [.55, .24, .7], [.05, .55, .6], [.75, .2, .3]];
         var nextColor = 0;
         var featureColors = new Dictionary<string, double[]>(StringComparer.Ordinal);
+
+        var features = projected.Where(p => p.DimensionKind?.StartsWith("location ", StringComparison.Ordinal) != true)
+            .GroupBy(i => (Feature: FeatureKey(i), Bundle: Group(i))).OrderBy(g => g.Key.Feature, StringComparer.Ordinal);
+        // Reserve the stock dimensions before movable callouts can cover their arrows.
+        bool OverallOnly(IEnumerable<Step242SemanticPmiInspectionItem> group) =>
+            group.All(i => i.DimensionKind is "thickness" or "length" or "width");
+        foreach (var item in features.Where(OverallOnly).SelectMany(g => g))
+            output[item.EntityId] = OverallDimension(item, Patches(item), layout, height);
 
         // Holes first, so planar datum symbols find free space outside dimensions and hole callouts.
         foreach (var group in groups.OrderBy(g => g[0].Feature is HoleFeature ? 0 : 1).ThenByDescending(g => g[0].Feature is HoleFeature hole ? hole.Cylinders.Length : 0))
@@ -353,16 +379,10 @@ public static class PmiDisplayProjection
         }
 
         // 3. Sizes projected from construction, drawn on their features.
-        foreach (var feature in projected.Where(p => p.DimensionKind?.StartsWith("location ", StringComparison.Ordinal) != true)
-                     .GroupBy(i => (Feature: FeatureKey(i), Bundle: Group(i))).OrderBy(g => g.Key.Feature, StringComparer.Ordinal))
+        foreach (var feature in features.Where(g => !OverallOnly(g)))
         {
             var items = feature.ToArray();
             var faces = items.SelectMany(Patches).ToArray();
-            if (items.All(i => i.DimensionKind is "thickness" or "length" or "width"))
-            {
-                foreach (var item in items) output[item.EntityId] = OverallDimension(item, Patches(item), layout, height);
-                continue;
-            }
             // A callout on the feature: one line per characteristic, size first.
             string Prefix(Step242SemanticPmiInspectionItem i) => i.Quantity is > 1 ? $"{i.Quantity}X " : "";
             var length = items.FirstOrDefault(i => i.DimensionKind == "length"); var width = items.FirstOrDefault(i => i.DimensionKind == "width");
@@ -423,8 +443,11 @@ public static class PmiDisplayProjection
         foreach (var item in projected.Where(p => p.DimensionKind?.StartsWith("location ", StringComparison.Ordinal) == true))
         {
             var canvas = basics.GetValueOrDefault(item.EntityId) ?? throw new InvalidOperationException($"pmi-display-location-unsupported: '{item.Name}'.");
+            var location = locations.Single(l => l.Owner == item.EntityId);
+            var panel = basics[owners[item.EntityId]].Panel;
+            var label = dimensionPlane.At(panel.Average(p => p.X), panel.Average(p => p.Y));
             output[item.EntityId] = new PmiDisplayAnnotation("pmi:" + item.EntityId, "Dimension", item.Name, PmiDrafting.Number(item.Value!.Value) + Limits(item),
-                item.Value, item.TolerancePlus, item.ToleranceMinus, item.GeometricFaceEntityIds, P(dimensionPlane.At(0, 0)), P(dimensionPlane.At(0, 0)), height,
+                item.Value, item.TolerancePlus, item.ToleranceMinus, item.GeometricFaceEntityIds, P(location.Point), P(label), height,
                 Lines3D(canvas, dimensionPlane, 0))
             { TextFill = Fill3D(canvas.Fill, canvas.FillIndices, dimensionPlane, layout.Lift * 2), Panel = Fill3D(canvas.Panel, canvas.PanelIndices, dimensionPlane, -layout.Lift),
               DraftingLines = Draft3D(canvas, dimensionPlane),
@@ -618,13 +641,14 @@ public static class PmiDisplayProjection
     /// <summary>
     /// Baseline dimensions in one horizontal plane: boxed basic dimensions from each planar datum a
     /// Position control references to every controlled hole axis, and authored locations from an
-    /// axis face to a feature's centre. Equal values share a tier only when both are basic or both not.
+    /// axis face to a feature's centre. Repeated locations keep independent semantic anchors.
     /// </summary>
     private static Dictionary<int, PmiCanvas> BasicDimensions(IReadOnlyList<Spec> specs, IReadOnlyDictionary<string, Spec> datums,
-        IReadOnlyList<(int Owner, Vector3D Normal, double DatumOffset, Point3D Point, bool Boxed, string Limits)> locations, Layout layout)
+        IReadOnlyList<(int Owner, Vector3D Normal, double DatumOffset, Point3D Point, bool Boxed, string Limits)> locations, Layout layout, IReadOnlyDictionary<int, int> owners)
     {
         var result = new Dictionary<int, PmiCanvas>();
-        var requests = new List<(int Owner, Vector3D Normal, double DatumOffset, Point3D Point, bool Boxed, string Limits)>(locations);
+        var requests = new List<(int Owner, Vector3D Normal, double DatumOffset, Point3D Point, bool Boxed, string Limits)>();
+        foreach (var location in locations) requests.Add(location with { Owner = owners[location.Owner] });
         foreach (var position in specs.Where(s => s.Item.Kind == "Position" && s.Feature is HoleFeature))
             foreach (var label in position.Item.DatumReferences)
                 if (datums.TryGetValue(label, out var datum) && datum.Feature is PlanarFeature { } face && Math.Abs(face.Normal.Z) < 1e-7)
@@ -632,35 +656,42 @@ public static class PmiDisplayProjection
                     var origin = datum.Targets[0].Positions[0];
                     var offset = (origin - Point3D.Origin).Dot(face.Normal);
                     foreach (var cylinder in ((HoleFeature)position.Feature).Cylinders)
-                        if (Math.Abs(cylinder.Axis.ToVector().Z) > 1 - 1e-7 && !requests.Any(r => r.Boxed &&
-                            (r.Normal - face.Normal).Length < 1e-7 && Math.Abs(r.DatumOffset - offset) < 1e-7 &&
-                            Math.Abs((r.Point - cylinder.Origin).Dot(face.Normal)) < 1e-7))
+                        if (Math.Abs(cylinder.Axis.ToVector().Z) > 1 - 1e-7)
                             requests.Add((position.Item.EntityId, face.Normal, offset, cylinder.Origin, true, ""));
                 }
-        int tiersX = 0, tiersY = 0;
+        // Only repeated witnesses of one requirement may share a dimension.
+        // For a row of holes use the axis nearest its baseline, independent of
+        // the order in which the STEP faces happened to occur.
         foreach (var direction in requests.GroupBy(r => (Math.Round(r.Normal.X), Math.Round(r.Normal.Y))))
         {
-            var values = direction.Select(r => (r, Value: Math.Abs((r.Point - Point3D.Origin).Dot(r.Normal) - r.DatumOffset)))
-                .GroupBy(v => (Math.Round(v.Value, 6), v.r.Boxed, v.r.Owner)).Select(g => g.First()).OrderBy(v => v.Value).ToArray();
-            var tiers = values.Select(v => (Math.Round(v.Value, 6), v.r.Boxed)).Distinct().ToList();
-            foreach (var (request, value) in values)
+            var alongX = Math.Abs(direction.Key.Item1) > .5;
+            var values = direction.Select(r => (r, Signed: (r.Point - Point3D.Origin).Dot(r.Normal) - r.DatumOffset))
+                .GroupBy(v => (Math.Round(v.Signed, 7), v.r.DatumOffset, v.r.Boxed, v.r.Owner))
+                .Select(g => g.MinBy(v => alongX ? v.r.Point.Y : v.r.Point.X))
+                .OrderBy(v => Math.Abs(v.Signed)).ThenBy(v => v.r.Owner);
+            foreach (var (request, signed) in values)
             {
-                var tier = tiers.IndexOf((Math.Round(value, 6), request.Boxed));
                 var canvas = result.TryGetValue(request.Owner, out var existing) ? existing : result[request.Owner] = new PmiCanvas();
-                layout.BasicDimension(canvas, request.Normal, request.DatumOffset, request.Point, value, tier, request.Boxed, request.Limits);
+                var count = owners.Values.Count(o => o == request.Owner);
+                layout.BasicDimension(canvas, request.Normal, request.DatumOffset, request.Point, Math.Abs(signed), request.Boxed, request.Limits, count);
             }
-            if (Math.Abs(direction.Key.Item1) > .5) tiersX = Math.Max(tiersX, tiers.Count); else tiersY = Math.Max(tiersY, tiers.Count);
         }
-        layout.ReserveDimensionBands(tiersX, tiersY);
+        foreach (var location in locations.Where(l => owners[l.Owner] != l.Owner))
+        {
+            var marker = result[location.Owner] = new PmiCanvas();
+            layout.CenterMark(marker, location.Point);
+        }
+        layout.ReserveDimensionBands();
         return result;
     }
 
     /// <summary>Annotation-plane placement with simple collision avoidance in each plane.</summary>
-    private sealed class Layout(double h, double minX, double maxX, double minY, double maxY, double minZ, double maxZ)
+    private sealed class Layout(double h, double minX, double maxX, double minY, double maxY, double minZ, double maxZ, CylinderSurface[] planWalls)
     {
         private readonly Dictionary<string, List<(double X0, double Y0, double X1, double Y1)>> occupied = [];
-        private readonly List<(double X0, double Y0, double X1, double Y1)> dimensionLabels = [];
-        public double DimensionDepth { get; private set; }
+        private readonly List<(double X0, double Y0, double X1, double Y1)> planLabels = [];
+        private readonly List<((double X, double Y) A, (double X, double Y) B)> planLeaders = [];
+        private double below, left;
         public double Lift => .02;
         /// <summary>Basic dimensions all live in one horizontal plane, at the top of the datum faces.</summary>
         public double DimensionLevel { get; set; } = double.NaN;
@@ -669,25 +700,58 @@ public static class PmiDisplayProjection
         private static string Key(PmiPlane plane) => string.Create(CultureInfo.InvariantCulture,
             $"{plane.N.X:0.###},{plane.N.Y:0.###},{plane.N.Z:0.###}");
 
-        // Labels in different planes can still overlap on screen. The default view looks from the front
-        // left, above; label rectangles are also kept apart in that view's projection.
-        private static readonly Vector3D ViewRight = Direction3D.Create(new Vector3D(0, 0, 1).Cross(new Vector3D(-1, -1.27, 1.1))).ToVector();
-        private static readonly Vector3D ViewUp = Direction3D.Create(new Vector3D(-1, -1.27, 1.1).Cross(ViewRight)).ToVector();
-        private readonly List<(double X0, double Y0, double X1, double Y1)> screen = [];
-        private static (double X0, double Y0, double X1, double Y1) Screen(PmiPlane plane, (double X0, double Y0, double X1, double Y1) r)
+        // Test the default front-left view and its front-right counterpart.
+        // Keep projections separate. Screen coordinates from different cameras
+        // must never be compared with each other or with model millimetres.
+        private readonly Projection[] views = [new(new(-1, -1.27, 1.1)), new(new(1, -1, 1))];
+
+        private sealed class Projection
         {
-            var corners = new[] { plane.At(r.X0, r.Y0), plane.At(r.X1, r.Y0), plane.At(r.X1, r.Y1), plane.At(r.X0, r.Y1) }
-                .Select(p => (X: (p - Point3D.Origin).Dot(ViewRight), Y: (p - Point3D.Origin).Dot(ViewUp))).ToArray();
-            return (corners.Min(c => c.X), corners.Min(c => c.Y), corners.Max(c => c.X), corners.Max(c => c.Y));
+            private readonly Vector3D right, up;
+            private readonly List<(double X0, double Y0, double X1, double Y1)> panels = [];
+            private readonly List<((double X, double Y) A, (double X, double Y) B)> lines = [];
+
+            public Projection(Vector3D eye)
+            {
+                right = Direction3D.Create(new Vector3D(0, 0, 1).Cross(eye)).ToVector();
+                up = Direction3D.Create(eye.Cross(right)).ToVector();
+            }
+
+            private (double X, double Y) Project(PmiPlane plane, (double X, double Y) a)
+            {
+                var p = plane.At(a.X, a.Y) - Point3D.Origin;
+                return (p.Dot(right), p.Dot(up));
+            }
+
+            private (double X0, double Y0, double X1, double Y1) Bounds(PmiPlane plane, (double X0, double Y0, double X1, double Y1) r)
+            {
+                var c = Project(plane, ((r.X0 + r.X1) / 2, (r.Y0 + r.Y1) / 2));
+                double Extent(Vector3D axis) => (Math.Abs(plane.U.Dot(axis)) * (r.X1 - r.X0) +
+                    Math.Abs(plane.V.Dot(axis)) * (r.Y1 - r.Y0)) / 2;
+                var dx = Extent(right); var dy = Extent(up);
+                return (c.X - dx, c.Y - dy, c.X + dx, c.Y + dy);
+            }
+
+            public bool Clear(PmiPlane plane, (double X0, double Y0, double X1, double Y1) r, double gap, bool checkLines)
+            {
+                var v = Bounds(plane, r);
+                return !panels.Any(o => v.X1 + gap > o.X0 && v.X0 - gap < o.X1 && v.Y1 + gap > o.Y0 && v.Y0 - gap < o.Y1)
+                    && (!checkLines || !lines.Any(l => SegmentInRectangle(l.A, l.B, v) != null));
+            }
+
+            public bool Crosses(PmiPlane plane, (double X, double Y) a, (double X, double Y) b)
+            {
+                var start = Project(plane, a); var end = Project(plane, b);
+                return panels.Any(r => SegmentInRectangle(start, end, r) != null);
+            }
+
+            public void Add(PmiPlane plane, (double X0, double Y0, double X1, double Y1) r) => panels.Add(Bounds(plane, r));
+            public void Track(PmiPlane plane, (double X, double Y) a, (double X, double Y) b) =>
+                lines.Add((Project(plane, a), Project(plane, b)));
         }
 
-        private bool Free(PmiPlane plane, (double X0, double Y0, double X1, double Y1) r, bool outsideBody, bool label = true)
+        private bool Free(PmiPlane plane, (double X0, double Y0, double X1, double Y1) r, bool outsideBody, bool label = true, bool checkLines = false)
         {
-            if (label)
-            {
-                var v = Screen(plane, r); var gap = .6 * h;
-                if (screen.Any(o => !(v.X1 + gap <= o.X0 || v.X0 - gap >= o.X1 || v.Y1 + gap <= o.Y0 || v.Y0 - gap >= o.Y1))) return false;
-            }
             if (outsideBody)
             {
                 var (bx0, by0) = plane.Local(new Point3D(minX, minY, minZ)); var (bx1, by1) = plane.Local(new Point3D(maxX, maxY, maxZ));
@@ -696,12 +760,17 @@ public static class PmiDisplayProjection
             }
             var list = occupied.GetValueOrDefault(Key(plane)) ?? [];
             var m = .5 * h;
-            return list.All(o => r.X1 + m <= o.X0 || r.X0 - m >= o.X1 || r.Y1 + m <= o.Y0 || r.Y0 - m >= o.Y1);
+            return list.All(o => r.X1 + m <= o.X0 || r.X0 - m >= o.X1 || r.Y1 + m <= o.Y0 || r.Y0 - m >= o.Y1)
+                && (!label || views.All(v => v.Clear(plane, r, .6 * h, checkLines)));
         }
 
         private void Occupy(PmiPlane plane, (double X0, double Y0, double X1, double Y1) r, bool label = true)
         {
-            if (label) screen.Add(Screen(plane, r));
+            if (label)
+            {
+                foreach (var view in views) view.Add(plane, r);
+                if (plane.N.Z > .9999) planLabels.Add(r);
+            }
             if (!occupied.TryGetValue(Key(plane), out var list)) occupied[Key(plane)] = list = [];
             list.Add(r);
         }
@@ -710,12 +779,13 @@ public static class PmiDisplayProjection
         public Placement PlaceHoleCallout(HoleFeature hole, Point3D center, double width, double height, Point3D[] bodyPoints)
         {
             // The callout points at the hole nearest the default front-left view.
-            var cylinder = hole.Cylinders.OrderBy(c => c.Origin.X + c.Origin.Y).First();
+            var index = Enumerable.Range(0, hole.Cylinders.Length).MinBy(i => hole.Cylinders[i].Origin.X + hole.Cylinders[i].Origin.Y);
+            var cylinder = hole.Cylinders[index];
             var r = cylinder.Radius;
             var level = bodyPoints.Where(p => Math.Pow(p.X - cylinder.Origin.X, 2) + Math.Pow(p.Y - cylinder.Origin.Y, 2) <= Math.Pow(2.2 * r + h, 2)).Max(p => p.Z);
             // The callout belongs to the controlled wall: when it starts below the entry
             // (inside a counterbore), the leader drops to the wall's rim.
-            var wallTop = hole.Walls.SelectMany(w => w).SelectMany(p => p.Positions).Max(p => p.Z);
+            var wallTop = hole.Walls[index].SelectMany(p => p.Positions).Max(p => p.Z);
             return PlaceRadial((cylinder.Origin.X, cylinder.Origin.Y), r, level, Math.Min(level, wallTop), center, width, height);
         }
 
@@ -759,21 +829,42 @@ public static class PmiDisplayProjection
             var sx = Math.Sign(axis.X - center.X); var sy = Math.Sign(axis.Y - center.Y);
             var preferred = (X: sx == 0 ? -1 : sx, Y: sy == 0 ? -1 : sy);
             var directions = new[] { preferred, (X: -1, Y: -1), (X: 1, Y: -1), (X: -1, Y: 1), (X: 1, Y: 1) }.Distinct().ToArray();
-            // The front faces the default view: try the front diagonals first within a modest reach.
-            var passes = new[] { (Directions: directions.Where(d => d.Y < 0).ToArray(), Limit: 32 * h, ClearLeader: true),
-                (Directions: directions, Limit: 90 * h, ClearLeader: true), (Directions: directions, Limit: 90 * h, ClearLeader: false) };
-            foreach (var (candidates, limit, clearLeader) in passes)
-            for (var reach = 3.5 * h; reach < limit; reach += .5 * h)
-                foreach (var d in candidates)
+            // Search on the actual rim. A steeper leader can clear an adjacent
+            // panel without pushing the whole stack farther from the feature.
+            var angles = new[] { 45d, 30d, 60d, 20d, 70d, 15d, 75d, 35d, 55d, 80d, 10d, 25d, 65d, 40d, 50d }.Select(a => a * Math.PI / 180).ToArray();
+            bool HitsWall((double X, double Y) tip, (double X, double Y) unit, double reach)
+            {
+                foreach (var wall in planWalls)
                 {
-                    var outward = (X: d.X * Math.Sqrt(.5), Y: d.Y * Math.Sqrt(.5));
+                    var x = wall.Origin.X - tip.X; var y = wall.Origin.Y - tip.Y;
+                    var t = Math.Clamp(x * unit.X + y * unit.Y, 0, reach);
+                    if (t <= 0 || x * x + y * y <= wall.Radius * wall.Radius) continue;
+                    var dx = x - unit.X * t; var dy = y - unit.Y * t;
+                    if (dx * dx + dy * dy < Math.Pow(wall.Radius + .4 * h, 2)) return true;
+                }
+                return false;
+            }
+            // Relax the screen constraints before allowing crossings on the drawing plane.
+            for (var pass = 0; pass < 4; pass++)
+            for (var reach = 3.5 * h; reach < 90 * h; reach += .5 * h)
+                foreach (var angle in angles)
+                foreach (var d in directions)
+                {
+                    var outward = (X: d.X * Math.Cos(angle), Y: d.Y * Math.Sin(angle));
                     var tip = (X: axis.X + outward.X * r, Y: axis.Y + outward.Y * r);
                     var elbow = (X: tip.X + outward.X * reach, Y: tip.Y + outward.Y * reach);
                     var shoulder = 1.2 * h;
                     var x = outward.X >= 0 ? elbow.X + shoulder : elbow.X - shoulder - width;
                     var rect = (x, elbow.Y - height / 2, x + width, elbow.Y + height / 2);
                     var dock = (outward.X >= 0 ? x : x + width, elbow.Y);
-                    if (!Free(plane, rect, true) || clearLeader && (CrossesLabel(plane, tip, elbow) || CrossesLabel(plane, elbow, dock))) continue;
+                    if (pass < 3 && HitsWall(tip, outward, reach)) continue;
+                    if (!Free(plane, rect, true, checkLines: pass == 0) || planLeaders.Any(line => SegmentInRectangle(line.A, line.B, rect) != null)
+                        || planLabels.Any(label => SegmentInRectangle(tip, elbow, label) != null || SegmentInRectangle(elbow, dock, label) != null)
+                        || pass < 3 && (CrossesLeader(tip, elbow) || CrossesLeader(elbow, dock))
+                        || pass < 2 && (CrossesLabel(plane, tip, elbow) || CrossesLabel(plane, elbow, dock))) continue;
+                    Track(plane, tip, elbow); Track(plane, elbow, dock);
+                    planLeaders.Add((tip, elbow));
+                    planLeaders.Add((elbow, dock));
                     Occupy(plane, rect);
                     var leader = new PmiCanvas();
                     leader.Line(tip, elbow, dock);
@@ -784,14 +875,17 @@ public static class PmiDisplayProjection
             throw new InvalidOperationException("pmi-display-layout-no-space: a callout has no free position.");
         }
 
-        private bool CrossesLabel(PmiPlane plane, (double X, double Y) a, (double X, double Y) b)
+        private bool CrossesLabel(PmiPlane plane, (double X, double Y) a, (double X, double Y) b) =>
+            views.Any(view => view.Crosses(plane, a, b));
+
+        private void Track(PmiPlane plane, (double X, double Y) a, (double X, double Y) b)
         {
-            var start = plane.At(a.X, a.Y) - Point3D.Origin;
-            var end = plane.At(b.X, b.Y) - Point3D.Origin;
-            var p = (X: start.Dot(ViewRight), Y: start.Dot(ViewUp));
-            var q = (X: end.Dot(ViewRight), Y: end.Dot(ViewUp));
-            return screen.Any(rect => SegmentInRectangle(p, q, rect) is not null);
+            foreach (var view in views) view.Track(plane, a, b);
         }
+
+        private bool CrossesLeader((double X, double Y) a, (double X, double Y) b) =>
+            planLeaders.Any(line => Drawing.DrawingAnnotationLayout.Crosses(new(a.X, a.Y), new(b.X, b.Y),
+                new(line.A.X, line.A.Y), new(line.B.X, line.B.Y)));
 
         private static (double Enter, double Exit)? SegmentInRectangle((double X, double Y) a, (double X, double Y) b,
             (double X0, double Y0, double X1, double Y1) rect)
@@ -878,6 +972,7 @@ public static class PmiDisplayProjection
                 Occupy(plane, rect);
                 canvas.Line((a.X + offset.X * .4 * h, a.Y + offset.Y * .4 * h), (la.X + offset.X * .6 * h, la.Y + offset.Y * .6 * h));
                 canvas.Line((b.X + offset.X * .4 * h, b.Y + offset.Y * .4 * h), (lb.X + offset.X * .6 * h, lb.Y + offset.Y * .6 * h));
+                Track(plane, la, lb);
                 DimensionLine(canvas, la, lb, rect);
                 var along = (X: lb.X - la.X, Y: lb.Y - la.Y);
                 Arrow(canvas, la, (-along.X, -along.Y)); Arrow(canvas, lb, along);
@@ -888,13 +983,11 @@ public static class PmiDisplayProjection
         }
 
         /// <summary>Reserve the band a set of baseline dimensions occupies, extension lines included.</summary>
-        public void ReserveDimensionBands(int tiersAlongX, int tiersAlongY)
+        public void ReserveDimensionBands()
         {
             var plane = new PmiPlane(new Point3D(0, 0, DimensionLevel), new Vector3D(1, 0, 0), new Vector3D(0, 1, 0));
-            var spacing = 2.6 * h; var first = 3.2 * h;
-            DimensionDepth = first + (Math.Max(tiersAlongX, 1) - 1) * spacing + 1.2 * h;
-            if (tiersAlongX > 0) Occupy(plane, (minX - h, minY - first - (tiersAlongX - 1) * spacing - 1.2 * h, maxX + h, minY), label: false);
-            if (tiersAlongY > 0) Occupy(plane, (minX - first - (tiersAlongY - 1) * spacing - 1.6 * h, minY - h, minX, maxY + h), label: false);
+            if (below > 0) Occupy(plane, (minX - h, minY - below, maxX + h, minY), label: false);
+            if (left > 0) Occupy(plane, (minX - left, minY - h, minX, maxY + h), label: false);
         }
 
         public (double X, double Top) PlaceNotes(PmiPlane plane, double width, double height)
@@ -917,60 +1010,48 @@ public static class PmiDisplayProjection
         {
             var n = face.Normal;
             var facePoints = face.Patches.SelectMany(p => p.Positions).ToArray();
-            PmiPlane plane; (double X, double Y) anchor; (double X, double Y) dir; bool constrain;
-            if (Math.Abs(n.Z) > .9)
+            // A coplanar set can have separate islands and notches. Only slide
+            // within a single supported segment of the extreme edge.
+            var horizontal = Math.Abs(n.Z) > .9;
+            double Depth(Point3D p) => horizontal ? -p.Y : p.Z;
+            var extreme = facePoints.Max(Depth);
+            bool OnEdge(Point3D p) => Math.Abs(Depth(p) - extreme) < 1e-7;
+            var runs = face.Patches.SelectMany(Triangles)
+                .SelectMany(t => new[] { (t.A, t.B), (t.B, t.C), (t.C, t.A) })
+                .Where(e => OnEdge(e.Item1) && OnEdge(e.Item2))
+                .OrderByDescending(e => (e.Item2 - e.Item1).LengthSquared).Take(12).ToArray();
+            IEnumerable<Point3D> Witnesses()
             {
-                // Horizontal face: drawn in the front plane through its nearest edge.
-                var y0 = facePoints.Min(p => p.Y);
-                plane = new PmiPlane(new Point3D(0, y0, 0), new Vector3D(1, 0, 0), new Vector3D(0, 0, 1));
-                var z = facePoints[0].Z;
-                var xs = facePoints.Where(p => Math.Abs(p.Y - y0) < 1e-6).Select(p => p.X).DefaultIfEmpty(facePoints.Average(p => p.X)).ToArray();
-                var x0 = xs.Min(); var x1 = xs.Max();
-                anchor = (x0 + (x1 - x0) * (datum ? .3 : .7), z);
-                dir = (0, n.Z > 0 ? 1 : -1);
-                constrain = y0 > minY + 1e-6;
+                foreach (var (a, b) in runs)
+                    foreach (var fraction in new[] { datum ? .3 : .7, .5, .15, .85, .4, .6, .08, .92 })
+                        yield return a + (b - a) * fraction;
+                if (runs.Length == 0) yield return facePoints.First(OnEdge);
             }
-            else
-            {
-                // Vertical face: drawn in the horizontal plane through its top edge.
-                var z = facePoints.Max(p => p.Z);
-                plane = new PmiPlane(new Point3D(0, 0, z), new Vector3D(1, 0, 0), new Vector3D(0, 1, 0));
-                var top = facePoints.Where(p => Math.Abs(p.Z - z) < 1e-6).ToArray();
-                var tangent = new Vector3D(-n.Y, n.X, 0);
-                var ts = top.Select(p => (p - Point3D.Origin).Dot(tangent)).ToArray();
-                dir = (n.X, n.Y);
-                // Slide along the face until the stem clears every dimension value.
-                (double X, double Y) Along(double fraction)
-                {
-                    var t = ts.Min() + (ts.Max() - ts.Min()) * fraction;
-                    var basePoint = top[0] + tangent * (t - (top[0] - Point3D.Origin).Dot(tangent));
-                    return (basePoint.X, basePoint.Y);
-                }
-                var direction = dir;
-                bool Clear((double X, double Y) a) => dimensionLabels.All(r =>
-                {
-                    var far = (X: a.X + direction.X * 1000, Y: a.Y + direction.Y * 1000);
-                    var x0 = Math.Min(a.X, far.X) - .6 * h; var x1 = Math.Max(a.X, far.X) + .6 * h;
-                    var y0 = Math.Min(a.Y, far.Y) - .6 * h; var y1 = Math.Max(a.Y, far.Y) + .6 * h;
-                    return r.X1 < x0 || r.X0 > x1 || r.Y1 < y0 || r.Y0 > y1;
-                });
-                anchor = new[] { .72, .5, .85, .3, .62, .4, .15, .92 }.Select(Along).FirstOrDefault(Clear, Along(.72));
-                constrain = z < maxZ - 1e-6;
-            }
+            var plane = horizontal
+                ? new PmiPlane(new Point3D(0, -extreme, 0), new Vector3D(1, 0, 0), new Vector3D(0, 0, 1))
+                : new PmiPlane(new Point3D(0, 0, extreme), new Vector3D(1, 0, 0), new Vector3D(0, 1, 0));
+            var dir = horizontal ? (X: 0d, Y: Math.Sign(n.Z) * 1d) : (X: n.X, Y: n.Y);
+            var constrain = horizontal ? -extreme > minY + 1e-6 : extreme < maxZ - 1e-6;
+            var anchors = Witnesses().Select(plane.Local).Distinct().ToArray();
             // Straight out along the face normal first; on a crowded part, the block slides sideways in steps of its own
             // size (the leader then runs obliquely) and reaches further, before giving up.
             var dirLength = Math.Max(1e-9, Math.Sqrt(dir.X * dir.X + dir.Y * dir.Y));
             var across = (X: -dir.Y / dirLength, Y: dir.X / dirLength);
             var slides = new[] { 0d }.Concat(Enumerable.Range(1, 24).SelectMany(k => new[] { k, -k }).Select(k => k * (Math.Abs(across.X) > .5 ? width : height) * 1.1));
-            foreach (var (reach, slide) in slides.SelectMany(sl => Enumerable.Range(0, sl == 0 ? 157 : 60).Select(i => (1.6 * h + i * .5 * h * (sl == 0 ? 1 : 3), sl))))
+            foreach (var clear in new[] { true, false })
+            foreach (var (reach, slide) in slides.Take(clear ? 1 : 49).SelectMany(sl => Enumerable.Range(0, sl == 0 ? 157 : 60).Select(i => (1.6 * h + i * .5 * h * (sl == 0 ? 1 : 3), sl))))
+            foreach (var anchor in clear ? anchors : anchors.Take(1))
             {
                 var end = (X: anchor.X + dir.X * reach + across.X * slide, Y: anchor.Y + dir.Y * reach + across.Y * slide);
                 // The block attaches by the middle of its near edge.
-                var x = dir.X > .5 ? end.X : dir.X < -.5 ? end.X - width : end.X - (datum ? 0 : width / 2) - (datum ? width / 2 : 0);
+                var x = dir.X > .5 ? end.X : dir.X < -.5 ? end.X - width : end.X - width / 2;
                 var y = dir.Y > .5 ? end.Y : dir.Y < -.5 ? end.Y - height : end.Y - height / 2;
-                if (Math.Abs(dir.Y) > .5) x = end.X - width / 2;
                 var rect = (x, y, x + width, y + height);
-                if (!Free(plane, rect, constrain)) continue;
+                if (clear && (CrossesLabel(plane, anchor, end)
+                    || !horizontal && planLabels.Any(r => SegmentInRectangle(anchor, end, r) != null))) continue;
+                if (!Free(plane, rect, constrain, checkLines: clear)) continue;
+                Track(plane, anchor, end);
+                if (!horizontal) planLeaders.Add((anchor, end));
                 Occupy(plane, rect);
                 var leader = new PmiCanvas();
                 if (datum)
@@ -994,51 +1075,53 @@ public static class PmiDisplayProjection
         }
 
         /// <summary>One baseline basic dimension: extension lines, a dimension line with arrows and a boxed value.</summary>
-        public void BasicDimension(PmiCanvas canvas, Vector3D datumNormal, double datumOffset, Point3D axis, double value, int tier, bool boxed = true, string limits = "")
+        public void BasicDimension(PmiCanvas canvas, Vector3D datumNormal, double datumOffset, Point3D axis, double value, bool boxed, string limits, int count)
         {
-            // Dimensions along X sit in front of the part; dimensions along Y sit to its left.
             var alongX = Math.Abs(datumNormal.X) > .5;
             var plane = new PmiPlane(new Point3D(0, 0, DimensionLevel), new Vector3D(1, 0, 0), new Vector3D(0, 1, 0));
-            var spacing = 2.6 * h; var first = 3.2 * h;
-            var datumCoordinate = datumOffset * (alongX ? datumNormal.X : datumNormal.Y);
-            var featureCoordinate = alongX ? axis.X : axis.Y;
-            var label = PmiDrafting.TextBlock(PmiDrafting.Number(value) + limits, h, boxed);
-            if (alongX)
+            var datum = datumOffset * (alongX ? datumNormal.X : datumNormal.Y);
+            var feature = alongX ? axis.X : axis.Y;
+            var label = PmiDrafting.TextBlock((count > 1 ? $"{count}X " : "") + PmiDrafting.Number(value) + limits, h, boxed);
+            var along = alongX ? label.Width : label.Height;
+            var across = alongX ? label.Height : label.Width;
+            var edge = alongX ? minY : minX;
+            var sign = Math.Sign(feature - datum);
+            var span = Math.Abs(feature - datum);
+            var near = span < along + 2.4 * h ? feature + sign * (1.2 * h + along / 2) : (datum + feature) / 2;
+            (double X, double Y) Point(double u, double v) => alongX ? (u, v) : (v, u);
+            // Allocate actual panel widths, then check the default camera too.
+            // Never move the datum or a controlled coordinate to fit the text.
+            ref var depth = ref (alongX ? ref below : ref left);
+            var start = Math.Max(3.2 * h, depth + across / 2 + .9 * h);
+            for (var distance = start; ; distance += .5 * h)
             {
-                var y = minY - first - tier * spacing;
-                canvas.Line((datumCoordinate, minY - .4 * h), (datumCoordinate, y - .6 * h));
-                canvas.Line((featureCoordinate, axis.Y), (featureCoordinate, y - .6 * h));
-                var s = Math.Sign(featureCoordinate - datumCoordinate);
-                Arrow(canvas, (datumCoordinate, y), (-s, 0)); Arrow(canvas, (featureCoordinate, y), (s, 0));
-                var span = Math.Abs(featureCoordinate - datumCoordinate);
-                // A short dimension keeps its value beyond the feature end rather than over the arrows.
-                var cx = span < label.Width + 2.4 * h ? featureCoordinate + s * (1.2 * h) - (s < 0 ? label.Width : 0)
-                    : (datumCoordinate + featureCoordinate) / 2 - label.Width / 2;
-                canvas.Append(label.Canvas, cx, y - label.Height / 2);
-                var rect = (cx, y - label.Height / 2, cx + label.Width, y + label.Height / 2);
-                DimensionLine(canvas, (datumCoordinate, y), (featureCoordinate, y), rect);
-                dimensionLabels.Add(rect);
-                Occupy(plane, (Math.Min(datumCoordinate, featureCoordinate), y - label.Height / 2, Math.Max(datumCoordinate, featureCoordinate), y + label.Height / 2), label: false);
-                Occupy(plane, (cx, y - label.Height / 2, cx + label.Width, y + label.Height / 2));
+                if (distance > start + 90 * h)
+                    throw new InvalidOperationException("pmi-display-layout-no-space: no clear dimension tier.");
+                var line = edge - distance;
+                var center = Point(near, line);
+                var rect = (X0: center.X - label.Width / 2, Y0: center.Y - label.Height / 2,
+                    X1: center.X + label.Width / 2, Y1: center.Y + label.Height / 2);
+                // All baseline labels are coplanar. Their local rectangles stay
+                // disjoint in any nonsingular projection, even if screen AABBs touch.
+                if (!Free(plane, rect, true, label: false)) continue;
+                depth = distance + across / 2;
+                var a = Point(datum, line); var b = Point(feature, line);
+                canvas.Line(Point(datum, edge - .4 * h), Point(datum, line - .6 * h));
+                canvas.Line((axis.X, axis.Y), Point(feature, line - .6 * h));
+                Arrow(canvas, a, Point(-sign, 0)); Arrow(canvas, b, Point(sign, 0));
+                canvas.Append(label.Canvas, rect.X0, rect.Y0);
+                Track(plane, a, b);
+                Track(plane, (axis.X, axis.Y), Point(feature, line - .6 * h));
+                Track(plane, Point(datum, edge - .4 * h), Point(datum, line - .6 * h));
+                DimensionLine(canvas, a, b, rect);
+                Occupy(plane, rect);
+                break;
             }
-            else
-            {
-                var x = minX - first - tier * spacing;
-                canvas.Line((minX - .4 * h, datumCoordinate), (x - .6 * h, datumCoordinate));
-                canvas.Line((axis.X, featureCoordinate), (x - .6 * h, featureCoordinate));
-                var s = Math.Sign(featureCoordinate - datumCoordinate);
-                Arrow(canvas, (x, datumCoordinate), (0, -s)); Arrow(canvas, (x, featureCoordinate), (0, s));
-                var span = Math.Abs(featureCoordinate - datumCoordinate);
-                var cy = span < label.Height + 2.4 * h ? featureCoordinate + s * (1.2 * h) - (s < 0 ? label.Height : 0)
-                    : (datumCoordinate + featureCoordinate) / 2 - label.Height / 2;
-                canvas.Append(label.Canvas, x - label.Width / 2, cy);
-                var rect = (x - label.Width / 2, cy, x + label.Width / 2, cy + label.Height);
-                DimensionLine(canvas, (x, datumCoordinate), (x, featureCoordinate), rect);
-                dimensionLabels.Add(rect);
-                Occupy(plane, (x - label.Width / 2, Math.Min(datumCoordinate, featureCoordinate), x + label.Width / 2, Math.Max(datumCoordinate, featureCoordinate)), label: false);
-                Occupy(plane, (x - label.Width / 2, cy, x + label.Width / 2, cy + label.Height));
-            }
-            // Mark the controlled axis.
+            CenterMark(canvas, axis);
+        }
+
+        public void CenterMark(PmiCanvas canvas, Point3D axis)
+        {
             canvas.Line((axis.X - .8 * h, axis.Y), (axis.X + .8 * h, axis.Y));
             canvas.Line((axis.X, axis.Y - .8 * h), (axis.X, axis.Y + .8 * h));
         }

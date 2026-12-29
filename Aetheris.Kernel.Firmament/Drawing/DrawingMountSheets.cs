@@ -168,15 +168,22 @@ public static partial class FirmamentDrawingCompiler
         Register("05   /   AXIS CONTROLS", 85, ["GROUP", "CONTROL", "ZONE (mm)"],
             [["BORE", "PERPENDICULARITY", Control("Square")], ["BORE", "POSITION", Control("Axis")],
              [mountCount + "X MOUNT", "POSITION", Control("Pattern")]]);
-        void Callout(string key, double y, string text)
+        // A diameter may slide on its own circular rim. Keep the two concentric
+        // requirements on opposite shoulders and aim the pattern at a real seat.
+        var boss = new DrawingPoint2(outline.X + s["BossX"].Value!.Value * scale,
+            outline.Bottom - s["BossY"].Value!.Value * scale);
+        void Radial(string id, string key, string text, DrawingPoint2 center, int side, int up)
         {
-            var tag = DefinedLabel(key, "TOP", text, new(39, y), [], default,
-                "AP242 " + string.Join(", ", part.Views["DRILL"].Where(i => i.Kind is "Diameter" or "Dimension").Select(i => "#" + i.EntityId)));
-            labels.Add(tag with { Kind = DrawingAnnotationKind.DiameterDimension });
+            var item = s[key];
+            var label = DefinedLabel(id, "TOP", text, default, [], center, $"Circular rim, STEP #{item.EntityId}");
+            labels.Add(DrawingAnnotationLayout.OnRim(label with { Kind = DrawingAnnotationKind.DiameterDimension },
+                views.Single(v => v.Identity == "TOP"), labels, item.Value!.Value * scale / 2, side, up));
         }
-        Callout("hub:outside", 25, "HUB     /    Ø" + MountLimit(s["Boss"]) + " OUTSIDE");
-        Callout("group:BORE", 34, "BORE    /    Ø" + MountLimit(s["Bore"]) + " THRU HUB AND BASE");
-        Callout("mount:entry", 204, $"MOUNT    /    {mountCount}X THRU BASE    /    COUNTERBORE FROM STOCK TOP    /    SEE AXIAL SECTION");
+        Radial("hub:outside", "Boss", "HUB   /   Ø" + MountLimit(s["Boss"]) + " OUTSIDE", boss, -1, -1);
+        Radial("group:BORE", "Bore", "BORE   /   Ø" + MountLimit(s["Bore"]) + " THRU HUB AND BASE", boss, 1, -1);
+        var seat = part.Axes.Where(a => a.Control == "MOUNT").OrderBy(a => a.Y).ThenBy(a => a.X).First();
+        Radial("mount:entry", "Seat", $"MOUNT   /   {mountCount}X THRU BASE   /   COUNTERBORE FROM STOCK TOP   /   SEE AXIAL SECTION",
+            new(outline.X + (seat.X - frame.X0) * scale, outline.Bottom - (seat.Y - frame.Y0) * scale), 1, 1);
         views.Add(MountSection(name, false, part, labels));
         if (!angle.HasValue) notes.Add("OPEN REQUIREMENT - SPECIFY ANGULAR TOLERANCE FOR THE 45 DEG EDGE BREAK.");
         notes.Add("REVIEW COUNTERBORE ALIGNMENT TO SHAFT BEFORE RELEASE. NO SEPARATE SEAT POSITION LIMIT SPECIFIED.");

@@ -1,3 +1,4 @@
+using System.Numerics;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Step242;
 using Aetheris.Kernel.Firmament.Visualization;
@@ -16,6 +17,73 @@ public sealed class PmiShowcaseTests
     }
 
     private static string Showcase() => File.ReadAllText(Fixture("fixtures/Canonical/PMI/showcase-bearing-mount.firmament"));
+
+    [Theory]
+    [InlineData(false, false, 1)]
+    [InlineData(true, false, 2)]
+    [InlineData(false, true, 2)]
+    [InlineData(true, true, 3)]
+    public void RepeatedLocationsShareInkOnlyWithinTheSameBundleAndLimits(bool bundles, bool changeLimit, int labels)
+    {
+        var source = Showcase();
+        if (changeLimit) source = source.Replace("origin: face(-Y) to: left", "origin: face(-Y) to: left tolerance: PlusMinus(0.15mm)");
+        var result = FirmamentBuildAndExport.CompileSource(source);
+        Assert.True(result.IsSuccess, string.Join("; ", result.Diagnostics.Select(d => d.Message)));
+        var display = PmiDisplayProjection.FromStep(result.Value.StepText,
+            bundles: bundles ? Drawing.FirmamentDrawingCompiler.AuthoredPmiBundles(result.Value) : null);
+        Assert.Equal(37, display.Count);
+        var row = display.Where(a => a.Name is "LeftPocketFromC" or "RightPocketFromC" or "HubFromC").ToArray();
+        Assert.Equal(3, row.Length);
+        Assert.Equal(labels, row.Count(a => a.Panel is not null));
+        Assert.Equal(labels, row.Select(a => (a.LabelPosition[0], a.LabelPosition[1])).Distinct().Count());
+        Assert.Equal(3, row.Select(a => a.Anchor[0]).Distinct().Count());
+        Assert.All(row, a => Assert.NotEmpty(a.DraftingLines!));
+    }
+
+    [Fact]
+    public void BearingMountPanelsStaySeparateInPlanAndBothFrontObliques()
+    {
+        var step = FirmamentBuildAndExport.CompileSource(Showcase()).Value.StepText;
+        var display = PmiDisplayProjection.FromStep(step);
+        var panels = display.SelectMany(a => (a.Panel?.Positions ?? []).Chunk(12).Select(q => (a.Name, Quad: q))).ToArray();
+        Assert.True(panels.Length >= 30);
+        // Test actual backing quads, independently of the layout's conservative bounds.
+        foreach (var eye in new[] { Vector3.UnitZ, new(-1, -1.27f, 1.1f), new(1, -1, 1) })
+        {
+            var x = eye == Vector3.UnitZ ? Vector3.UnitX : Vector3.Cross(Vector3.UnitZ, eye);
+            var y = Vector3.Cross(eye, x);
+            Vector2 Project(double[] p)
+            {
+                var v = new Vector3((float)p[0], (float)p[1], (float)p[2]);
+                return new(Vector3.Dot(v, x), Vector3.Dot(v, y));
+            }
+            var quads = panels.Select(p => p.Quad.Chunk(3).Select(Project).ToArray()).ToArray();
+            for (var i = 0; i < quads.Length; i++)
+            {
+                var a = quads[i];
+                // A panel viewed edge-on has no readable area.
+                if (Math.Abs(Cross(a[1] - a[0], a[3] - a[0])) < .001) continue;
+                for (var j = i + 1; j < quads.Length; j++)
+                    CheckClear(quads[j], panels[j].Name);
+                foreach (var other in display.Where(r => r.Name != panels[i].Name))
+                foreach (var line in other.DraftingLines ?? [])
+                for (var k = 1; k < line.Length; ++k)
+                    CheckClear([Project(line[k - 1]), Project(line[k])], other.Name);
+
+                void CheckClear(Vector2[] b, string name)
+                {
+                    bool Separates(Vector2 edge)
+                    {
+                        float Along(Vector2 v) => Cross(edge, v);
+                        return a.Max(Along) <= b.Min(Along) + .001 || b.Max(Along) <= a.Min(Along) + .001;
+                    }
+                    Assert.True(Separates(a[1] - a[0]) || Separates(a[3] - a[0]) ||
+                        Separates(b[1] - b[0]) || Separates(b[^1] - b[0]), $"{eye}: {panels[i].Name} / {name}");
+                }
+            }
+            static float Cross(Vector2 u, Vector2 v) => u.X * v.Y - u.Y * v.X;
+        }
+    }
 
     [Fact]
     public void PartInspectionSplitsRepeatedFeaturesWithoutACncJob()

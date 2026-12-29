@@ -136,13 +136,49 @@ internal static class DrawingAnnotationLayout
         return candidates.OrderBy(candidate => candidate.Cost).ThenBy(candidate => candidate.Identity, StringComparer.Ordinal).ToArray();
     }
 
+    // In paper space the support is an exact projected circle, not the nearest
+    // segment of its display polygon. Changing angle preserves the controlled size.
+    internal static DrawingAnnotationIr OnRim(DrawingAnnotationIr label, DrawingViewIr view,
+        IReadOnlyList<DrawingAnnotationIr> placed, double radius, int side, int vertical)
+    {
+        var center = label.ProjectedAnchor;
+        var box = label.SelectedCandidate.Body;
+        var candidates = new List<DrawingAnnotationCandidateIr>();
+        foreach (var direction in new[] { side, -side })
+        foreach (var margin in new[] { 11d, 19d, 27d })
+        foreach (var angle in new[] { 25, 35, 15, 45, 55, 65 })
+        {
+            var y = vertical < 0 ? view.GeometryBounds.Y - margin : view.GeometryBounds.Bottom + margin;
+            var radians = angle * Math.PI / 180;
+            var dx = direction * Math.Sin(radians);
+            var dy = vertical * Math.Cos(radians);
+            var tip = new DrawingPoint2(center.X + radius * dx, center.Y + radius * dy);
+            var elbow = new DrawingPoint2(center.X + dx * (y - center.Y) / dy, y);
+            var dock = new DrawingPoint2(elbow.X + 5 * direction, y);
+            var body = box with { X = dock.X - (direction < 0 ? box.Width : 0), Y = y - box.Height / 2 };
+            if (!Contains(view.Viewport, Pad(body)) || body.Y < view.Viewport.Y + 7 || CollidesModel(body, view)) continue;
+            DrawingPoint2[] leader = [tip, elbow, dock];
+            var strokes = Segments(leader).ToArray();
+            if (placed.Any(a => Pad(a.SelectedCandidate.Body).Intersects(body)
+                || strokes.Any(s => SegmentIntersects(s.A, s.B, Pad(a.SelectedCandidate.Body)))
+                || a.Strokes.Any(old => SegmentIntersects(old.Start, old.End, Pad(body))
+                    || strokes.Any(s => Crosses(old.Start, old.End, s.A, s.B))))) continue;
+            var crossings = view.Primitives.Sum(p => Segments(p.Points).Count(e => Crosses(tip, elbow, e.A, e.B)));
+            var cost = crossings * 100 + Math.Abs((y - center.Y) / dy) + (direction == side ? 0 : 50);
+            candidates.Add(new($"{label.Identity}:{direction}:{margin}:{angle}", body, leader, "rim", angle, cost, []));
+        }
+        var best = candidates.MinBy(c => c.Cost) ?? throw new InvalidOperationException(
+            $"drawing-layout-impossible: No clear rim leader for {label.Identity} in {view.Identity}.");
+        return label with { ProjectedAnchor = best.Leader[0], SelectedCandidate = best, Candidates = candidates };
+    }
+
     internal static bool Contains(DrawingRect outer, DrawingRect inner) => inner.X >= outer.X && inner.Y >= outer.Y && inner.Right <= outer.Right && inner.Bottom <= outer.Bottom;
 
     internal static DrawingRect Pad(DrawingRect r) => new(r.X - .7, r.Y - .7, r.Width + 1.4, r.Height + 1.4);
     private static IEnumerable<(DrawingPoint2 A, DrawingPoint2 B)> Segments(IReadOnlyList<DrawingPoint2> points)
     { for (var i = 1; i < points.Count; i++) yield return (points[i - 1], points[i]); }
 
-    private static bool Crosses(DrawingPoint2 a, DrawingPoint2 b, DrawingPoint2 c, DrawingPoint2 d)
+    internal static bool Crosses(DrawingPoint2 a, DrawingPoint2 b, DrawingPoint2 c, DrawingPoint2 d)
     {
         static double Side(DrawingPoint2 p, DrawingPoint2 q, DrawingPoint2 r) => (q.X - p.X) * (r.Y - p.Y) - (q.Y - p.Y) * (r.X - p.X);
         return Side(a, b, c) * Side(a, b, d) < -1e-8 && Side(c, d, a) * Side(c, d, b) < -1e-8;

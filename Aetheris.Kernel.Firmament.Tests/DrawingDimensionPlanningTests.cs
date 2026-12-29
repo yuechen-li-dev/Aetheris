@@ -403,6 +403,26 @@ public sealed class DrawingDimensionPlanningTests
         Assert.Equal("Ø6.6 ±0.1", text["group:MOUNT"]);
         Assert.Equal("2X 6 ±0.1", text["dimension:POCKET:depth"]);
         Assert.Contains("Ø22 +0.021/0 THRU", text["group:BORE"]);
+        var detail = ir.Pages[1];
+        var top = detail.Views.Single(v => v.Identity == "TOP");
+        var bore = proof.Holes.Single(h => h.Group == "BORE");
+        var seat = proof.Holes.Where(h => h.Group == "MOUNT").OrderBy(h => h.Y).ThenBy(h => h.X).First();
+        CheckRim("hub:outside", bore, 44);
+        CheckRim("group:BORE", bore, bore.Diameter);
+        CheckRim("mount:entry", seat, seat.MouthDiameter!.Value);
+
+        void CheckRim(string id, DrawingDefinedHoleIr axis, double diameter)
+        {
+            var label = detail.Annotations.Single(a => a.Identity == id);
+            var path = label.SelectedCandidate.Leader;
+            Assert.Equal(3, path.Count);
+            Assert.Equal(label.ProjectedAnchor, path[0]);
+            Assert.Equal(path[1].Y, path[2].Y);
+            var dx = path[0].X - (top.GeometryBounds.X + axis.X * top.Scale);
+            var dy = path[0].Y - (top.GeometryBounds.Bottom - axis.Y * top.Scale);
+            Assert.Equal(diameter * top.Scale / 2, Math.Sqrt(dx * dx + dy * dy), 6);
+            Assert.Equal(0, dx * (path[1].Y - path[0].Y) - dy * (path[1].X - path[0].X), 6);
+        }
         var rows = ir.Pages.SelectMany(p => p.Tables).SelectMany(t => t.Rows);
         Assert.Contains(rows, r => r[0] == "P1" && r[1] == (asymmetric ? "29 ±0.2" : "30 ±0.2") && r[2] == (asymmetric ? "47 ±0.2" : "45 ±0.2"));
         Assert.Contains(rows, r => r.Count == 4 && r[1] == (asymmetric ? "13.875" : "12") &&

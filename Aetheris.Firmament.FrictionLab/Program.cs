@@ -1,5 +1,8 @@
 using Aetheris.Firmament.FrictionLab.Harness;
 
+if (args.FirstOrDefault() == "ssi-case")
+    return Aetheris.Firmament.FrictionLab.SsiLab.CorpusCase.Run(args);
+
 if (args.FirstOrDefault() == "cam-removal")
     return Aetheris.Firmament.FrictionLab.CamLab.RemovalLab.Run(args);
 

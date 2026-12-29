@@ -9,6 +9,10 @@ Aetheris.Firmament.FrictionLab is an **authoring friction lab** for Firmament, n
 - Emit STEP artifacts and per-run summary output for quick friction review.
 - Record authoring friction explicitly in `review.toon` instead of forcing workarounds.
 
+## Optional surface intersection research
+
+[The SSI lab](SsiLab/README.md) compares the bounded intersector to SolidCore and SCX with an external corpus. It runs separately from the Firmament part cases. No Rust installation or corpus is needed for normal builds or tests.
+
 ## Current cases
 
 The 14 parts under `Cases/` use Firmament V2. The original FL2 study recorded

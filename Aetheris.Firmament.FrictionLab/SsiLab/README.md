@@ -1,0 +1,63 @@
+# Surface intersection research
+
+This opt-in lab measures the surface intersector directly. It bypasses the Firmament compiler, solid assembly and STEP export. A failure here describes the selected intersector on one surface pair. It does not measure Helios import success.
+
+## Aetheris alone
+
+From the Aetheris root, place a trusted copy of [ssi-corpus at b04c8a6](https://github.com/jyviko/ssi-corpus/tree/b04c8a6093a8b3505d865d1dd874ec3879ccb1f9) under `artifacts/local/k8/ssi-corpus`. The runner imports its Python grader. Keep the corpus and all external sources out of Git.
+
+```powershell
+$k = 'artifacts/local/k8'
+$f = 'Aetheris.Firmament.FrictionLab'
+$j = "$k/ssi-corpus"
+python -m pip install --target "$k/python" numpy==2.2.6 scipy==1.15.3
+$env:PYTHONPATH = (Resolve-Path "$k/python").Path
+$env:OPENBLAS_NUM_THREADS = "1"
+dotnet build $f -c Release
+python -B "$f/SsiLab/compare.py" --corpus $j
+```
+
+To inspect a single answer without Python, run the following after building the lab.
+
+```powershell
+dotnet "$f/bin/Release/net10.0/Aetheris.Firmament.FrictionLab.dll" ssi-case "$j/cases/data/c1_plane_cyl_ellipse.json" "$k/ellipse.json"
+```
+
+The case adapter reads only `surfaces`. It passes planes, cylinders and spline patches to `BoundedSurfaceIntersector`. It preserves polynomial patches by dropping unit weights. The corpus uses degrees for cylinder angles and Cartesian spline controls in v-fastest order. The lab samples each branch at 4,001 parameters including the endpoints and evaluates both pcurves on their own supports.
+
+## External controls
+
+Use source snapshots of [SolidCraft at 0e4d6e36](https://github.com/tangency-labs/solidcraft/tree/0e4d6e365f5921bdde01d1ca19bf20f742f20333/solidcore) and [SCX at ea04dffb](https://github.com/tangency-labs/scx/tree/ea04dffbf4098c6c3d5120d498f8e00e39a3b930). Only the `solidcore` subtree of SolidCraft is needed. Builds can take several minutes. Use separate build directories for the two workspaces and the default Cargo target location. These commands assume PowerShell on Windows. On Unix omit the executable suffix.
+
+```powershell
+$s = "$k/solidcraft/solidcore"
+$x = "$k/scx"
+$env:RUSTUP_HOME = "$(Resolve-Path $k)/rustup"
+rustup toolchain install 1.100.1 --profile minimal --no-self-update
+rustup toolchain install 1.100.0 --profile minimal --no-self-update
+cargo +1.100.1 build --manifest-path "$s/Cargo.toml" --release --locked -p goldens
+$env:SCX_SSI_CORPUS = (Resolve-Path "$j/cases/data").Path
+Remove-Item Env:SCX_SSI_CASES, Env:SCX_SSI_SAMPLED -ErrorAction SilentlyContinue
+$env:SCX_SSI_OUT = "$(Resolve-Path $k)/strict.txt"
+cargo +1.100.0 test --manifest-path "$x/Cargo.toml" --release --locked -p scx-ssi --test corpus -- --ignored --nocapture score_corpus
+$env:SCX_SSI_SAMPLED = "1"
+$env:SCX_SSI_OUT = "$(Resolve-Path $k)/sampled.txt"
+cargo +1.100.0 test --manifest-path "$x/Cargo.toml" --release --locked -p scx-ssi --test corpus -- --ignored --nocapture score_corpus
+Remove-Item Env:SCX_SSI_SAMPLED
+$probe = python -B "$f/SsiLab/build_scx.py" $x
+python -B "$f/SsiLab/compare.py" --corpus $j --goldens "$s/target/release/goldens.exe" --scx-probe $probe --scx "$k/strict.txt" --sampled "$k/sampled.txt"
+```
+
+The native SCX test expects the directory **containing the individual JSON cases**. Passing the repository root picks up two index files instead. A green Cargo test means that the inputs loaded. Read the actual table for geometry outcomes. Keep the tables from the same input snapshot and build as the probe.
+
+## Reading a run
+
+The first output line gives a fresh directory in `artifacts/local/frictionlab/ssi`. Open `cases.csv` for a case-by-case comparison, `summary.json` for aggregate counts and file digests, and each engine's JSON for diagnostics. Each engine has a separate folder of raw answers. Missing observations, mismatched case lists, crashes, timeouts and setup errors fail the run. Geometry verdicts are research data.
+
+- `aetheris`, `ssi` (SolidCore marched points), `solidcore-ssi` (fitted curves) and `scx-fixed` use the same Python scorer, a requested tolerance of 1e-6 and accuracy check of 1e-5. The scorer applies its own per-case coverage and conditioning rules. SolidCore's `goldens --ssi-case` selects the two engines separately. Neither uses the SMLib fallback.
+- `scx-fixed` links the native test build's libraries. The helper compiles a private copy of its case loader and sampling utilities under the ignored output directory. It uses the strict entry point, native work budget and 4,001 samples per section. Region boundaries follow the upstream sampler. Only traced branches supply UV samples. A missing lift measurement is unmeasured.
+- `scx` and `scx-sampled` preserve SCX's own verdicts. Its native scorer tightens tolerances for small features, checks certificates and uses different sampling. The second mode retries eligible refusals. The six published Yang data cases excluded upstream stay excluded from every SCX mode. The common slice contains 113 cases.
+- `CLASSIFICATION-ONLY` identifies a contact or coincidence without returning its geometry. Neither a label nor a refusal earns a pass, even on empty truth. An affirmative empty answer is graded normally. The extra `max_lift` diagnostic compares 3D and lifted UV samples at matching indices. Aetheris uses the same parameter. SolidCore samples each curve over its own interval, so a gap can reflect a difference in parameterization.
+- When point-only sets trigger integer overflow in the scorer's spatial index, the runner repeats the grade with direct point distances. A disagreement stops the run. Per-case warnings and the second verdict stay visible.
+
+The score cannot establish mathematical completeness between samples. Build times, process startup, sampling and native timing scopes differ across engines. Do not rank runtime from these reports.

@@ -336,6 +336,11 @@ Motion target. A wrapper can re-export a nested public channel with
 `Mate Bend = Unit.Bend;`. These aliases retain the realized Mate's stable ID,
 so two public aliases cannot become independent writers for one coordinate.
 
+A [planetary Coupling](../../firmament/gears.md#drive-a-planetary-assembly)
+exposes the sun as a revolute input. Target `Drive.Sun.angle` for a coupling
+named `Drive`. The solver derives the carrier and planet angles from the
+engaged tooth counts.
+
 Declare `Motion` and reusable `Keyframes` in the root Assembly or its module:
 
 ```firmament

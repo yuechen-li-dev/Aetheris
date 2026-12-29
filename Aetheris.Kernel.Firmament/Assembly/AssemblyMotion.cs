@@ -27,6 +27,7 @@ public static class AssemblyMotion
             ? Wrap(seconds, clip.DurationSeconds) : Math.Clamp(seconds, 0, clip.DurationSeconds);
         // Coordinates a closure derives are solved by the pose evaluator, never written here.
         var derived = assembly.Closures.SelectMany(c => c.DerivedJoints).ToHashSet(StringComparer.Ordinal);
+        if (assembly.Planetary is { } gears) derived.UnionWith(gears.Followers.Select(f => f.Joint));
         var state = (assembly.Joints ?? []).Where(j => j.DegreesOfFreedom == 1 && !derived.Contains(j.Name)).ToDictionary(j => j.Name, j => j.DefaultState, StringComparer.Ordinal);
         var variables = Variables(assembly, state);
         var joints = (assembly.Joints ?? []).ToDictionary(j => j.MateStableId, StringComparer.Ordinal);
@@ -51,6 +52,13 @@ public static class AssemblyMotion
             state[track.JointName] = sampled;
             foreach (var name in CoordinateNames(assembly.Name, joints[track.MateStableId], track.Curve.ValueDimension))
                 variables[name] = new(sampled, Unit(track.Curve.ValueDimension));
+            if (assembly.Planetary is { } stage && track.JointName == stage.Driver)
+                foreach (var ratio in stage.Followers)
+                {
+                    var follower = joints.Values.Single(j => j.Name == ratio.Joint);
+                    foreach (var name in CoordinateNames(assembly.Name, follower, AssemblyMotionDimension.Angle))
+                        variables[name] = new(ratio.At(sampled), "deg");
+                }
             complete.Add(track.MateStableId); return true;
         }
         foreach (var track in clip.Tracks) if (!Track(track)) return new([], diagnostics, state);

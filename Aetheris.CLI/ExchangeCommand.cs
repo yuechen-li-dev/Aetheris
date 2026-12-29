@@ -118,8 +118,9 @@ internal static class ExchangeCommand
         };
         if (!result.IsSuccess || result.Ir is not { } ir)
             throw new InvalidDataException(string.Join(" | ", result.Diagnostics.Select(d => d.Message)));
-        if (carrier != null)
+        if (carrier != null || ir.Planetary != null)
         {
+            carrier ??= string.Join(".", ir.Instances.Single(i => i.StableId == ir.Planetary!.Carrier).Path.Segments.Skip(1));
             var plan = PlanetaryExchange.Plan(ir, carrier);
             var step = AssemblyIrAp242Exporter.Export(result);
             if (!step.IsSuccess) throw new InvalidDataException(string.Join(" | ", step.Diagnostics.Select(d => d.Message)));

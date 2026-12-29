@@ -84,6 +84,46 @@ Try changing the example's satellite phase from 10° to 0°. `asm inspect --json
 
 Read `gearResult.engagement` separately from `compatibilityStatus`. Without an explicit assertion a bad pose produces a warning and the original ratio remains available. This check covers parallel-axis external and external/internal spur gears with coincident axial starts. It checks pitch-circle indexing, not continuous tooth contact or clearance elsewhere on the profiles. Unplaced model pairs have no occurrence pose to test. Ratchet/pawl indexing keeps its separate meaning above.
 
+## Drive a planetary assembly
+
+The [4:1 reduction](../../../fixtures/Canonical/AssemblyInterfaces/planetary-drive.firmament)
+uses two 20-tooth planets, a 20-tooth sun and a 60-tooth ring. Its root assembly
+declares the moving members after the gear interfaces.
+
+```firmament
+Coupling Drive: Planetary {
+    sun: Input
+    ring: FixedRing
+    carrier: Arm
+    fixed: Ring
+}
+```
+
+Use occurrence paths, including subassembly names for nested parts. Each planet
+needs an aligned `EngagementPhase` with both the sun and the ring. The compiler
+finds the planets from those pairs. Keep the sun and ring coaxial, with all
+gear axes pointing in the same direction. Attach pins to the carrier's frames.
+
+Drive `Drive.Sun.angle` in a [Motion](../reference/language/assemblies-and-motion.md#shared-datums-and-articulated-motion).
+`Drive.Carrier.angle` and the numbered `Drive.Planet1.angle` coordinates are
+derived. For sun, ring and planet tooth counts S, R and P, the carrier turns
+S / (S + R) times the sun travel. Each planet turns −R / P times the carrier
+travel **relative to the carrier**. Add the carrier angle for the planet's
+orientation in the assembly.
+
+```sh
+aetheris asm motion fixtures/Canonical/AssemblyInterfaces/planetary-drive.firmament --clip Turn --time 1 --json
+```
+
+At one second, expect 360° at the sun, 90° at the arm and −270° at each
+spindle. Angles retain whole turns. Use `--endpoint` to inspect the end of
+a loop before it wraps. A loop must return every occurrence to its starting
+orientation, including the planets. Use `repeat: Once` for shorter strokes.
+
+This supports one simple fixed-ring spur stage without other movable joints,
+springs or closures. It models ideal motion. Tooth forces, backlash take-up
+and collision response are outside the solver.
+
 ## Parameters and boundaries
 
 | Family | Status | Required | Optional | Boundary |

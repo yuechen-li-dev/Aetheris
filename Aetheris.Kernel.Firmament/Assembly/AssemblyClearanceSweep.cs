@@ -73,11 +73,16 @@ internal static class AssemblyClearanceSweep
                 double total = 0;
                 foreach (var joint in chain)
                 {
-                    var track = clip.Tracks.FirstOrDefault(t => t.MateStableId == joint.MateStableId);
+                    var ratio = ir.Planetary?.Followers.FirstOrDefault(f => f.Joint == joint.Name);
+                    var input = ratio == null ? joint.Name : ir.Planetary!.Driver;
+                    var track = clip.Tracks.FirstOrDefault(t => t.JointName == input);
                     if (track == null) continue;
-                    var position = pose.State[joint.Name];
-                    var delta = Math.Max(Math.Abs(AssemblyMotion.Sample(track.Curve, lo) - position),
-                        Math.Abs(AssemblyMotion.Sample(track.Curve, hi) - position));
+                    double TravelAt(double time)
+                    {
+                        var value = AssemblyMotion.Sample(track.Curve, time);
+                        return Math.Abs((ratio?.At(value) ?? value) - pose.State[joint.Name]);
+                    }
+                    var delta = Math.Max(TravelAt(lo), TravelAt(hi));
                     if (delta == 0) continue;
                     if (joint.Family == MechanicalInterfaceFamily.Prismatic) { total += delta; continue; }
                     // Change joints root first. Each downstream lever arm is still in its

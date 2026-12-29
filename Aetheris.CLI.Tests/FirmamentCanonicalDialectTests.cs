@@ -7,7 +7,7 @@ public sealed class FirmamentCanonicalDialectTests
     private static readonly Regex NonCanonicalVocabulary = new(
         // Artifact/declaration vocabulary still distinguishes these samples
         // from the legacy grammar. Property casing is a convention, not a gate.
-        @"(?m)^\s*(?:model|solid|modify|analysis|fixed|force|pmi)\b|^\s*units\s+(?!:)",
+        @"(?m)^\s*(?:model|solid|modify|analysis|fixed(?![ \t]*:)|force|pmi)\b|^\s*units\s+(?!:)",
         RegexOptions.CultureInvariant);
 
     private static readonly Regex FirmamentFence = new(
@@ -17,6 +17,13 @@ public sealed class FirmamentCanonicalDialectTests
     private static readonly Regex OwnedSnakeCase = new(
         @"\b(?:body_resource|datum_refs|minimum_floor_thickness|counterbore_diameter|counterbore_depth|countersink_diameter|countersink_angle|inside_radius|k_factor|surface_family)\b",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
+    [Fact]
+    public void FixedMemberIsDistinctFromALegacyFixedDeclaration()
+    {
+        Assert.False(NonCanonicalVocabulary.IsMatch("    fixed: Ring"));
+        Assert.True(NonCanonicalVocabulary.IsMatch("    fixed Mount {"));
+    }
 
     [Fact]
     public void CanonicalFixtures_UseArtifactFirstVocabulary()

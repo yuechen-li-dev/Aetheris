@@ -165,18 +165,20 @@ Omit motion options when you need only the solved pose.
 
 ## Drive a planetary stage
 
-Use `--planetary` followed by the carrier's part path relative to the assembly
-root. This grounds the internal ring and leaves the sun as the input. In the
+For an authored [planetary coupling](../firmament/gears.md#drive-a-planetary-assembly),
+use `--mates`. For a static stage use `--planetary` followed by the carrier's
+part path relative to the assembly root. Both use the same kinematics, with
+the internal ring grounded and the sun as input. In the
 [two-planet example](../../../fixtures/Canonical/AssemblyInterfaces/planetary-drive.firmament),
 one turn of the 20-tooth sun advances the arm a quarter turn inside a 60-tooth ring.
 
 ```powershell
 $model = "fixtures/Canonical/AssemblyInterfaces/planetary-drive.firmament"
-aetheris exchange out solidworks artifacts/local/sw-drive $model --planetary Arm
+aetheris exchange out solidworks artifacts/local/sw-drive $model --mates
 dotnet run --project tools/Aetheris.Connectors -- translate-solidworks artifacts/local/sw-drive
 aetheris exchange qualify artifacts/local/sw-drive --json
 
-aetheris exchange out fusion artifacts/local/fusion-drive $model --planetary Arm
+aetheris exchange out fusion artifacts/local/fusion-drive $model --mates
 # Run AetherisExchange in Fusion and select fusion-drive/request.json.
 aetheris exchange qualify artifacts/local/fusion-drive --json
 ```

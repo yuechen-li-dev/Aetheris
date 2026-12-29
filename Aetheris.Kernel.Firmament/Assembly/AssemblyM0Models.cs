@@ -337,6 +337,7 @@ public sealed record AssemblyIr(
     IReadOnlyList<ConceptIrKeyedPointSetValue>? ConceptPoints = null,
     AssemblyAnnotations? Annotations = null)
 {
+    public AssemblyPlanetaryIr? Planetary { get; init; }
     public IReadOnlyList<AssemblyMotionIr> Motions { get; init; } = [];
     /// <summary>Kinematic loops closed by derived coordinates; see <see cref="AssemblyClosureIr"/>.</summary>
     public IReadOnlyList<AssemblyClosureIr> Closures { get; init; } = [];

@@ -28,4 +28,21 @@ Assembly Reduction {
     Interface<Gear> RingLeft { A: Reduction.Left.Mesh; B: Reduction.FixedRing; EngagementPhase: 0deg; }
     Interface<Gear> SunRight { A: Reduction.Right.Mesh; B: Reduction.Input; EngagementPhase: 0deg; }
     Interface<Gear> RingRight { A: Reduction.Right.Mesh; B: Reduction.FixedRing; EngagementPhase: 0deg; }
+    Coupling Drive: Planetary {
+        sun: Input
+        ring: FixedRing
+        carrier: Arm
+        fixed: Ring
+    }
+}
+
+Motion Turn {
+    duration: 4s
+    repeat: Loop
+    Track Motor {
+        target: Drive.Sun.angle
+        interpolation: Linear
+        Keyframe Start { at: 0s; value: 0deg }
+        Keyframe Finish { at: 4s; value: 1440deg }
+    }
 }

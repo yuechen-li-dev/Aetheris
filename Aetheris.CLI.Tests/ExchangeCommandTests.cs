@@ -23,7 +23,7 @@ public sealed class ExchangeCommandTests
             var dir = Path.Combine(work.FullName, "job");
             int Stage(string carrier) => CliRunner.Run(["exchange", "out", "fusion", dir, source, "--planetary", carrier, "--json"], log, log);
             Assert.Equal(1, Stage("Input"));
-            Assert.Contains("separate carrier", log.ToString());
+            Assert.Contains("declared carrier Arm", log.ToString());
             Assert.False(Directory.Exists(dir));
             Assert.True(Stage("Arm") == 0, log.ToString());
             var job = JsonNode.Parse(File.ReadAllText(Path.Combine(dir,"request.json")))!;

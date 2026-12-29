@@ -338,7 +338,11 @@ export class Aetheris {
   dispose(): Promise<void>;
   terminate(): void;
 }
-export interface MotionClip { readonly name: string; readonly durationSeconds: number; readonly repeat: 'Once' | 'Loop'; readonly tracks: readonly { readonly name: string; readonly mateStableId: string; readonly jointName: string; readonly valueDimension: 'Angle' | 'Length' }[] }
+export interface MotionGearing {
+  readonly driver: string;
+  readonly followers: readonly { readonly joint: string; readonly numerator: number; readonly denominator: number; readonly relativeTo: string }[];
+}
+export interface MotionClip { readonly gearing?: MotionGearing | null; readonly name: string; readonly durationSeconds: number; readonly repeat: 'Once' | 'Loop'; readonly tracks: readonly { readonly name: string; readonly mateStableId: string; readonly jointName: string; readonly valueDimension: 'Angle' | 'Length' }[] }
 export interface MotionPose { readonly revision: number; readonly motion: string; readonly timeSeconds: number; readonly state: Readonly<Record<string, number>>; readonly transforms: readonly { readonly id: string; readonly matrix: readonly number[] | Float64Array }[] }
 export class ModelSession {
   readonly displayMeshDeferred: boolean;

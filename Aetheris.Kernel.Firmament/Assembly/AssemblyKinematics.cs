@@ -88,6 +88,19 @@ public static class AssemblyKinematics
         if (diagnostics.Count > 0) return new([], diagnostics, new System.Collections.ObjectModel.ReadOnlyDictionary<string, double>(
             state.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal)));
 
+        if (assembly.Planetary is { } stage)
+        {
+            foreach (var follower in stage.Followers)
+            {
+                if (state.ContainsKey(follower.Joint))
+                    diagnostics.Add(new("assembly-coupling-derived-write", $"'{follower.Joint}' follows the sun. Drive {stage.Driver} instead."));
+                var angle = follower.At(snapshot[stage.Driver]);
+                if (!double.IsFinite(angle))
+                    diagnostics.Add(new("assembly-coupling-invalid-angle", $"The input exceeds the finite range of {follower.Joint}."));
+                snapshot[follower.Joint] = angle;
+            }
+            if (diagnostics.Count != 0) return new([], diagnostics, snapshot);
+        }
         var world = Pose(assembly, snapshot, diagnostics);
         if (world is not null && assembly.Closures.Count > 0)
         {

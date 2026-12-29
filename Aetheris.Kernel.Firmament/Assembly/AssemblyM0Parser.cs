@@ -45,7 +45,7 @@ public sealed class AssemblyM0Parser
 
     private static bool OwnsStatement(DeclarationSyntax statement, DeclarationSyntax owner) => statement.Type.Name.Text switch
     {
-        "Interface" or "Mate" or "Closure" or "Spring" or "Pattern" or "Expose" or "expose" or "Relation" or "FrameTransform" or "Pmi" or "Motion" or "Keyframes" or "Appearance" or "Material" => true,
+        "Interface" or "Mate" or "Closure" or "Coupling" or "Spring" or "Pattern" or "Expose" or "expose" or "Relation" or "FrameTransform" or "Pmi" or "Motion" or "Keyframes" or "Appearance" or "Material" => true,
         "Assert" or "ToleranceStackup" => true,
         "OpenCascade" => FirmamentAssertionSyntax.IsAssertion(statement),
         "Struct" => statement.Modifiers.Any(m => m.Name.Text == "Concept"),

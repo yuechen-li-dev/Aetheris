@@ -677,6 +677,12 @@ public static partial class Program
                 diagnostics = compiled.Diagnostics, changes, timings,
                 exportFormats = ProductArtifactExporter.Options(_stepText is not null || _stepWriter is not null, _assembly is null && _scene is null),
                 motions = (_assembly?.Motions ?? []).Select(m => new { m.Name, m.DurationSeconds, repeat = m.Repeat.ToString(),
+                    gearing = _assembly?.Planetary is { } stage ? new
+                    {
+                        stage.Driver,
+                        followers = stage.Followers.Select(f => new { f.Joint, f.Numerator, f.Denominator,
+                            relativeTo = _assembly.Joints!.Single(j => j.Name == f.Joint).ParentOccurrenceId })
+                    } : null,
                     tracks = m.Tracks.Select(t => new { t.Name, t.MateStableId, t.JointName, valueDimension = t.Curve.ValueDimension.ToString() }) }).ToArray()
             };
             _currentDefinitions = compiled.Mesh is AssemblyDisplayMeshDocument document ? document.Definitions.Cast<object>().ToArray() : [];

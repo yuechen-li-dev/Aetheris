@@ -1,0 +1,21 @@
+Concept GearFit(teeth: Int, moduleSize: Length, bore: Length, wall: Length) {
+    rootWall: bore + 2 * wall <= moduleSize * (teeth - 2.5)
+}
+
+Template<teeth: Int = 24 within 17..80, moduleSize: Length = 2mm,
+         bore: Length = 20mm, wall: Length = 3mm>
+Model GearFamily {
+    units: mm
+    Require positive => moduleSize > 0mm && bore > 0mm && wall > 0mm
+    Require fit => GearFit(teeth, moduleSize, bore, wall)
+    SpurGear DriveGear {
+        Module: moduleSize
+        Teeth: teeth
+        PressureAngle: 20deg
+        FaceWidth: 10mm
+        BoreDiameter: bore
+        Phase: 0deg
+    }
+}
+
+Model Drive = GearFamily<teeth: 24>

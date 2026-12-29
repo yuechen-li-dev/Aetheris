@@ -19,5 +19,6 @@ The [K2 report](../reports/2026-12/kernel-k2.md) covers Forge MCP replay, the re
 The [K3 report](../reports/2026-12/kernel-k3.md) records unequal polygon matching, the cyclic-start sweep and the moving-notch refusal.
 The [K4 report](../reports/2026-12/kernel-k4.md) follows measured STEP gaps through bore edits, a shortened edge and repeated exports.
 The [K5 report](../reports/2026-12/kernel-k5.md) compares bearing mount rim leaders and PMI collisions in printed and 3D drawings.
+The [K6a and K6b report](../reports/2026-12/kernel-k6ab.md) checks typed plate presets and Concept-derived gear limits against compiled parts.
 
 Each stage should leave a deterministic local regression. External kernels stay optional for the routine test lane. A numerical interval passing a finite sweep establishes coverage of that sweep only.

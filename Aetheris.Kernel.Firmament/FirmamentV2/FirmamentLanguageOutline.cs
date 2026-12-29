@@ -102,7 +102,8 @@ public static partial class FirmamentLanguageOutlineService
         var edges = new List<FirmamentOutlineEdge>();
         var externals = new List<FirmamentOutlineExternal>();
         foreach (var entry in all) Resolve(entry, roots, source, edges, externals);
-        var nodes = all.Select(entry => Node(entry, source) with { TemplateControls = Controls(entry, roots, source) }).ToArray();
+        var records = new Lazy<ControlCatalog?>(() => parse.IsSuccess ? ControlCatalog.Read(source, all) : null);
+        var nodes = all.Select(entry => Node(entry, source) with { TemplateControls = Controls(entry, roots, source, records) }).ToArray();
         var diagnostics = parse.Diagnostics.Select(d => new FirmamentOutlineDiagnostic(d.Severity, d.Code, d.Message,
             d.SourceSpan is { } s ? new FirmamentOutlineSpan(s.Start, s.Length) : null)).ToArray();
         return new(Version, document, revision, nodes, edges.Distinct().ToArray(), externals.Distinct().ToArray(), diagnostics);

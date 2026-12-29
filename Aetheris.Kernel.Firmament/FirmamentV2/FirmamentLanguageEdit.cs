@@ -5,7 +5,7 @@ using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 namespace Aetheris.Kernel.Firmament.FirmamentV2;
 
 /// <summary>One structural edit, addressed by outline node ids (<see cref="FirmamentLanguageOutlineService"/>).
-/// <c>Kind</c> is <c>setField</c>, <c>setValue</c> (Static initializer), <c>removeField</c>, <c>insertDeclaration</c>, <c>removeDeclaration</c>,
+/// <c>Kind</c> is <c>setField</c>, <c>setValue</c> (Static initializer), <c>setTablePreset</c> (Static selector), <c>removeField</c>, <c>insertDeclaration</c>, <c>removeDeclaration</c>,
 /// <c>renameDeclaration</c>, <c>moveDeclaration</c>, <c>insertFeature</c> <c>extractFeature</c> or <c>nameFeature</c>.
 /// <c>removeDeclaration</c> and <c>moveDeclaration</c> also take a call node (a placed Feature).</summary>
 public sealed record FirmamentLanguageEditOperation(string Kind)
@@ -83,6 +83,7 @@ public static partial class FirmamentLanguageEditService
             {
                 "setField" => SetField(text, before, operation),
                 "setValue" => SetValue(text, before, operation),
+                "setTablePreset" => SetTablePreset(text, document, revision, operation),
                 "setPatternSource" or "setPatternBody" => SetPattern(text, before, operation),
                 "setSetEntry" => SetSetEntry(text, before, operation),
                 "removeField" => RemoveField(text, before, operation),
@@ -112,6 +113,25 @@ public static partial class FirmamentLanguageEditService
     }
 
     // ---- Operations -------------------------------------------------------------------------
+
+    // Address the Static declaration explicitly. Changing a shared catalog selection
+    // updates all its consumers. Never silently replace a computed selector.
+    private static (string, string?) SetTablePreset(string text, string document, string revision, FirmamentLanguageEditOperation op)
+    {
+        var choices = FirmamentLanguageOutlineService.Outline(text, document, revision).Nodes
+            .SelectMany(n => n.TemplateControls?.Presets ?? [])
+            .Where(p => p.Owner == op.Node && (op.Field is null || p.Path == op.Field))
+            .DistinctBy(p => p.SelectorSpan).ToArray();
+        if (choices.Length != 1 || !choices[0].Editable)
+            throw new FirmamentLanguageEditException("edit-preset-readonly",
+                "Choose one literal table selection by its Static owner and parameter path. Edit computed keys at their source.");
+        var preset = choices[0];
+        if (op.Span is not null && op.Span != preset.SelectorSpan)
+            throw new FirmamentLanguageEditException("edit-preset-stale", "The selector moved. Refresh the outline and select the row again.");
+        var option = preset.Options.FirstOrDefault(o => o.Selector == op.Value)
+            ?? throw new FirmamentLanguageEditException("edit-preset-unknown", $"Choose a listed selector from {preset.Table}.");
+        return (Replace(text, preset.SelectorSpan.Start, preset.SelectorSpan.Length, option.Selector), preset.Owner);
+    }
 
     private static (string, string?) SetValue(string text, SyntaxParseResult parse, FirmamentLanguageEditOperation op)
     {

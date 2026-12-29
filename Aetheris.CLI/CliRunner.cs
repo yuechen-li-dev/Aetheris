@@ -2336,6 +2336,10 @@ Model CanonicalPanel {
             linearPatterns = document?.StaticAuthoring?.LinearPatterns ?? [],
             planarAxes = document?.StaticAuthoring?.PlanarAxes ?? [],
             equationCurves = document?.StaticAuthoring?.EquationCurves ?? [],
+            templateControls = json && source.Contains("Template", StringComparison.Ordinal)
+                ? FirmamentLanguageOutlineService.Outline(source, fullPath, "").Nodes
+                    .Where(n => n.TemplateControls is not null).Select(n => new { n.Id, n.Name, Controls = n.TemplateControls }).ToArray()
+                : [],
             templateInstances = (document?.TemplateInstantiations ?? document?.ConceptIr?.TemplateInstantiations)?.Select(instance => new
             {
                 instance.Template,

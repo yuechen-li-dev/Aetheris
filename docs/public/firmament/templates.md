@@ -168,6 +168,45 @@ Static Rugged = Desktop with {
 
 The coherent flow is: Records, Static values, and Tables define finite data; `with` derives configurations; a Template specializes from them; `Require` rejects inadmissible combinations; Pattern expands finite features; the resulting ordinary declaration follows the normal compiler and materializer path.
 
+### Select a catalog row and retain overrides
+
+In the [table-driven mounting plate](../../../fixtures/Canonical/Templates/table-driven-mounting-plate.firmament),
+the `Standard` field chooses a width and height together. To use the larger
+blank and keep the thickness independent, change the derived specification
+and its application to the following.
+
+```firmament
+Static ThickLarge = BaseSpec with {
+    Standard: PlateStandards[Large]
+    Thickness: 10mm
+}
+Struct Plate = PlateTemplate<Spec: ThickLarge>
+```
+
+The same lookup works in a Record literal, a `with` field or a named
+`Static`. The selected row must have the field's declared Record type.
+Passing a Record to a Template still uses a named Static. Integer selectors
+are zero-based row indices. String and enum keys select rows by value.
+
+Run `aetheris inspect part.firmament --json` and find the instance in
+`templateControls`. The language outline exposes the same controls per node.
+
+- `presets` gives each selection's parameter path, owning Static node, current
+  row, selector span and typed options. Each option lists the Table cells.
+- `values` gives effective field values after overrides, their origins,
+  numeric units and inferred bounds. An omitted computed default follows
+  its driver. Only editable numeric literals appear in `inputs`.
+- `issues` identifies violated bounds. The compiler also checks requirements
+  that cannot be expressed as a range.
+
+For a literal selector, send `setTablePreset` to the language edit service.
+Use the preset's `owner` as `node`, its `path` as `field`, its `selectorSpan`
+as `span` and the option's exact `selector` as `value`. The operation replaces
+only the selector. **All consumers of that Static see the change.** To vary
+one part independently, give it its own derived specification as above.
+Computed selectors are read-only here. Rebuild the edited source before
+applying it.
+
 ## Concepts and Require
 
 A language `Concept` names a compile-time requirement. Structural Concepts specify
@@ -194,6 +233,23 @@ The established `Require Name { Actual: ... Expected: ... Tolerance: ... }` is a
 different, domain-owned dimensional constraint used by projected PMI. It retains
 its existing checking and projection path; it is not reinterpreted as a predicate
 bundle. See [PMI](pmi.md).
+
+### Read a limit from a Concept
+
+The [spur gear family](../../../fixtures/Regression/Reuse/gear-constraints.firmament)
+requires `bore + 2 * wall <= moduleSize * (teeth - 2.5)` and limits the tooth
+count to 17 through 80. With a 2 mm module and a 3 mm wall, 18 teeth allow
+a 25 mm bore under this rule. A 26 mm bore requires at least 19 teeth if
+the other inputs stay fixed. This relationship belongs to this family.
+
+The outline holds the other independent inputs fixed, recomputes dependent
+defaults and isolates one input at a time. It follows named Concept calls,
+conjunctions, addition, subtraction, multiplication by a known factor and
+division by a known nonzero value. Strict inequalities retain open endpoints.
+Integer suggestions round inward. Disjunctions, products of two expressions
+that both vary with the input, and divisors that depend on it do not yield
+slider bounds. Parameter limits describe individual checks. They cannot
+guarantee that the resulting solid builds or that a design is manufacturable.
 
 ## DFM policy families
 

@@ -666,10 +666,10 @@ public static partial class FirmamentV2Parser
         var domainDeclarations = MechanicalDeclarations(syntax.Document.Statements).ToArray();
         if (domainDeclarations.Any(d => Enum.TryParse<GearFamily>(d.Type.Name.Text, out _)))
         {
-            var gear = GearAuthoring.Bind(syntax);
+            var gear = GearAuthoring.Bind(syntax, conceptsChecked: templateExpansion.Instantiations.Count != 0);
             diagnostics.AddRange(gear.Diagnostics);
             return gear.IsSuccess
-                ? FirmamentV2ParseResult.Success(new(gear.ModelName, "mm", []), diagnostics.Append("firmament-v2-parse-succeeded").ToArray())
+                ? FirmamentV2ParseResult.Success(new(gear.ModelName, "mm", [], TemplateInstantiations: templateExpansion.Instantiations), diagnostics.Append("firmament-v2-parse-succeeded").ToArray())
                     with { ParserRoute = "UnifiedGear", OwnsUnifiedAdmission = true, BoundSchema = FirmamentFrontendSchema.Mechanical, BoundGear = gear, BoundSource = source, SyntaxDiagnostics = syntax.Diagnostics }
                 : FirmamentV2ParseResult.Failure(diagnostics.Append("firmament-v2-parse-failed").ToArray())
                     with { ParserRoute = "UnifiedGear", OwnsUnifiedAdmission = true, SyntaxDiagnostics = syntax.Diagnostics };

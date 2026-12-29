@@ -42,8 +42,9 @@ public static class FirmamentSyntaxParser
         private SyntaxToken Current => tokens[at];
         private SyntaxToken Previous => tokens[Math.Max(0, at - 1)];
         private bool End => Current.Kind == SyntaxTokenKind.End;
-        private bool LineBreak => at > 0 && source.AsSpan(Previous.Span.Start + Previous.Span.Length,
-            Current.Span.Start - Previous.Span.Start - Previous.Span.Length).ContainsAny('\r', '\n');
+        private bool LineBreak => at > 0 && HasBreak(Previous, Current);
+        private bool HasBreak(SyntaxToken left, SyntaxToken right) => source.AsSpan(left.Span.Start + left.Span.Length,
+            right.Span.Start - left.Span.Start - left.Span.Length).ContainsAny('\r', '\n');
 
         public Parser(string source, string file)
         {
@@ -600,7 +601,10 @@ public static class FirmamentSyntaxParser
                     // A product-tree tag starts the next statement, including after
                     // a newline-terminated field such as units: mm. It is not '<'
                     // arithmetic or a generic argument list on the preceding value.
-                    if (Pair("<", "/") || Is("<") && Peek(1).Kind == SyntaxTokenKind.Identifier && Peek(2).Kind == SyntaxTokenKind.Identifier) break;
+                    // In "a < b" followed by a declaration on the next line,
+                    // b and the next keyword do not form a tag header.
+                    if (Pair("<", "/") || Is("<") && Peek(1).Kind == SyntaxTokenKind.Identifier &&
+                        Peek(2).Kind == SyntaxTokenKind.Identifier && (LineBreak || !HasBreak(Peek(1), Peek(2)))) break;
                     if (!Operator(out var binary, out var precedence, out var width) || precedence < minimum || stopGreater && Is(">")) break;
                     at += width;
                     left = new BinarySyntax(left, binary, Expression(precedence + (binary == BinaryOperator.Power ? 0 : 1), allowObject, stopGreater), Span(start));

@@ -314,6 +314,7 @@ internal static class CanonicalStaticAuthoring
         }
         foreach (var record in catalog.Records.Values)
         {
+            if (record.InlineRow) continue; // Its enclosing declaration owns the source span.
             staticRecords.Add(new(record.Name, record.TypeName, record.Fields, record.SourceSpan));
             changes.Add((record.SourceSpan.Start, record.SourceSpan.Length, string.Empty));
         }

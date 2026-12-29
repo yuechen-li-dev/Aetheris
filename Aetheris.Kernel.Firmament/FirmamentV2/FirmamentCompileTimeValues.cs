@@ -188,9 +188,14 @@ internal sealed partial class FirmamentCompileTimeValues(string source)
                     if (LegacyWideInteger(fieldType, Slice(field.Value))) definitions.Remove(name);
                     else Add(name, Scalar(name, fieldType, field.Value, field.Span));
                 }
-                else if (schema.Fields.TryGetValue(field.Name.Text, out fieldType) && records.ContainsKey(fieldType)
-                    && FirmamentSyntaxValues.Reference(field.Value) is { } nested)
+                else if (schema.Fields.TryGetValue(field.Name.Text, out fieldType) && records.ContainsKey(fieldType))
                 {
+                    // Replacing a whole Record also replaces all inherited scalar
+                    // leaves. Table rows bind later in SetRecords.
+                    var prefix = d.Name.Text + "." + field.Name.Text + ".";
+                    foreach (var key in definitions.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToArray())
+                        definitions.Remove(key);
+                    if (FirmamentSyntaxValues.Reference(field.Value) is not { } nested) continue;
                     var original = statics.FirstOrDefault(s => s.Name!.Text == nested);
                     if (original is null) continue;
                     Record(original, depth + 1);

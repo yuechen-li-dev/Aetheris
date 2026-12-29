@@ -39,6 +39,11 @@ internal sealed record TemplateRecordTypeIr(string Name, ImmutableDictionary<str
 internal sealed record TemplateStaticRecordIr(string Name, string TypeName, ImmutableDictionary<string, string> Fields, FirmamentV2SourceSpan SourceSpan, string Provenance = "StaticRecord")
 {
     internal string? AuthoredName { get; init; }
+    internal readonly record struct FieldOrigin(string Owner, FirmamentV2SourceSpan? Selector = null);
+    internal ImmutableDictionary<string, FieldOrigin> FieldOrigins { get; init; } = ImmutableDictionary<string, FieldOrigin>.Empty;
+    internal FieldOrigin OriginOf(string field) => FieldOrigins.GetValueOrDefault(field, new FieldOrigin(Name));
+    internal bool InlineRow { get; init; }
+    internal (TemplateStaticTableIr Table, int Row, FirmamentV2SourceSpan Selector)? SelectedRow { get; init; }
 }
 internal sealed record TemplateStaticTableIr(string Name, string RowType, string? KeyField, ImmutableDictionary<string, ImmutableArray<string>> Columns, FirmamentV2SourceSpan SourceSpan);
 internal sealed record BoundTemplateRecordIr(string Parameter, string TypeName, string StaticName, ImmutableDictionary<string, string> Fields, FirmamentV2SourceSpan SourceSpan, string Provenance);
@@ -168,7 +173,7 @@ internal static class FirmamentV2TemplateExpansion
         var recordTypes = ParseRecordTypes(source, diagnostics);
         var tables = ParseStaticTables(source, recordTypes, enums, diagnostics);
         var staticRecords = ParseStaticRecords(source, recordTypes, enums, tables, diagnostics);
-        return staticRecords.Values
+        return staticRecords.Values.Where(record => !record.InlineRow)
             .OrderBy(record => record.Name, StringComparer.Ordinal)
             .Select(record => new HostStaticRecord(
                 record.Name,
@@ -845,51 +850,27 @@ internal static class FirmamentV2TemplateExpansion
                         var schema = recordTypes[type];
                         foreach (var duplicate in with.Body.Statements.OfType<FieldSyntax>().GroupBy(f => f.Name.Text).Where(g => g.Count() > 1))
                             diagnostics.Add(WithDuplicateField + ":" + name + ":" + duplicate.Key);
-                        var fields = Fields(with.Body, schema, name);
+                        var fields = Fields(with.Body, schema, name, out var origins);
                         foreach (var extra in fields.Keys.Where(f => !schema.Fields.ContainsKey(f))) diagnostics.Add(WithUnknownField + ":" + name + ":" + extra);
                         Check(fields, schema, name, WithTypeMismatch);
                         result[name] = new(name, type, parent.Fields.SetItems(fields), declaration.Span,
-                            parent.Provenance + "; derivedFrom:" + baseName + "; overrides:" + string.Join(",", fields.Keys.OrderBy(k => k, StringComparer.Ordinal)));
+                            parent.Provenance + "; derivedFrom:" + baseName + "; overrides:" + string.Join(",", fields.Keys.OrderBy(k => k, StringComparer.Ordinal)))
+                            {
+                                SelectedRow = parent.SelectedRow,
+                                FieldOrigins = parent.Fields.Keys.ToImmutableDictionary(k => k, k => origins.GetValueOrDefault(k, parent.OriginOf(k)), StringComparer.Ordinal)
+                            };
                     }
                 }
                 else if (declaration.Initializer is IndexSyntax index)
                 {
-                    var tableName = FirmamentSyntaxValues.Reference(index.Target) ?? "";
-                    if (!tables.TryGetValue(tableName, out var table)) continue;
-                    var lookup = index.Index is null ? "" : Text(index.Index.Span);
-                    if (scalars is not null && scalars.TryValue(lookup, out var lookupValue)) lookup = scalars.NominalExpression(lookupValue.Name);
-                    var row = -1;
-                    if (int.TryParse(lookup, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number)) row = number;
-                    else if (table.KeyField is null) diagnostics.Add(TableLookupTypeMismatch + ":" + table.Name + ":index-required");
-                    else
-                    {
-                        var keyType = recordTypes[table.RowType].Fields[table.KeyField];
-                        if (!TypeMatches(lookup, keyType, enums, recordTypes, result, scalars)) diagnostics.Add(TableLookupTypeMismatch + ":" + table.Name + ":expected-" + keyType + ":actual-" + lookup);
-                        else row = table.Columns[table.KeyField].IndexOf(lookup);
-                        if (row < 0) diagnostics.Add(TableKeyNotFound + ":" + table.Name + ":" + lookup);
-                    }
-                    var rowCount = table.Columns.Count == 0 ? 0 : table.Columns.First().Value.Length;
-                    if (row < 0 || row >= rowCount)
-                    {
-                        if (int.TryParse(lookup, out _)) diagnostics.Add(TableIndexOutOfRange + ":" + table.Name + ":" + lookup);
-                    }
-                    else if (annotatedType is not null && annotatedType != table.RowType)
-                        diagnostics.Add(WrongRecordType + ":" + name + ":expected-" + annotatedType + ":actual-" + table.RowType);
-                    else
-                    {
-                        var fields = table.Columns.ToDictionary(c => c.Key, c => c.Value[row], StringComparer.Ordinal);
-                        foreach (var field in fields.ToArray())
-                            if (scalars is not null && recordTypes[table.RowType].Fields.TryGetValue(field.Key, out var fieldType))
-                                fields[field.Key] = scalars.Field(name, field.Key, field.Value, fieldType, declaration.Span, diagnostics);
-                        var keyDetail = table.KeyField is null ? "" : " key:" + table.Columns[table.KeyField][row];
-                        result[name] = new(name, table.RowType, fields.ToImmutableDictionary(StringComparer.Ordinal), declaration.Span, "Table:" + table.Name + " row:" + row + keyDetail);
-                    }
+                    if (ResolveRow(index, name, annotatedType) is { } row) result[name] = row with { SourceSpan = declaration.Span };
                 }
                 else if (declaration.Initializer is ReferenceSyntax reference)
                 {
                     if (!result.TryGetValue(reference.Name.Text, out var parent)) continue;
                     if (annotatedType != parent.TypeName) diagnostics.Add(WrongRecordType + ":" + name + ":expected-" + annotatedType + ":actual-" + parent.TypeName);
-                    else result[name] = parent with { Name = name, SourceSpan = declaration.Span, Provenance = parent.Provenance + "; derivedFrom:" + parent.Name };
+                    else result[name] = parent with { Name = name, SourceSpan = declaration.Span, Provenance = parent.Provenance + "; derivedFrom:" + parent.Name,
+                        FieldOrigins = parent.Fields.Keys.ToImmutableDictionary(k => k, parent.OriginOf, StringComparer.Ordinal) };
                 }
                 else
                 {
@@ -899,11 +880,11 @@ internal static class FirmamentV2TemplateExpansion
                     var literalType = FirmamentSyntaxValues.Reference(literal?.Type) ?? type;
                     if (literalType != type) diagnostics.Add(WrongRecordType + ":" + name + ":expected-" + type + ":actual-" + literalType);
                     var body = literal?.Body ?? declaration.Body!;
-                    var fields = Fields(body, schema, name);
+                    var fields = Fields(body, schema, name, out var origins);
                     foreach (var missing in schema.Fields.Keys.Where(f => !fields.ContainsKey(f))) diagnostics.Add(RecordMissingField + ":" + name + ":" + missing);
                     foreach (var extra in fields.Keys.Where(f => !schema.Fields.ContainsKey(f))) diagnostics.Add(RecordExtraField + ":" + name + ":" + extra);
                     Check(fields, schema, name, RecordFieldTypeMismatch, scalarOnly: true);
-                    result[name] = new(name, type, fields.ToImmutableDictionary(StringComparer.Ordinal), declaration.Span);
+                    result[name] = new(name, type, fields.ToImmutableDictionary(StringComparer.Ordinal), declaration.Span) { FieldOrigins = origins };
                 }
                 pending.Remove(pendingDeclaration); progressed = true;
             }
@@ -928,9 +909,57 @@ internal static class FirmamentV2TemplateExpansion
         return result;
 
         string Text(FirmamentV2SourceSpan span) => source.Substring(span.Start, span.Length);
-        Dictionary<string, string> Fields(BlockSyntax body, TemplateRecordTypeIr schema, string name)
+        // A Table selection has the same nominal row type and key rules in a
+        // Static, a nested Record literal and a derived Record override.
+        TemplateStaticRecordIr? ResolveRow(IndexSyntax index, string name, string? expected)
+        {
+            if (!tables.TryGetValue(FirmamentSyntaxValues.Reference(index.Target) ?? "", out var table)) return null;
+            var lookup = index.Index is null ? "" : Text(index.Index.Span);
+            if (scalars is not null && scalars.TryValue(lookup, out var value)) lookup = scalars.NominalExpression(value.Name);
+            if (expected is not null && expected != table.RowType)
+            {
+                diagnostics.Add(WrongRecordType + ":" + name + ":expected-" + expected + ":actual-" + table.RowType);
+                return null;
+            }
+            var schema = recordTypes[table.RowType];
+            if (!int.TryParse(lookup, NumberStyles.Integer, CultureInfo.InvariantCulture, out var row))
+            {
+                if (table.KeyField is null)
+                { diagnostics.Add(TableLookupTypeMismatch + ":" + table.Name + ":index-required"); return null; }
+                var keyType = schema.Fields[table.KeyField];
+                if (!TypeMatches(lookup, keyType, enums, recordTypes, result, scalars))
+                { diagnostics.Add(TableLookupTypeMismatch + ":" + table.Name + ":expected-" + keyType + ":actual-" + lookup); return null; }
+                row = table.Columns[table.KeyField].IndexOf(lookup);
+                if (row < 0) { diagnostics.Add(TableKeyNotFound + ":" + table.Name + ":" + lookup); return null; }
+            }
+            if (row < 0 || table.Columns.Count == 0 || table.Columns.Values.Any(column => row >= column.Length))
+            { diagnostics.Add(TableIndexOutOfRange + ":" + table.Name + ":" + lookup); return null; }
+            var fields = table.Columns.ToDictionary(c => c.Key, c => c.Value[row], StringComparer.Ordinal);
+            foreach (var field in fields.ToArray())
+                if (scalars is not null && schema.Fields.TryGetValue(field.Key, out var fieldType))
+                    fields[field.Key] = scalars.Field(name, field.Key, field.Value, fieldType, index.Span, diagnostics);
+            var keyDetail = table.KeyField is null ? "" : " key:" + table.Columns[table.KeyField][row];
+            return new(name, table.RowType, fields.ToImmutableDictionary(StringComparer.Ordinal), index.Span,
+                "Table:" + table.Name + " row:" + row + keyDetail) { SelectedRow = (table, row, index.Index!.Span) };
+        }
+
+        Dictionary<string, string> Fields(BlockSyntax body, TemplateRecordTypeIr schema, string name,
+            out ImmutableDictionary<string, TemplateStaticRecordIr.FieldOrigin> origins)
         {
             var fields = ParseRecordFields(Text(body.ContentSpan), schema.Fields, diagnostics, scalars, name);
+            // Identical inline lookups can share a row value, but each assignment
+            // keeps its own edit location, including an explicit same-row override.
+            var sites = ImmutableDictionary.CreateBuilder<string, TemplateStaticRecordIr.FieldOrigin>(StringComparer.Ordinal);
+            foreach (var field in body.Statements.OfType<FieldSyntax>())
+                sites[field.Name.Text] = new(name, (field.Value as IndexSyntax)?.Index?.Span);
+            origins = sites.ToImmutable();
+            // Index expressions cannot collide with authored identifiers. Intern
+            // them for the same nested-field traversal used by named Statics.
+            foreach (var field in body.Statements.OfType<FieldSyntax>())
+                if (field.Value is IndexSyntax index && schema.Fields.TryGetValue(field.Name.Text, out var expected)
+                    && recordTypes.ContainsKey(expected) && fields.TryGetValue(field.Name.Text, out var expression)
+                    && !result.ContainsKey(expression) && ResolveRow(index, expression, expected) is { } selected)
+                    result[expression] = selected with { InlineRow = true };
             foreach (var field in fields.ToArray())
                 if (schema.Fields.TryGetValue(field.Key, out var type) && scalars is not null)
                     fields[field.Key] = scalars.Field(name, field.Key, field.Value, type, body.Span, diagnostics);
@@ -1106,8 +1135,14 @@ internal static class FirmamentV2TemplateExpansion
                     }
                     AddInputs(authored);
                     var inputs = family.Arguments.InputOrigins.Where(origin => references.Contains(origin.Input)).ToArray();
+                    var message = $"Family '{instance}' fails requirement '{name}' ({expression}).";
+                    if (failed)
+                    {
+                        var guidance = FirmamentLanguageOutlineService.RequirementGuidance(moduleSource, family.Application.SourceSpan, instance, name);
+                        if (guidance.Length > 0) message += " " + guidance;
+                    }
                     scalars?.AddExpansionDiagnostics([FirmamentInputProvenance.Locate(new(failed ? RequireFailed : RequireNonBool, "error",
-                        $"Family '{instance}' fails requirement '{name}' ({expression}).", Target: instance)
+                        message, Target: instance)
                         { Stage = "Template requirement", ProducerCode = code },
                         family.Application.BindingScope + "/" + instance, inputs,
                         originalSpan?.Invoke(family.Application.SourceSpan))]);

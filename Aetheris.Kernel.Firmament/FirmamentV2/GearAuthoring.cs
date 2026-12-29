@@ -115,7 +115,7 @@ public static class GearAuthoring
     public static GearAuthoringDocument ParseDefinitions(string source) => Bind(FirmamentSyntaxParser.Parse(source), definitionsOnly: true);
     public static GearAuthoringDocument Parse(string source) => Bind(FirmamentSyntaxParser.Parse(source));
 
-    internal static GearAuthoringDocument Bind(SyntaxParseResult syntax, bool definitionsOnly = false)
+    internal static GearAuthoringDocument Bind(SyntaxParseResult syntax, bool definitionsOnly = false, bool conceptsChecked = false)
     {
         var declarations = FirmamentV2Parser.MechanicalDeclarations(syntax.Document.Statements).ToArray();
         // Definition extraction is an extension point of Assembly, not admission
@@ -132,7 +132,7 @@ public static class GearAuthoring
             .Where(f => FirmamentSyntaxFields.SameField(f.Name.Text, "Units")).ToArray();
         if (units.Length == 0 || units.Any(f => FirmamentSyntaxValues.Reference(f.Value) != "mm"))
             diagnostics.Add(Prefix + "units-invalid:mm-required");
-        if (!definitionsOnly) CloseScope(syntax.Document.Statements, diagnostics);
+        if (!definitionsOnly) CloseScope(syntax.Document.Statements, diagnostics, conceptsChecked);
         var gears = new List<GearAir>();
         foreach (var declaration in declarations.Where(IsGear))
         {
@@ -196,7 +196,7 @@ public static class GearAuthoring
         fields.Invalid(name); return null;
     }
 
-    private static void CloseScope(IEnumerable<StatementSyntax> statements, List<string> diagnostics)
+    private static void CloseScope(IEnumerable<StatementSyntax> statements, List<string> diagnostics, bool conceptsChecked)
     {
         foreach (var statement in statements)
         {
@@ -205,12 +205,14 @@ public static class GearAuthoring
             if (statement is DeclarationSyntax declaration)
             {
                 if (IsGear(declaration) || IsGearInterface(declaration)) continue;
+                // Only the unified compiler has type-checked these declarations.
+                if (conceptsChecked && declaration.Type.Name.Text == "Concept") continue;
                 if (declaration.Modifiers.Any(m => m.Name.Text is "Concept" or "Template")) continue;
                 if (declaration.Type.Name.Text is "Model" or "Struct" && declaration.Body is not null)
                 {
                     if (declaration.Type.Arguments.Count > 0 || declaration.Parameters.Count > 0 || declaration.Clauses.Count > 0 || declaration.Annotation is not null || declaration.Initializer is not null)
                         diagnostics.Add($"firmament-v2-domain-root-header-unsupported:{declaration.Type.Name.Text}:{declaration.Name?.Text}");
-                    CloseScope(declaration.Body.Statements, diagnostics); continue;
+                    CloseScope(declaration.Body.Statements, diagnostics, conceptsChecked); continue;
                 }
             }
             diagnostics.Add($"{FirmamentV2Parser.CanonicalDeclarationUnknown}:Gear:{(statement as DeclarationSyntax)?.Type.Name.Text ?? (statement as FieldSyntax)?.Name.Text ?? "expression"}");

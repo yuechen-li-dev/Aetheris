@@ -556,11 +556,12 @@ public sealed partial class AssemblyM1Pipeline
             GeometryExecutionMilliseconds = geometryWatch.Elapsed.TotalMilliseconds,
             PathMilliseconds = routeWatch.Elapsed.TotalMilliseconds
         };
-        return new(validatedIr, geometry, diagnostics, performance)
+        var result = new AssemblyM1CompilationResult(validatedIr, geometry, diagnostics, performance)
         {
             DefinitionInputKeys = definitions.Values.Where(definition => definition.InputKey is not null)
                 .ToDictionary(definition => definition.DefinitionIdentity, definition => definition.InputKey!, StringComparer.Ordinal)
         };
+        return AssemblyPlanAuthoring.Check(result, diagnostics);
     }
 
     private sealed record DefinitionJob(string Name, GearAir? Gear);

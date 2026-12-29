@@ -857,7 +857,7 @@ public static partial class Program
             }
             watch.Restart();
             var assemblyMeshPhase = BuildPerfTrace.Phase("web.assembly-display-mesh");
-            var mesh = _compilationSession.ExportDisplayMesh(compilation, planPrisms);
+            var mesh = AssemblyRemoval.PrepareViewer(_compilationSession.ExportDisplayMesh(compilation, planPrisms));
             assemblyMeshPhase.Dispose();
             var meshMs = watch.Elapsed.TotalMilliseconds;
             var nodes = compilation.Ir.Instances.OrderBy(instance => instance.Path.Segments.Count).Select(instance =>

@@ -115,6 +115,14 @@ export interface CharacteristicPlan {
   }[];
 }
 export interface DisplayMesh { readonly characteristicPlan?: CharacteristicPlan | null }
+export interface DisplayMesh { readonly removalPlan?: AssemblyRemovalPlan | null }
+export interface AssemblyRemovalPlan {
+  readonly status: 'Complete' | 'Blocked' | 'Unresolved';
+  readonly base: string;
+  readonly message: string;
+  readonly steps: readonly { readonly id: string; readonly path: string; readonly direction: string; readonly offsetMm: readonly number[] }[];
+  readonly blocks: readonly { readonly part: string; readonly direction: string; readonly obstacle: string }[];
+}
 export interface StepFinding { readonly code: string; readonly message: string }
 export interface StepAsset {
   readonly path: string; readonly sha256: string; readonly evidence: string;

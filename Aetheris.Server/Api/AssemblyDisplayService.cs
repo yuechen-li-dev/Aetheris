@@ -118,7 +118,7 @@ public static class AssemblyDisplayService
             error = string.Join(Environment.NewLine, compilation.Diagnostics.Select(diagnostic => $"{diagnostic.Code}: {diagnostic.Message}"));
             return false;
         }
-        var display = AssemblyDisplayMeshExporter.Export(compilation);
+        var display = AssemblyRemoval.PrepareViewer(AssemblyDisplayMeshExporter.Export(compilation));
         var definitions = display.Definitions.Select(LegacyDefinition).ToList();
         var diagnostics = display.Definitions.SelectMany(d => d.Diagnostics.Select(w =>
             new DisplayDiagnosticDto(w.Code, w.Message, null, null, "definition-tessellation", d.Id + ":" + w.FaceId))).ToList();

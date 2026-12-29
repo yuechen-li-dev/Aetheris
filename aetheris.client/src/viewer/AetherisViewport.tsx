@@ -1,4 +1,5 @@
 import { MeasurementTool, bindMeasurementPicking, measurementLines } from '@aetheris/three-telos';
+import { modelViewScene, mountModelViews, type ModelView } from '@aetheris/three-telos';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { TelosHost, clearColor } from "@aetheris/three-telos";
 import type { AetherisViewportProps } from "./viewportProps";
@@ -18,6 +19,16 @@ export type { AetherisViewportProps } from "./viewportProps";
 
 /** One graphics authority; legacy rendering is loaded only for unsupported browsers. */
 export function AetherisViewport(props: AetherisViewportProps) {
+  const controls = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState<ModelView | null>(null);
+  const source = props.assemblyPacket ?? props.displayScene;
+  const assembly = (props.assemblyPacket?.display?.occurrences.filter(o => o.definitionId).length ??
+    props.assemblyPacket?.occurrences.filter(o => o.definitionStableId).length ?? 0) > 1;
+  const available = !!props.assemblyPacket || !!props.displayScene?.renderables.length;
+  useEffect(() => {
+    setView(null);
+    if (available && controls.current) return mountModelViews(controls.current, assembly, setView, props.assemblyPacket?.display?.removalPlan);
+  }, [available, source, assembly]);
   const panel = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   const [tool, setTool] = useState<MeasurementTool>();
@@ -36,10 +47,13 @@ export function AetherisViewport(props: AetherisViewportProps) {
     return () => measurementTool.dispose();
   }, []);
   useEffect(() => {
-    tool?.setContext(props.measurementQuery, props.measurementDisabledReason || (!props.measurementQuery ? 'Load a BRep model to measure.' : ''));
-  }, [tool, props.measurementQuery, props.measurementDisabledReason, props.displayScene, props.assemblyPacket]);
+    tool?.setContext(props.measurementQuery, view ? 'Reset view to measure the original geometry.' :
+      props.measurementDisabledReason || (!props.measurementQuery ? 'Load a BRep model to measure.' : ''));
+  }, [tool, props.measurementQuery, props.measurementDisabledReason, props.displayScene, props.assemblyPacket, view]);
   return <div tabIndex={0} style={{width:'100%',height:'100%',position:'relative'}} aria-label="Model measurement workspace">
-    <ViewportRenderer {...props} measurementTool={tool} measurementTick={tick} /><div ref={panel} />
+    <ViewportRenderer {...props} modelView={view} showPmi={!view && props.showPmi} measurementTool={view ? undefined : tool} measurementTick={tick} />
+    <div ref={panel} hidden={!!view} />
+    {available && <div ref={controls} data-view={view?.mode} className="model-view-controls" />}
   </div>;
 }
 function ViewportRenderer(props: AetherisViewportProps) {
@@ -127,6 +141,7 @@ function TelosViewport(props: AetherisViewportProps & { onRetry(): void }) {
   const isolatedFace = inspectionFaces.find(f => f.key === isolatedFaceKey);
   const inspection = useRef({ mode: inspectionMode, face: isolatedFace });
   const lastModel = useRef<unknown>(undefined);
+  const lastSpread = useRef<ModelView["axis"] | "sequence" | undefined>(undefined);
   const apply = () => {
     const current = host.current;
     if (!current) return;
@@ -134,13 +149,17 @@ function TelosViewport(props: AetherisViewportProps & { onRetry(): void }) {
       theme = value.theme ?? ATELIER_VIEWPORT_THEME;
     current.setAA(value.aaMode ?? "SpatialOnly", value.aaDebug ?? "color");
     current.setPresentation(telosPresentation(theme));
-    const scene = inspectSurfaces(cadmataTelosScene(value), inspection.current.mode, inspection.current.face);
+    const scene = value.modelView ? modelViewScene(cadmataTelosScene(value), value.modelView) :
+      inspectSurfaces(cadmataTelosScene(value), inspection.current.mode, inspection.current.face);
     current.setScene({...scene, lines:[...scene.lines, ...measurementLines(value.measurementTool?.result ?? null)]});
     canvas.current?.setAttribute("data-concept-wires", String(current.scene.lines.filter(line => line.id.startsWith("concept:") && !line.id.endsWith(":halo")).length));
     current.background = clearColor(theme.sceneBackground);
     current.grid = value.showGrid !== false && theme.gridStyle.enabled;
     const model = value.assemblyPacket ?? value.displayScene;
-    if (lastModel.current !== model) {
+    const spread = value.modelView?.mode === "explode" ? value.modelView.axis :
+      value.modelView?.mode === "sequence" ? "sequence" : undefined;
+    if (lastModel.current !== model || lastSpread.current !== spread) {
+      lastSpread.current = spread;
       lastModel.current = model;
       current.fit();
     }
@@ -158,7 +177,7 @@ function TelosViewport(props: AetherisViewportProps & { onRetry(): void }) {
     if (!element) return;
     const click = (event: MouseEvent) => {
       const current = host.current;
-      if (!current) return;
+      if (!current || latest.current.modelView) return;
       const rect = element.getBoundingClientRect(),
         pixel: [number, number] = [
           event.clientX - rect.left,
@@ -277,7 +296,7 @@ function TelosViewport(props: AetherisViewportProps & { onRetry(): void }) {
         <option value="" disabled>Standard view</option><option value="iso">Isometric</option><option value="top">Top</option><option value="bottom">Bottom</option>
         <option value="front">Front</option><option value="back">Back</option><option value="left">Left</option><option value="right">Right</option>
       </select>
-      {inspectionFaces.length > 0 && (
+      {!props.modelView && inspectionFaces.length > 0 && (
         <details style={{ position: "absolute", left: 12, bottom: 12, zIndex: 3,
           background: (props.theme ?? ATELIER_VIEWPORT_THEME).annotation.background,
           color: (props.theme ?? ATELIER_VIEWPORT_THEME).annotation.text, padding: 8, maxWidth: 420 }}>

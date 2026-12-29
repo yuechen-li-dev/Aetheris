@@ -16,10 +16,10 @@ internal static class AssemblyStackupSyntax
         foreach (var declaration in owner.Body?.Statements.OfType<DeclarationSyntax>()
             .Where(FirmamentAssertionSyntax.IsAssertion) ?? [])
         {
-            if (declaration.Type.Name.Text == "OpenCascade") continue; // Bound by AssemblyOpenCascade.
+            if (declaration.Type.Name.Text is "OpenCascade" or "AssemblyPlan") continue; // Separate assertion owners.
             var name = declaration.Name?.Text ?? "";
             if (FirmamentAssertionSyntax.IsNear(declaration) || declaration.Type.Name.Text != "ToleranceStackup")
-            { Error("assembly-assert-kind-unsupported", "Assembly assertions require ToleranceStackup or OpenCascade.", declaration.Span); continue; }
+            { Error("assembly-assert-kind-unsupported", "Assembly assertions require ToleranceStackup, OpenCascade or AssemblyPlan.", declaration.Span); continue; }
             if (name.Length == 0 || declaration.Body is null || !names.Add(name))
             { Error("assembly-tolerance-assert-invalid", "ToleranceStackup requires a unique name and a field body.", declaration.Span); continue; }
             var fieldErrors = new List<string>();

@@ -124,6 +124,41 @@ This supports one simple fixed-ring spur stage without other movable joints,
 springs or closures. It models ideal motion. Tooth forces, backlash take-up
 and collision response are outside the solver.
 
+## Check a removal sequence
+
+On a rigid assembly, name the part to leave on the bench. The compiler finds
+an order and a direction for each remaining part. For example, the Helios
+planetary gearset can leave the carrier fixed and withdraw the east pin first.
+
+```firmament
+Assert AssemblyPlan Service {
+    base: Spider
+    Remove FirstPin { part: East.Pin; direction: +Z }
+}
+```
+
+Use occurrence paths relative to the root or fully qualified. Each optional
+`Remove` fixes one more step at the beginning of disassembly, in source order.
+Leave out every `Remove` to let the planner choose the whole sequence. Switching
+the first pull to `-Z` drives the head into the wheel. The diagnostic names
+the wheel and suggests a clear direction when one exists.
+
+Use `AssemblyPlan` alone to keep a blocked or unresolved assembly open for
+inspection. `Assert AssemblyPlan` makes either result a build error. One plan
+is allowed per root. The assembly display JSON includes `removalPlan`, with
+the base, status, obstruction witnesses and world-space offsets in mm.
+Read the steps backwards for installation. The offsets are measured from the
+original assembled pose. They leave room for previously withdrawn parts.
+
+The check covers independent rigid parts moving one at a time along world
+`+X`, `-X`, `+Y`, `-Y`, `+Z` or `-Z` from the rest pose. It uses projected
+triangle intersections over the entire pull, with a numerical threshold of
+1e-8 mm. Nominal sliding contact is allowed. Results depend on tessellation.
+They do not establish fits, tool access, gravity support, fastener release,
+rotating paths or the feasibility of moving a whole subassembly together.
+Open meshes, a spent comparison budget, or more than 48 parts or 180,000
+instanced triangles give an unresolved result.
+
 ## Parameters and boundaries
 
 | Family | Status | Required | Optional | Boundary |

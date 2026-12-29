@@ -6,6 +6,9 @@ export * from "./pick.js";
 export * from "./host.js";
 export * from "./adapters.js";
 export * from "./inspection.js";
+export * from "./modelView.js";
+export * from "./modelViewControls.js";
+export * from "./modelViewGroup.js";
 export * from "./presentation.js";
 
 export * from "./temporal.js";

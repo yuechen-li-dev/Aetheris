@@ -1,4 +1,6 @@
 import { bindMeasurementPicking, measurementGroup, type MeasurementTool } from '@aetheris/three-telos';
+import { modelViewScene, modelViewGroup, disposeModelView } from '@aetheris/three-telos';
+import { cadmataTelosScene } from './cadmataTelos';
 /* eslint-disable react-hooks/immutability -- Three.js cameras/renderers are intentionally configured through their imperative mutable API. */
 import { Html, Line, OrbitControls } from "@react-three/drei";
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
@@ -463,14 +465,14 @@ function FitCameraToScene({ displayScene }: { displayScene: DisplayScene | null 
 	return null;
 }
 
-function FitCameraToAssembly({ packet }: { packet: AssemblyDisplayPacketDto | null }) {
+function FitCameraToAssembly({ packet, spread }: { packet: AssemblyDisplayPacketDto | null; spread?: number | "auto" }) {
 	const { camera, controls, size } = useThree();
 	const bounds = useMemo(
 		() =>
 			packet
 				? sceneBoundsFromExtents(packet.bounds.minimum, packet.bounds.maximum)
 				: sceneBoundsFromExtents([], []),
-		[packet],
+		[packet, spread],
 	);
 	useEffect(() => {
 		if (!(camera instanceof OrthographicCamera) || !bounds.isValid) return;
@@ -481,7 +483,7 @@ function FitCameraToAssembly({ packet }: { packet: AssemblyDisplayPacketDto | nu
 		);
 		if (!fit) return;
 		camera.position.set(...fit.position);
-		camera.zoom = fit.zoom;
+		camera.zoom = spread === undefined ? fit.zoom : fit.zoom / 2;
 		camera.near = fit.near;
 		camera.far = fit.far;
 		camera.lookAt(...fit.target);
@@ -577,6 +579,7 @@ function ConceptWires({ packet }: { packet: DisplayPacket }) {
 }
 
 export function LegacyAetherisViewport({
+  modelView,
   measurementTool, measurementTick,
 	showConcepts = false,
 	displayScene = null,
@@ -598,6 +601,10 @@ export function LegacyAetherisViewport({
 	selectedAssemblyOccurrenceId = null,
 	onAssemblyOccurrenceSelect = () => undefined,
 }: AetherisViewportProps) {
+  const group = useMemo(() => modelView ? modelViewGroup(modelViewScene(
+    cadmataTelosScene({ displayScene, assemblyPacket, theme }), modelView)) : null,
+    [modelView, displayScene, assemblyPacket, theme]);
+  useEffect(() => () => { if (group) disposeModelView(group); }, [group]);
 	return (
 		<Canvas
 			style={{ display: "block", width: "100%", height: "100%", background: theme.sceneBackground }}
@@ -653,9 +660,10 @@ export function LegacyAetherisViewport({
 				intensity={theme.lights.fillIntensity}
 			/>
 			<FitCameraToScene displayScene={displayScene} />
-			<FitCameraToAssembly packet={assemblyPacket} />
+			<FitCameraToAssembly packet={assemblyPacket} spread={modelView?.mode === 'explode' ? modelView.axis : undefined} />
 			{showGrid && theme.gridStyle.enabled ? <AdaptiveLogGrid theme={theme} /> : null}
 			{showAxisGuide ? <AxisGuide theme={theme} /> : null}
+			{group ? <primitive object={group} /> : <>
 			{displayScene?.renderables.flatMap((renderable) =>
 				matchKind(renderable, {
 					AnalyticPatch: (patch) => [
@@ -727,6 +735,7 @@ export function LegacyAetherisViewport({
 			/>
 			<MeasurementGuides tool={measurementTool} tick={measurementTick} />
       <PickRayCapture onPickRay={onPickRay} />
+      </>}
 			<OrbitControls makeDefault enablePan enableZoom />
 		</Canvas>
 	);

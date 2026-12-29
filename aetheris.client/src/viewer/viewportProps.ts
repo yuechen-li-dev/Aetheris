@@ -5,6 +5,7 @@ import type { CadmataLayerVisibility } from "./cadmataLayers";
 import type { PmiVisibility } from "./pmiPresentation";
 import type { ViewportTheme } from "./viewportTheme";
 export interface AetherisViewportProps {
+  modelView?: import("@aetheris/three-telos").ModelView | null;
   measurementQuery?: (request: import('@aetheris/three-telos').MeasurementRequest) => Promise<import('@aetheris/three-telos').MeasurementResult>;
   measurementDisabledReason?: string;
   measurementTool?: import('@aetheris/three-telos').MeasurementTool;

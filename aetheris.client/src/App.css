@@ -331,6 +331,10 @@
 	background: #cbc1b2;
 }
 
+.model-view-controls:not([data-view]) { margin-top: calc(var(--viewport-control-height, 30px) + 8px); }
+@media (max-width: 1080px) {
+  .model-view-controls { margin-top: calc(var(--viewport-control-height, 30px) + 8px); }
+}
 .viewport-standard-view {
 	position: absolute;
 	top: var(--viewport-actions-top);

@@ -6,6 +6,13 @@ Use `aetheris view model.firmament` or `aetheris view part.step` from the qualif
 
 Cadmata opens AP242 STEP assemblies as a product tree with shared part definitions and placed occurrences. The STEP viewer's import control is the normal entry point; internal fixture endpoints are reserved for automated qualification and are not part of the viewer controls.
 
+Use **Section** to cut the displayed mesh along X, Y or Z. Drag the slider to
+move the plane across the model and use **Flip** to see the opposite half.
+Gold marks closed cut contours. Open or branched contours can remain uncapped.
+On assemblies, **Explode** separates occurrences automatically or along a
+chosen axis. The spacing is illustrative. It does not check disassembly paths.
+Use **Reset view** before measuring. These views leave the source and exports unchanged.
+
 Use the viewport's **Measure** tool for picked-point distance, parallel support-plane
 spacing, and analytic axis spacing. See [measurements in Cadmata and Helios](measurement.md)
 for reference replacement, world-coordinate deltas, units, approximation labels and

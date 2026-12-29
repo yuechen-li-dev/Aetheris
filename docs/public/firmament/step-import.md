@@ -80,7 +80,19 @@ A plane can cut a B-spline face through one or more openings. Try the example be
 aetheris analyze section fixtures/Canonical/Surfacing/section-double.step --xy --offset 5.57 --json
 ```
 
-For a regular cut the analyzer fits the intersection on both surfaces and clips it against the STEP edges. The section drawing uses line and arc approximations. See `section-spline` in `notes` for the sampled tolerance. Trimmed spline faces need a one-to-one planar projection and supported line or spline boundaries. Tangencies, folded projections and coincident trims can leave the section incomplete. Check `notes` for `UnsupportedSectionCurve` and check `normalization.diagnostics` before using the loops. Even a closed loop can come from just the other faces.
+For a regular cut the analyzer fits the intersection on both surfaces and clips it against the STEP edges. The section drawing uses line and arc approximations. See `section-spline` in `notes` for the sampled tolerance. Trimmed spline faces need a one-to-one planar projection and supported line or spline boundaries. Unresolved tangencies, folded projections and coincident trims can leave the section incomplete. Check `notes` for `UnsupportedSectionCurve` and check `normalization.diagnostics` before using the loops. Even a closed loop can come from just the other faces.
+
+### When a cut touches an opening
+
+Use three cuts to see whether two openings will join. The middle cut stays at the exact level you requested.
+
+```powershell
+aetheris sections fixtures/Canonical/Surfacing/section-bore.step --axis Z --levels 5.64,6.44 --epsilon 0.00001 --json
+```
+
+At 5.64 mm two inner contours touch. They remain separate wires at that height and merge just above it. At 6.44 mm the bore disappears inside the larger opening. The wire count stays the same across that transition.
+
+Check `contacts` on each section. A contact gives the STEP edge, the point in section coordinates, the deviation from the plane in mm and the kind. `WithinSourceAccuracy` means the fitted rim came within the allowed error at an extremum. The SVG marks contacts in orange. These outlines are for inspection only. Choose a level with a real wall before planning a grip.
 
 `analyze --json` also reports `splineRecovery`: counts of analytic, exact spline, recovered spline, and unsupported edge/face geometry; the worst measured recovery deviation; and the requested engineering tolerance. The default `ImportPolicy.RecoveryToleranceMillimetres` is 0.1 mm after STEP unit normalization. Rational curves and surfaces are recognized as analytic geometry where qualified; otherwise the importer attempts bounded generic spline recovery and records provenance on recovered geometry. The maximum deviation is sampled evidence.
 

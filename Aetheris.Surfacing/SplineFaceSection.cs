@@ -8,6 +8,9 @@ using static Aetheris.Surfacing.SectionBernstein;
 
 namespace Aetheris.Surfacing;
 
+public enum SectionEdgeEventKind { Crossing, Touch, End, StationaryEnd }
+public readonly record struct SectionEdgeEvent(double Parameter, Point3D Point, SectionEdgeEventKind Kind, double Deviation, int EndpointSide = 0);
+
 public static partial class BoundedSurfaceIntersector
 {
     /// <summary>Section one spline face, retaining intervals on the support curves
@@ -55,9 +58,9 @@ public static partial class BoundedSurfaceIntersector
             // of narrow openings that would disappear in a sampling-only pass.
             var cuts = support.Branches.Select(b => new List<double> { b.CurveDomain.Start, b.CurveDomain.End }).ToArray();
             foreach (var (edge, domain) in edges)
-                foreach (var root in EdgeRoots(edge, domain.Start, domain.End, plane))
+                foreach (var hit in EdgeEvents(edge, domain.Start, domain.End, plane, body.ImportQualification?.SourceDistanceAccuracyMillimetres ?? 0))
                 {
-                    var point = edge.Evaluate(root);
+                    var point = hit.Point;
                     int matched = -1;
                     for (int i = 0; i < cuts.Length; i++)
                     {
@@ -110,9 +113,10 @@ public static partial class BoundedSurfaceIntersector
                         if (Math.Abs((edge.Evaluate(domain.Start) - p).Dot(normal)) <= tolerance ||
                             Math.Abs((edge.Evaluate(domain.End) - p).Dot(normal)) <= tolerance)
                         { vertex = true; break; }
-                        foreach (var root in EdgeRoots(edge, domain.Start, domain.End, test))
+                        foreach (var hit in EdgeEvents(edge, domain.Start, domain.End, test, 0))
                         {
-                            var x = (edge.Evaluate(root) - p).Dot(ray);
+                            if (hit.Kind == SectionEdgeEventKind.Touch) continue;
+                            var x = (hit.Point - p).Dot(ray);
                             if (Math.Abs(x) <= tolerance) throw new Unresolved("ambiguous-trim-side");
                             if (x > 0) hits++;
                         }
@@ -154,5 +158,8 @@ public static partial class BoundedSurfaceIntersector
 
     /// <summary>Shared edge events for adjacent planar faces in a STEP section.</summary>
     public static IReadOnlyList<Point3D> SectionSplineEdge(BSpline3Curve curve, ParameterInterval domain, PlaneSurface plane)
-        => EdgeRoots(curve, domain.Start, domain.End, plane).Select(curve.Evaluate).ToArray();
+        => SectionSplineEdgeEvents(curve, domain, plane).Select(hit => hit.Point).ToArray();
+
+    public static IReadOnlyList<SectionEdgeEvent> SectionSplineEdgeEvents(BSpline3Curve curve, ParameterInterval domain,
+        PlaneSurface plane, double accuracy = 0) => EdgeEvents(curve, domain.Start, domain.End, plane, accuracy);
 }

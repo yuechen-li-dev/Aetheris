@@ -59,7 +59,9 @@ def design(model, z):
     angles = [0, math.tau]
 
     def side(x, low, high, rotation):
-        if abs(x) >= r:
+        # A side tangent still splits the angular domain. Otherwise the midpoint
+        # of a retained arc can land exactly at the touch and reject the arc.
+        if abs(x) > r:
             return high - low
         theta = math.acos(x / r)
         angles.extend((rotation + sign * theta) % math.tau for sign in [-1, 1])

@@ -172,6 +172,8 @@ internal static class ContourReview
         GripSection Slice(double z)
         {
             var result=StepAnalyzer.AnalyzeImportedBodySection(body,path,SectionPlaneFamily.XY,z);
+            if (result.Contacts.Count != 0)
+                throw new InvalidDataException($"A trim touches the section at Z={z:0.###}. Choose a grip height clear of the contact and check the remaining wall.");
             var outer=result.Loops.Where(l=>l.Role=="Outer").ToArray();
             if(outer.Length!=1 || result.Loops.Any(l=>!l.IsClosed) || result.Summary.UnsupportedSegmentCount>0)
                 throw new InvalidDataException($"Cannot resolve one closed outline at Z={z:0.###}. Check seams and edge breaks.");

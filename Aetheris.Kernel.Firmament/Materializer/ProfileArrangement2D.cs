@@ -245,6 +245,11 @@ public static class ProfileArrangementBuilder
     /// A rejected graph never returns provisional loops.
     /// </summary>
     public static ProfileArrangement2D NormalizeBoundary(string frame, IReadOnlyList<ArrangementSourceCurve2D> sources, string context)
+        => NormalizeBoundary(frame, sources, context, []);
+
+    /// <summary>Section analysis only. Admit isolated contacts witnessed on a shared STEP trim.</summary>
+    public static ProfileArrangement2D NormalizeBoundary(string frame, IReadOnlyList<ArrangementSourceCurve2D> sources, string context,
+        IReadOnlyList<(double X, double Y)> trimContacts)
     {
         var diagnostics = new List<string>();
         var intersectionClock = Stopwatch.StartNew();
@@ -301,10 +306,19 @@ public static class ProfileArrangementBuilder
         var graphClock = Stopwatch.StartNew();
         var incident = retained.SelectMany(x => new[] { (Key: VertexKey(Ends(x.Geometry).Start), Fragment: x), (Key: VertexKey(Ends(x.Geometry).End), Fragment: x) })
             .GroupBy(x => x.Key, StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.Select(y => y.Fragment).DistinctBy(y => y.StableId).OrderBy(y => y.StableId, StringComparer.Ordinal).ToArray(), StringComparer.Ordinal);
-        ValidateBoundaryVertexIncidence(retained, diagnostics, context, 1d);
+        // Only STEP section diagnostics may supply witnessed contact points. A
+        // profile to be extruded must still reject zero-width ligaments.
+        var contacts = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var point in trimContacts)
+        {
+            var key = VertexKey(point);
+            if (incident.TryGetValue(key, out var ends) && ends.Length == 4 && IsSimpleTouch(key, ends))
+                contacts.Add(key);
+        }
+        ValidateBoundaryVertexIncidence(retained, diagnostics, context, 1d, contacts);
         graphClock.Stop();
         var walkClock = Stopwatch.StartNew();
-        var loops = diagnostics.Any(x => x.StartsWith("DuplicateCoincidentFragmentConflict", StringComparison.Ordinal)) ? [] : Reconstruct(retained, diagnostics, context).ToList();
+        var loops = diagnostics.Any(x => x.StartsWith("DuplicateCoincidentFragmentConflict", StringComparison.Ordinal)) ? [] : Reconstruct(retained, diagnostics, context, contacts).ToList();
         walkClock.Stop();
         return new(frame, sources, vertices.Concat(retained.SelectMany(x => new[] { Ends(x.Geometry).Start, Ends(x.Geometry).End })).DistinctBy(VertexKey).OrderBy(VertexKey).Select((p,i) => new ArrangementVertex2D($"vertex:{i}",p)).ToArray(), atomic, loops, collapsed, diagnostics.Distinct().Order().ToArray(), intersectionClock.Elapsed, splitClock.Elapsed, graphClock.Elapsed, walkClock.Elapsed);
     }
@@ -463,7 +477,33 @@ public static class ProfileArrangementBuilder
         return new(arrangement with { Diagnostics = diagnostics.Distinct().ToArray() }, region);
     }
 
-    private static void ValidateBoundaryVertexIncidence(IReadOnlyList<ArrangementFragment2D> fragments, List<string> diagnostics, string context, double workspaceScale)
+    // Both faces must continue smoothly through the vertex. The material-left
+    // tangents of the two traces oppose one another at a zero-width contact.
+    private static bool IsSimpleTouch(string key, ArrangementFragment2D[] edges)
+    {
+        var faces = edges.GroupBy(e => e.Source.Operation).ToArray();
+        if (faces.Length != 2 || faces.Any(g => g.Count() != 2)) return false;
+        (double X, double Y)? axis = null;
+        foreach (var face in faces)
+        {
+            int starts = 0;
+            foreach (var edge in face)
+            {
+                bool start = VertexKey(Ends(edge.Geometry).Start) == key;
+                if (start) starts++;
+                var (x, y) = Tangent(edge.Geometry, start ? 0 : 1);
+                var length = Math.Sqrt(x * x + y * y);
+                if (!(length > 0)) return false;
+                axis ??= (x / length, y / length);
+                var dot = (axis.Value.X * x + axis.Value.Y * y) / length;
+                if ((face == faces[0] ? dot : -dot) < 1 - 1e-7) return false;
+            }
+            if (starts != 1) return false;
+        }
+        return true;
+    }
+
+    private static void ValidateBoundaryVertexIncidence(IReadOnlyList<ArrangementFragment2D> fragments, List<string> diagnostics, string context, double workspaceScale, HashSet<string>? contacts = null)
     {
         var incoming = fragments.GroupBy(x => VertexKey(Ends(x.Geometry).End), StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.Count(), StringComparer.Ordinal);
         var outgoing = fragments.GroupBy(x => VertexKey(Ends(x.Geometry).Start), StringComparer.Ordinal).ToDictionary(x => x.Key, x => x.Count(), StringComparer.Ordinal);
@@ -472,6 +512,7 @@ public static class ProfileArrangementBuilder
             var inCount = incoming.GetValueOrDefault(vertex);
             var outCount = outgoing.GetValueOrDefault(vertex);
             if (inCount == 1 && outCount == 1) continue;
+            if (inCount == 2 && outCount == 2 && contacts?.Contains(vertex) == true) continue;
             if (inCount == 0 || outCount == 0)
                 diagnostics.Add($"arrangement-rejected:dangling-arrangement-fragment:vertex={vertex}:incoming={inCount}:outgoing={outCount}:context={context}: "
                     + $"a boundary ends at {VertexMillimetres(vertex, workspaceScale)} without continuing. This is an internal arrangement failure rather than a modelling error; please report it with the source.");
@@ -484,7 +525,7 @@ public static class ProfileArrangementBuilder
         }
     }
 
-    private static IReadOnlyList<ArrangementLoop2D> Reconstruct(IReadOnlyList<ArrangementFragment2D> fragments, List<string> diagnostics, string context)
+    private static IReadOnlyList<ArrangementLoop2D> Reconstruct(IReadOnlyList<ArrangementFragment2D> fragments, List<string> diagnostics, string context, HashSet<string>? contacts = null)
     {
         if (fragments.Count == 0) return [];
         var starts = fragments.GroupBy(x => VertexKey(Ends(x.Geometry).Start), StringComparer.Ordinal)
@@ -497,15 +538,39 @@ public static class ProfileArrangementBuilder
             for (var guard = 0; guard <= fragments.Count; guard++)
             {
                 var at = VertexKey(Ends(current.Geometry).End);
-                if (at == first) break;
+                if (at == first && (contacts?.Contains(at) != true ||
+                    current.Source.Operation != seed.Source.Operation)) break;
                 if (!starts.TryGetValue(at, out var candidates)) { diagnostics.Add($"arrangement-rejected:dangling-edge:{current.StableId}:context={context}"); break; }
-                var next = candidates.Where(x => !used.Contains(x.StableId)).OrderBy(x => Turn(current.Geometry, x.Geometry)).ThenBy(x => x.StableId, StringComparer.Ordinal).FirstOrDefault();
+                // Follow the same material sector at contact. Crossing to the
+                // other face closes a cusp instead of bridging two islands.
+                var next = candidates.Where(x => !used.Contains(x.StableId) &&
+                    (contacts?.Contains(at) != true || x.Source.Operation != current.Source.Operation))
+                    .OrderBy(x => Turn(current.Geometry, x.Geometry)).ThenBy(x => x.StableId, StringComparer.Ordinal).FirstOrDefault();
                 if (next is null) { diagnostics.Add($"arrangement-rejected:unresolved-angular-order:{current.StableId}:context={context}"); break; }
                 used.Add(next.StableId); chain.Add(next); current = next;
             }
             if (VertexKey(Ends(current.Geometry).End) != first) continue;
+            if (contacts is { Count: > 0 })
+            {
+                // Two holes touching once can produce a figure eight. Emit
+                // simple wires without duplicating either side of the contact.
+                foreach (var contact in contacts.Order(StringComparer.Ordinal))
+                {
+                    int firstVisit = chain.FindIndex(e => VertexKey(Ends(e.Geometry).Start) == contact);
+                    if (firstVisit < 0) continue;
+                    int lastVisit = chain.FindLastIndex(e => VertexKey(Ends(e.Geometry).Start) == contact);
+                    if (lastVisit == firstVisit) continue;
+                    Emit(chain.GetRange(firstVisit, lastVisit - firstVisit));
+                    chain.RemoveRange(firstVisit, lastVisit - firstVisit);
+                }
+            }
+            Emit(chain);
+        }
+
+        void Emit(List<ArrangementFragment2D> chain)
+        {
             var area = chain.Sum(x => SignedAreaContribution(x.Geometry)) / 2d;
-            if (Math.Abs(area) <= Tol) { diagnostics.Add($"arrangement-rejected:zero-width-loop:{seed.StableId}:context={context}"); continue; }
+            if (Math.Abs(area) <= Tol) { diagnostics.Add($"arrangement-rejected:zero-width-loop:{chain[0].StableId}:context={context}"); return; }
             loops.Add(new ArrangementLoop2D($"arrangement-loop:{loops.Count}", area > 0d, chain, area, chain.Sum(x => Length(x.Geometry))));
         }
         if (used.Count != fragments.Count) diagnostics.Add($"arrangement-rejected:unwalked-boundary-fragment:context={context}");

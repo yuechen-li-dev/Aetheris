@@ -45,6 +45,11 @@ internal static class StepSectionSvgRenderer
             }
             sb.Append("\"/>\n");
         }
+        foreach (var contact in section.Contacts)
+        {
+            sb.Append($"    <circle data-edge=\"{contact.SourceEdge}\" cx=\"{F(contact.Point.U)}\" cy=\"{F(contact.Point.V)}\" ")
+                .Append($"r=\"{F(Math.Max(width, height) / 95d)}\" stroke=\"#b74419\"><title>Trim contact, diagnostic only</title></circle>\n");
+        }
         sb.Append("  </g>\n</svg>\n");
         return sb.ToString();
     }

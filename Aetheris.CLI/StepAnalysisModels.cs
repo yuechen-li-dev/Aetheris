@@ -334,4 +334,10 @@ public sealed record SectionAnalysisResult(
     SectionAnalysisSummary Summary,
     IReadOnlyList<SectionLoop> Loops,
     IReadOnlyList<string> Notes,
-    SectionNormalizationDiagnostics? Normalization = null);
+    SectionNormalizationDiagnostics? Normalization = null)
+{
+    public IReadOnlyList<SectionContact> Contacts { get; init; } = [];
+}
+
+/// <summary>Point contact on a STEP trim. A trace at this height is diagnostic only.</summary>
+public sealed record SectionContact(int SourceEdge, Point2D Point, double PlaneDeviation, string Kind);

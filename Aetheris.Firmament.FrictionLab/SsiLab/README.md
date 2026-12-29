@@ -109,3 +109,13 @@ dotnet build Aetheris.CLI -c Release
 The first line names the run folder. Inspect `sections.csv`, the CLI JSON and selected SVGs. The script reimports the same files in FreeCAD, compares the plane section and slice, samples 13 points per segment and checks the three roof models independently against their analytic design. The acceptance threshold for length differences and point distances is 0.001 mm.
 
 `agree` requires both FreeCAD paths. A disagreement is recorded separately when the analytic checks and one FreeCAD path agree. The plateau requires both paths because it has no analytic oracle here. `declined` requires the expected singularity diagnostic at the roof apex. A failed check exits nonzero. See the [measured results](../../docs/development/reports/2026-12/kernel-k8e.md).
+
+## K8f trim contacts
+
+Use the same Release CLI and FreeCAD environment as K8e.
+
+```powershell
+& 'C:/Program Files/FreeCAD 1.0/bin/python.exe' -B Aetheris.Firmament.FrictionLab/SsiLab/contact_sections.py
+```
+
+The script checks six contact levels and two offsets on each side. `contacts.csv` lists expected and actual wire roles (`I` for inner, `O` for outer), contact counts, lengths and sampled residuals. JSON and SVG files preserve the individual cuts. The gate uses the analytic roof, window and bore geometry. FreeCAD section lengths, slice lengths and wire counts are independent observations. At point contact one kernel can join touching outlines into one wire while another emits two. See the [results and limits](../../docs/development/reports/2026-12/kernel-k8f.md).

@@ -11,6 +11,43 @@ public sealed class CliBaselineTests
 {
     private static readonly string RepoRoot = FindRepoRoot();
 
+    // Each character is a wire, I for an opening and O for a material island.
+    [Theory]
+    [InlineData("double", 5.49, "IIIO", "IIIO", "IIO", 1)]
+    [InlineData("bowl", 5.64, "IIO", "IIO", "IO", 1)]
+    [InlineData("bore", 5.64, "IIO", "IIO", "IO", 1)]
+    [InlineData("bore", 6.44, "IO", "IO", "IO", 1)]
+    [InlineData("bowl", 8.24, "IO", "OO", "OO", 2)]
+    [InlineData("bore", 9, "OO", "OOOO", "OOOO", 2)]
+    public void SectionSeparatesTouchingWiresWithoutShiftingThePlane(
+        string model, double z, string below, string at, string above, int contacts)
+    {
+        var path = Path.Combine(RepoRoot, "fixtures", "Canonical", "Surfacing", $"section-{model}.step");
+        foreach (var (level, expected) in new[] { (z - 1e-5, below), (z, at), (z + 1e-5, above) })
+        {
+            var section = StepAnalyzer.AnalyzeSection(path, SectionPlaneFamily.XY, level);
+            Assert.Equal(expected, new string(section.Loops.Select(l => l.Role![0]).Order().ToArray()));
+            Assert.Equal(level == z ? contacts : 0, section.Contacts.Count);
+            Assert.Empty(section.Normalization!.Diagnostics);
+            Assert.Equal(0, section.Normalization.UnaccountedFragmentCount);
+            Assert.DoesNotContain(section.Notes, n => n.StartsWith("Unsupported") || n.StartsWith("OpenSection"));
+            Assert.All(section.Loops, loop =>
+            {
+                Assert.True(loop.IsClosed);
+                Assert.Equal(loop.Role == "Outer" ? "ccw" : "cw", loop.Winding);
+                Assert.Equal(loop.Segments.Count, loop.Segments.Select(edge =>
+                    (Math.Round(edge.Start.U, 5), Math.Round(edge.Start.V, 5))).Distinct().Count());
+            });
+            if (level == z)
+            {
+                Assert.Contains(section.Notes, n => n.StartsWith("section-contact:diagnostic-only"));
+                Assert.All(section.Contacts, c => Assert.InRange(c.PlaneDeviation, 0, 1e-9));
+                if (model == "bore" && z == 5.64)
+                    Assert.Equal("WithinSourceAccuracy", Assert.Single(section.Contacts).Kind);
+            }
+        }
+    }
+
     [Theory]
     [InlineData(5.8, 183.5692635007692)]
     [InlineData(6.75, 182.297275934817)]

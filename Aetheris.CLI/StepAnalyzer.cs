@@ -293,6 +293,7 @@ public sealed record VolumeAnalysisResult(
         var offset = frame.Offset;
         var epsilon = Math.Max(ToleranceContext.Default.Linear * 64d, 1e-6d);
         var rawSegments = new List<RawSectionSegment>();
+        var contacts = new List<SectionContact>();
 
         foreach (var face in body.Topology.Faces)
         {
@@ -304,9 +305,9 @@ public sealed record VolumeAnalysisResult(
             try
             {
                 if (surface.Plane is PlaneSurface facePlane)
-                    rawSegments.AddRange(BuildPlanarFaceSectionSegments(body, face, facePlane, frame, epsilon, notes));
+                    rawSegments.AddRange(BuildPlanarFaceSectionSegments(body, face, facePlane, frame, epsilon, notes, contacts));
                 else if (surface.Cylinder is CylinderSurface cylinder)
-                    rawSegments.AddRange(BuildCylinderFaceSectionSegments(body, face, cylinder, frame, epsilon, notes));
+                    rawSegments.AddRange(BuildCylinderFaceSectionSegments(body, face, cylinder, frame, epsilon, notes, contacts));
                 else if (surface.Cone is ConeSurface cone)
                     rawSegments.AddRange(BuildConeFaceSectionSegments(body, face, cone, frame, epsilon, notes));
                 else if (surface.BSplineSurfaceWithKnots is not null)
@@ -322,8 +323,8 @@ public sealed record VolumeAnalysisResult(
 
         // Importer fragments are normalized by the shared analytic arrangement; do
         // not reintroduce the former first-neighbour greedy chain walker here.
-        rawSegments = OrientClosedSectionFragments(rawSegments, epsilon, notes).ToList();
-        var arrangement = NormalizeSectionFragments(rawSegments, frame, offset, notes);
+        rawSegments = OrientClosedSectionFragments(rawSegments, epsilon, notes, contacts).ToList();
+        var arrangement = NormalizeSectionFragments(rawSegments, frame, offset, notes, contacts);
         var loops = arrangement.Diagnostics.Count == 0
             ? arrangement.ResultLoops.Select((loop, index) => new SectionLoop(index + 1, true, loop.SignedArea > 0d ? "ccw" : "cw", ComputeBoundingBox2D(loop.Fragments.SelectMany(x => SectionGeometryExtrema(x.Geometry)).ToArray()), loop.Fragments.Select(ToSectionSegment).ToArray(), loop.IsOuter ? "Outer" : "Inner"))
                 .Concat(rawSegments.Where(x => x.IsClosed).GroupBy(x => $"{x.Center!.U:R}:{x.Center.V:R}:{x.Radius:R}", StringComparer.Ordinal).Select((g, index) => FullCircleLoop(arrangement.ResultLoops.Count + index + 1, g.First()))).ToArray()
@@ -348,16 +349,24 @@ public sealed record VolumeAnalysisResult(
             arrangement.CoincidentFragmentCount, loops.Length, loops.Count(x => x.Role == "Outer"), loops.Count(x => x.Role == "Inner"), unaccounted, rawSegments.Select((x, i) => new SectionFragmentEvidence($"raw:{i}", x.SourceFace, x.SourceEntity ?? $"ADVANCED_FACE:{x.SourceFace}", x.SurfaceFamily ?? "Unknown", x.Kind.ToString(), x.Kind == RawSectionSegmentKind.Arc ? "AngularRadians" : "NormalizedLinear", 0d, x.Kind == RawSectionSegmentKind.Arc ? x.SweepRadians ?? 0d : 1d, x.Start, x.End, x.Center, x.Radius, x.MaterialSideEvidence ?? "unresolved")).ToArray(), arrangement.Diagnostics,
             arrangement.IntersectionTime.TotalMilliseconds, arrangement.SplitTime.TotalMilliseconds,
             arrangement.ClassificationTime.TotalMilliseconds, arrangement.ReconstructionTime.TotalMilliseconds);
-        return new SectionAnalysisResult(metadata, summary, loops, notes, normalization);
+        if (contacts.Count != 0)
+            notes.Add("section-contact:diagnostic-only: A trim touches the cutting plane. Inspect sections above and below before using this outline.");
+        return new SectionAnalysisResult(metadata, summary, loops, notes, normalization) { Contacts = contacts };
     }
 
-    private static IReadOnlyList<RawSectionSegment> OrientClosedSectionFragments(IReadOnlyList<RawSectionSegment> source, double epsilon, ICollection<string> notes)
+    private static IReadOnlyList<RawSectionSegment> OrientClosedSectionFragments(IReadOnlyList<RawSectionSegment> source, double epsilon, ICollection<string> notes, List<SectionContact> contacts)
     {
         var closed = source.Where(segment => segment.IsClosed).ToList();
         var remaining = source.Where(segment => !segment.IsClosed).ToList();
         if (remaining.Any(segment => segment.Kind == RawSectionSegmentKind.Unsupported)) return source;
-        string Key(Point2D point) => $"{Math.Round(point.U / epsilon):F0}:{Math.Round(point.V / epsilon):F0}";
-        var degrees = remaining.SelectMany(segment => new[] { Key(segment.Start), Key(segment.End) })
+        // Orient each continuous face trace through a known touch. The shared
+        // arrangement later separates material sectors at the contact.
+        string Key(Point2D point, RawSectionSegment edge)
+        {
+            var tag = contacts.FindIndex(c => NearContact(c.Point, point));
+            return tag >= 0 ? $"touch:{tag}:{edge.SourceFace}" : $"{Math.Round(point.U / epsilon):F0}:{Math.Round(point.V / epsilon):F0}";
+        }
+        var degrees = remaining.SelectMany(segment => new[] { Key(segment.Start, segment), Key(segment.End, segment) })
             .GroupBy(key => key, StringComparer.Ordinal).ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
         if (degrees.Values.Any(degree => degree != 2)) return source;
 
@@ -370,13 +379,13 @@ public sealed record VolumeAnalysisResult(
             remaining.RemoveAt(0);
             cycle.Add(first);
             var current = first.End;
-            while (Key(current) != Key(first.Start))
+            while (Key(current, cycle[^1]) != Key(first.Start, first))
             {
-                var index = remaining.FindIndex(segment => Key(segment.Start) == Key(current) || Key(segment.End) == Key(current));
+                var index = remaining.FindIndex(segment => Key(segment.Start, segment) == Key(current, cycle[^1]) || Key(segment.End, segment) == Key(current, cycle[^1]));
                 if (index < 0) return source;
                 var next = remaining[index];
                 remaining.RemoveAt(index);
-                if (Key(next.End) == Key(current)) next = next.Reversed();
+                if (Key(next.End, next) == Key(current, cycle[^1])) next = next.Reversed();
                 cycle.Add(next);
                 current = next.End;
             }
@@ -395,7 +404,16 @@ public sealed record VolumeAnalysisResult(
         for (int i = 0; i < cycles.Count; i++)
         {
             var cycle = cycles[i];
-            var point = cycle[0].Start;
+            // Cast from the interior of an arc when available. A vertex ray
+            // near a tangency can pass through endpoints on another wire.
+            var sample = cycle.FirstOrDefault(edge => edge.Center is not null, cycle[0]);
+            var point = new Point2D((sample.Start.U + sample.End.U) / 2, (sample.Start.V + sample.End.V) / 2);
+            if (sample.Center is { } center && sample.Radius is { } radius && sample.SweepRadians is { } sweep)
+            {
+                var angle = Math.Atan2(sample.Start.V - center.V, sample.Start.U - center.U)
+                    + (sample.Direction == "cw" ? -.5 : .5) * Math.Abs(sweep);
+                point = new(center.U + radius * Math.Cos(angle), center.V + radius * Math.Sin(angle));
+            }
             var depth = profiles.Where((_, j) => j != i).Count(p =>
                 ProfileArrangementBuilder.PointInProfile(p, (point.U, point.V)) == ArrangementPointLocation.Inside);
             if ((SectionSignedArea(cycle) < 0) != (depth % 2 == 1))
@@ -430,7 +448,7 @@ public sealed record VolumeAnalysisResult(
         return twiceArea / 2d;
     }
 
-    private static ProfileArrangement2D NormalizeSectionFragments(IReadOnlyList<RawSectionSegment> raw, SectionFrame frame, double offset, ICollection<string> notes)
+    private static ProfileArrangement2D NormalizeSectionFragments(IReadOnlyList<RawSectionSegment> raw, SectionFrame frame, double offset, ICollection<string> notes, List<SectionContact> contacts)
     {
         var sources = new List<ArrangementSourceCurve2D>();
         foreach (var (segment, index) in raw.Select((x, i) => (x, i)))
@@ -460,7 +478,8 @@ public sealed record VolumeAnalysisResult(
                     break;
             }
         }
-        return ProfileArrangementBuilder.NormalizeBoundary("XY", sources, $"section:{frame.FixedAxis}={offset:R}");
+        return ProfileArrangementBuilder.NormalizeBoundary("XY", sources, $"section:{frame.FixedAxis}={offset:R}",
+            contacts.Select(c => (c.Point.U, c.Point.V)).ToArray());
     }
 
     public static OrthographicMapResult AnalyzeImportedBodyMap(BrepBody body, string stepPath, OrthographicView view, int rows, int cols)
@@ -1761,7 +1780,7 @@ public sealed record VolumeAnalysisResult(
         return result;
     }
 
-    private static IReadOnlyList<RawSectionSegment> BuildPlanarFaceSectionSegments(BrepBody body, Face face, PlaneSurface facePlane, SectionFrame frame, double epsilon, ICollection<string> notes)
+    private static IReadOnlyList<RawSectionSegment> BuildPlanarFaceSectionSegments(BrepBody body, Face face, PlaneSurface facePlane, SectionFrame frame, double epsilon, ICollection<string> notes, List<SectionContact> contacts)
     {
         var crossDirection = facePlane.Normal.ToVector().Cross(frame.Normal);
         if (!TryNormalize(crossDirection, out var lineDirection))
@@ -1776,6 +1795,7 @@ public sealed record VolumeAnalysisResult(
         }
 
         var points = new List<Point3D>();
+        var splineHits = new List<(EdgeId Edge, Surfacing.SectionEdgeEvent Hit)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var loopId in face.LoopIds)
         {
@@ -1791,6 +1811,13 @@ public sealed record VolumeAnalysisResult(
                     continue;
                 }
 
+                if (body.Bindings.TryGetEdgeBinding(coedge.EdgeId, out var binding) &&
+                    body.Geometry.GetCurve(binding.CurveGeometryId).BSpline3 is { } spline && binding.TrimInterval is { } domain)
+                {
+                    splineHits.AddRange(TrimEvents(body, spline, domain, frame).Select(hit => (coedge.EdgeId, hit)));
+                    continue;
+                }
+
                 foreach (var point in IntersectEdgeWithSectionPlane(body, coedge.EdgeId, frame, epsilon))
                 {
                     if (seen.Add(QuantizedPointKey(point, epsilon)))
@@ -1799,6 +1826,17 @@ public sealed record VolumeAnalysisResult(
                     }
                 }
             }
+        }
+
+        var touches = new List<Point3D>();
+        foreach (var (edge, hit) in JoinTrimEvents(splineHits))
+        {
+            if (hit.Kind == Surfacing.SectionEdgeEventKind.Touch)
+            {
+                touches.Add(hit.Point);
+                RecordContact(contacts, edge, hit, frame);
+            }
+            else if (seen.Add(QuantizedPointKey(hit.Point, epsilon))) points.Add(hit.Point);
         }
 
         if (points.Count < 2)
@@ -1819,10 +1857,25 @@ public sealed record VolumeAnalysisResult(
         var outward = facePlane.Normal.ToVector();
         var hasFaceBinding = body.Bindings.TryGetFaceBinding(face.Id, out var faceBinding);
         if (hasFaceBinding && !faceBinding.Orientation.IsAlignedWithSurface) outward = -outward;
-        return Enumerable.Range(0, ordered.Length / 2).Select(i => OrientForMaterialLeft(RawSectionSegment.Line(ProjectPoint(frame, ordered[i * 2].Point), ProjectPoint(frame, ordered[i * 2 + 1].Point)) with { SourceFace = face.Id.Value, SurfaceFamily = "Plane", SourceEntity = $"ADVANCED_FACE:{face.Id.Value}", MaterialSideEvidence = $"canonicalFaceAligned={(hasFaceBinding ? faceBinding.Orientation.IsAlignedWithSurface : null)}" }, frame, outward)).ToArray();
+        var segments = new List<RawSectionSegment>();
+        for (var i = 0; i < ordered.Length; i += 2)
+        {
+            var start = ordered[i].Point;
+            // A touch can subdivide an occupied interval but cannot toggle it.
+            foreach (var end in touches.Select(p => (Point: p, T: (p - linePoint).Dot(lineDirection)))
+                .Where(p => p.T > ordered[i].T && p.T < ordered[i + 1].T).OrderBy(p => p.T)
+                .Select(p => p.Point).Append(ordered[i + 1].Point))
+            {
+                segments.Add(OrientForMaterialLeft(RawSectionSegment.Line(ProjectPoint(frame, start), ProjectPoint(frame, end))
+                    with { SourceFace = face.Id.Value, SurfaceFamily = "Plane", SourceEntity = $"ADVANCED_FACE:{face.Id.Value}",
+                        MaterialSideEvidence = $"canonicalFaceAligned={(hasFaceBinding ? faceBinding.Orientation.IsAlignedWithSurface : null)}" }, frame, outward));
+                start = end;
+            }
+        }
+        return segments;
     }
 
-    private static IReadOnlyList<RawSectionSegment> BuildCylinderFaceSectionSegments(BrepBody body, Face face, CylinderSurface cylinder, SectionFrame frame, double epsilon, ICollection<string> notes)
+    private static IReadOnlyList<RawSectionSegment> BuildCylinderFaceSectionSegments(BrepBody body, Face face, CylinderSurface cylinder, SectionFrame frame, double epsilon, ICollection<string> notes, List<SectionContact> contacts)
     {
         var axisDot = double.Abs(cylinder.Axis.ToVector().Dot(frame.Normal));
         if (axisDot < 1d - (epsilon * 8d))
@@ -1834,7 +1887,7 @@ public sealed record VolumeAnalysisResult(
         var splineTrims = body.GetEdges(face.Id).Where(id => body.Bindings.TryGetEdgeBinding(id, out var eb)
             && body.Geometry.GetCurve(eb.CurveGeometryId).BSpline3.HasValue).ToArray();
         if (splineTrims.Length > 0)
-            return CylinderWithSplineRim(body, face, cylinder, frame, epsilon, notes);
+            return CylinderWithSplineRim(body, face, cylinder, frame, notes, contacts);
 
         var axisSamples = new List<double>();
         foreach (var edgeId in body.GetEdges(face.Id))

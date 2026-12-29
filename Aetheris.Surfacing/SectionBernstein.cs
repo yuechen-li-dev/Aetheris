@@ -29,10 +29,14 @@ internal static class SectionBernstein
 
     internal static double Value(double[] b, double t)
     {
+        // Preserve an isolated turn exactly. Rounding a final lerp at t=1
+        // before taking a square root can create a false jump in the fit.
+        if (t == 0) return b[0];
+        if (t == 1) return b[^1];
         Span<double> a = stackalloc double[b.Length];
         b.CopyTo(a);
         for (int n = a.Length - 1; n > 0; n--)
-            for (int j = 0; j < n; j++) a[j] += t * (a[j + 1] - a[j]);
+            for (int j = 0; j < n; j++) a[j] = (1 - t) * a[j] + t * a[j + 1];
         return a[0];
     }
 
@@ -144,17 +148,65 @@ internal static class SectionBernstein
     internal static double[][] Transpose(double[][] net) =>
         Enumerable.Range(0, net[0].Length).Select(j => net.Select(r => r[j]).ToArray()).ToArray();
 
-    internal static List<double> EdgeRoots(BSpline3Curve edge, double start, double end, PlaneSurface plane)
+    // Isolate extrema first. A root on each side of a resolved extremum is
+    // two crossings, however small their separation in parameter space.
+    internal static List<SectionEdgeEvent> EdgeEvents(BSpline3Curve edge, double start, double end, PlaneSurface plane, double accuracy)
     {
-        var n = plane.Normal.ToVector();
-        var controls = edge.ControlPoints.Select(p => new[] { (p - plane.Origin).Dot(n) }).ToArray();
-        var roots = new List<double>();
+        var normal = plane.Normal.ToVector();
+        var controls = edge.ControlPoints.Select(p => new[] { (p - plane.Origin).Dot(normal) }).ToArray();
+        // A separately fitted STEP edge can wiggle across the plane at contact.
+        // Use at most 1e-9 mm of declared accuracy and report the deviation.
+        var band = Math.Clamp(accuracy, 1e-12, 1e-9);
+        var nodes = new List<(double T, double Value, bool Stationary)>();
         foreach (var (net, a, b) in Spans(controls, edge.FullKnots, edge.Degree, Math.Min(start, end), Math.Max(start, end)))
-            foreach (var t in Roots(net.Select(row => row[0]).ToArray()))
+        {
+            var f = net.Select(row => row[0]).ToArray();
+            if (f.All(x => x == 0)) throw new Unresolved("coincident-edge");
+            var df = f.Zip(f.Skip(1), (x, y) => y - x).ToArray();
+            if (nodes.Count == 0) nodes.Add((a, f[0], df[0] == 0));
+            if (df.Any(x => x != 0))
+                foreach (var t in Roots(df))
+                    if (t > 0 && t < 1) nodes.Add((a + (b - a) * t, Value(f, t), true));
+            nodes.Add((b, f[^1], df[^1] == 0));
+        }
+        var events = new List<SectionEdgeEvent>();
+        int SignAt(int i)
+        {
+            var (_, v, stationary) = nodes[i];
+            return Math.Abs(v) <= (stationary ? band : 1e-12) ? 0 : Math.Sign(v);
+        }
+        for (int i = 0; i < nodes.Count; i++)
+        {
+            var (t, v, stationary) = nodes[i];
+            var sign = SignAt(i);
+            var left = i == 0 ? 0 : SignAt(i - 1);
+            var right = i + 1 == nodes.Count ? 0 : SignAt(i + 1);
+            if (sign == 0)
             {
-                double u = a + (b - a) * t;
-                if (roots.Count == 0 || roots[^1] != u) roots.Add(u);
+                if (i > 0 && left == 0 || i + 1 < nodes.Count && right == 0)
+                    throw new Unresolved("unseparated-trim-events");
+                // A stationary inflection still crosses. At a trim endpoint
+                // only one side exists and the adjacent coedge owns the other.
+                var kind = left == 0 || right == 0
+                    ? (stationary ? SectionEdgeEventKind.StationaryEnd : SectionEdgeEventKind.End)
+                    : left == right ? SectionEdgeEventKind.Touch : SectionEdgeEventKind.Crossing;
+                events.Add(new(t, edge.Evaluate(t), kind, Math.Abs(v), left == 0 ? right : right == 0 ? left : 0));
             }
-        return roots;
+            else if (sign * right < 0)
+            {
+                double lo = t, hi = nodes[i + 1].T;
+                for (int j = 0; j < 56; j++)
+                {
+                    var mid = (lo + hi) * .5;
+                    var value = (edge.Evaluate(mid) - plane.Origin).Dot(normal);
+                    if (value == 0) { lo = hi = mid; break; }
+                    if (Math.Sign(value) == sign) lo = mid; else hi = mid;
+                }
+                var root = (lo + hi) * .5;
+                var point = edge.Evaluate(root);
+                events.Add(new(root, point, SectionEdgeEventKind.Crossing, Math.Abs((point - plane.Origin).Dot(normal))));
+            }
+        }
+        return events;
     }
 }

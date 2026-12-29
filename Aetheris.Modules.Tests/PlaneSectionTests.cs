@@ -1,6 +1,8 @@
 using Aetheris.Kernel.Core.Geometry;
+using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Math;
+using Aetheris.Kernel.Firmament.Materializer;
 using Aetheris.Surfacing;
 using Xunit;
 
@@ -11,6 +13,51 @@ public class PlaneSectionTests
     private static Direction3D D(double x, double y, double z) => Direction3D.Create(new Vector3D(x,y,z));
     private static readonly CylinderSurface Cylinder = new(new(0,0,0), D(0,0,1), 5, D(1,0,0));
     private static readonly SurfaceParameterDomain Wide = new(-20,20,-20,20);
+
+    [Fact]
+    public void OnlyWitnessedOpposedTracesMayShareASectionVertex()
+    {
+        static ArrangementSourceCurve2D Half(string face, string id, int center, double angle, double sweep) =>
+            new(id, face, PrismaticProfileIntent.Base, "STEP", "Boundary", id,
+                new LineArcCircularArc2D((center, 0), 1, angle, sweep), new(id, face, face, id, "XY"));
+        var arcs = new[]
+        {
+            Half("a", "a1", -1, 0, Math.PI), Half("a", "a2", -1, Math.PI, Math.PI),
+            Half("b", "b1", 1, Math.PI, Math.PI), Half("b", "b2", 1, 0, Math.PI)
+        };
+        var strict = ProfileArrangementBuilder.NormalizeBoundary("XY", arcs, "unwitnessed");
+        Assert.Contains(strict.Diagnostics, d => d.Contains("zero-width-ligament"));
+        var trace = ProfileArrangementBuilder.NormalizeBoundary("XY", arcs, "touch", [(0, 0)]);
+        Assert.Empty(trace.Diagnostics);
+        Assert.Equal(2, trace.ResultLoops.Count);
+        Assert.All(trace.ResultLoops, loop => Assert.Equal(Math.PI, loop.SignedArea, 8));
+
+        arcs[2] = Half("b", "b1", 1, Math.PI, -Math.PI);
+        arcs[3] = Half("b", "b2", 1, 0, -Math.PI);
+        var inconsistent = ProfileArrangementBuilder.NormalizeBoundary("XY", arcs, "misoriented", [(0, 0)]);
+        Assert.Contains(inconsistent.Diagnostics, d => d.Contains("zero-width-ligament"));
+    }
+
+    [Fact]
+    public void EdgeEventsUseOneSidedSignsEvenAtStationaryRoots()
+    {
+        var plane = new PlaneSurface(new(0, 0, 0), D(0, 0, 1), D(1, 0, 0));
+        IReadOnlyList<SectionEdgeEvent> Events(params double[] heights)
+        {
+            var net = heights.Select((h, i) => new Point3D(i, 0, h)).ToArray();
+            var edge = new BSpline3Curve(net.Length - 1, net, [net.Length, net.Length], [0, 1],
+                "UNSPECIFIED", false, false, "UNSPECIFIED");
+            return BoundedSurfaceIntersector.SectionSplineEdgeEvents(edge, new(0, 1), plane);
+        }
+        Assert.Equal(SectionEdgeEventKind.Touch, Assert.Single(Events(1, -1, 1)).Kind);
+        Assert.Equal(SectionEdgeEventKind.Crossing, Assert.Single(Events(-1, 1, -1, 1)).Kind);
+        Assert.Equal(SectionEdgeEventKind.StationaryEnd, Assert.Single(Events(0, 0, 1)).Kind);
+        var near = Events(1 - 1e-10, -1 - 1e-10, 1 - 1e-10);
+        Assert.Equal(2, near.Count);
+        Assert.All(near, e => Assert.Equal(SectionEdgeEventKind.Crossing, e.Kind));
+        Assert.Empty(Events(1 + 1e-10, -1 + 1e-10, 1 + 1e-10));
+        Assert.ThrowsAny<SplineSectionException>(() => Events(0, 0, 0));
+    }
 
     [Theory]
     [InlineData(.09)]

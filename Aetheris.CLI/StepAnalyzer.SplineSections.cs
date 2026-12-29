@@ -9,16 +9,58 @@ namespace Aetheris.CLI;
 
 public static partial class StepAnalyzer
 {
+    private static bool NearContact(Point2D a, Point2D b) =>
+        Math.Abs(a.U - b.U) <= 1e-6 && Math.Abs(a.V - b.V) <= 1e-6;
+
+    private static IReadOnlyList<SectionEdgeEvent> TrimEvents(BrepBody body,
+        Kernel.Core.Geometry.Curves.BSpline3Curve spline, ParameterInterval domain, SectionFrame frame) =>
+        BoundedSurfaceIntersector.SectionSplineEdgeEvents(spline, domain, SectionPlane(frame),
+            body.ImportQualification?.SourceDistanceAccuracyMillimetres ?? 0);
+
+    // A rim may be split into two coedges exactly at a stationary point.
+    // Check both one-sided signs before treating that vertex as a touch.
+    private static IEnumerable<(EdgeId Edge, SectionEdgeEvent Hit)> JoinTrimEvents(
+        List<(EdgeId Edge, SectionEdgeEvent Hit)> hits)
+    {
+        var ends = new List<(EdgeId Edge, SectionEdgeEvent Hit)>();
+        foreach (var item in hits)
+            if (item.Hit.EndpointSide == 0) yield return item;
+            else ends.Add(item);
+        while (ends.Count > 0)
+        {
+            var first = ends[^1];
+            ends.RemoveAt(ends.Count - 1);
+            int match = ends.FindIndex(e => (e.Hit.Point - first.Hit.Point).Length < 1e-8);
+            if (match < 0) { yield return first; continue; }
+            var other = ends[match].Hit;
+            ends.RemoveAt(match);
+            if (first.Hit.Kind == SectionEdgeEventKind.StationaryEnd &&
+                other.Kind == SectionEdgeEventKind.StationaryEnd && first.Hit.EndpointSide == other.EndpointSide)
+                yield return (first.Edge, first.Hit with { Kind = SectionEdgeEventKind.Touch });
+            else yield return first;
+        }
+    }
+
+    private static void RecordContact(List<SectionContact> contacts, EdgeId edge, SectionEdgeEvent hit, SectionFrame frame)
+    {
+        var p = ProjectPoint(frame, hit.Point);
+        if (contacts.Any(c => NearContact(c.Point, p))) return;
+        contacts.Add(new(edge.Value, p, hit.Deviation, hit.Deviation > 1e-12 ? "WithinSourceAccuracy" : "Touch"));
+    }
+
     // A drilled wall can end on a curved roof. Its periodic seam is not a
     // trim event. Classify each angular interval by casting an axial ray.
     private static IReadOnlyList<RawSectionSegment> CylinderWithSplineRim(BrepBody body, Face face,
-        CylinderSurface cylinder, SectionFrame frame, double epsilon, ICollection<string> notes)
+        CylinderSurface cylinder, SectionFrame frame, ICollection<string> notes, List<SectionContact> contacts)
     {
         var center3 = cylinder.Origin + frame.Normal * (-SignedSectionDistance(cylinder.Origin, frame));
         var center = ProjectPoint(frame, center3);
         var rims = new List<(Kernel.Core.Geometry.Curves.BSpline3Curve Curve, ParameterInterval Trim)>();
+        // The section drawing tolerance can exceed the entire height of a
+        // grazing cut. Use the trim event resolution for axial parity too.
+        const double axialTolerance = 1e-9;
         var caps = new List<double>();
-        var angles = new List<double>();
+        var hits = new List<(EdgeId Edge, SectionEdgeEvent Hit)>();
         foreach (var group in face.LoopIds.SelectMany(id => body.Topology.GetLoop(id).CoedgeIds)
             .GroupBy(id => body.Topology.GetCoedge(id).EdgeId))
         {
@@ -28,11 +70,7 @@ public static partial class StepAnalyzer
             if (binding.TrimInterval is { } trim && curve.BSpline3 is { } spline)
             {
                 rims.Add((spline, trim));
-                foreach (var p in BoundedSurfaceIntersector.SectionSplineEdge(spline, trim, SectionPlane(frame)))
-                {
-                    var q = ProjectPoint(frame, p);
-                    angles.Add(Math.Atan2(q.V - center.V, q.U - center.U));
-                }
+                hits.AddRange(TrimEvents(body, spline, trim, frame).Select(hit => (group.Key, hit)));
             }
             else if (curve.Circle3 is { } circle && binding.TrimInterval is { } span &&
                 Math.Abs(Math.Abs(span.End - span.Start) - Math.Tau) < 1e-7)
@@ -43,7 +81,15 @@ public static partial class StepAnalyzer
                 return [];
             }
         }
+        var angles = new List<double>();
+        foreach (var (edge, hit) in JoinTrimEvents(hits))
+        {
+            if (hit.Kind == SectionEdgeEventKind.Touch) RecordContact(contacts, edge, hit, frame);
+            var q = ProjectPoint(frame, hit.Point);
+            angles.Add(Math.Atan2(q.V - center.V, q.U - center.U));
+        }
         var events = angles.Distinct().Order().ToList();
+        if (events.Count == 1) events.Add(events[0] + Math.PI);
         if (events.Count == 0) events.Add(.137);
         events.Add(events[0] + Math.Tau);
         var result = new List<RawSectionSegment>();
@@ -56,10 +102,11 @@ public static partial class StepAnalyzer
             var sample = start + .411 * sweep;
             var radial = frame.UAxis * Math.Cos(sample) + frame.VAxis * Math.Sin(sample);
             var test = new PlaneSurface(center3, Direction3D.Create(frame.Normal.Cross(radial)), Direction3D.Create(radial));
-            int above = caps.Count(z => z > epsilon);
+            int above = caps.Count(z => z > axialTolerance);
             foreach (var (edge, domain) in rims)
-                above += BoundedSurfaceIntersector.SectionSplineEdge(edge, domain, test)
-                    .Count(p => (p - center3).Dot(radial) > 0 && SignedSectionDistance(p, frame) > epsilon);
+                above += BoundedSurfaceIntersector.SectionSplineEdgeEvents(edge, domain, test)
+                    .Count(hit => hit.Kind != SectionEdgeEventKind.Touch && (hit.Point - center3).Dot(radial) > 0 &&
+                        SignedSectionDistance(hit.Point, frame) > axialTolerance);
             if (above % 2 == 0) continue;
             Point2D At(double t) => new(center.U + cylinder.Radius * Math.Cos(t), center.V + cylinder.Radius * Math.Sin(t));
             var arc = RawSectionSegment.Arc(At(start), At(start + sweep), center, cylinder.Radius, "ccw", sweep)

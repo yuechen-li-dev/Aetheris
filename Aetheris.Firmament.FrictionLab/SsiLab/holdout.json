@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "charts": [
+    {"id": "dyadic", "center": ["11/16","7/16"], "scale": 1},
+    {"id": "offgrid", "center": ["67/97","39/83"], "scale": 100},
+    {"id": "reverse", "center": ["21/32","17/32"], "scale": 1000, "reverse": true, "rotate": true},
+    {"id": "swap", "center": ["25/37","33/71"], "scale": 10, "swap": true, "reverse": true},
+    {"id": "elevated", "center": ["11/16","7/16"], "scale": 1, "elevate": 2, "rotate": true},
+    {"id": "knot", "center": ["67/97","39/83"], "scale": 100, "split": "5/9", "swap": true},
+    {"id": "translated", "center": ["11/16","7/16"], "scale": 1000, "rotate": true, "reverse": true, "swap": true},
+    {"id": "pair", "center": ["67/97","39/83"], "scale": 100, "pair": true, "reverseSecond": true}
+  ],
+  "deltas": ["1/64", "1/1024", "1/65536", "1/16777216", "0", "-1/65536", "-1/64"],
+  "clips": ["full", "right", "half"],
+  "controls": ["saddle", "tangent", "edge", "empty"],
+  "grid": [8, 32, 128],
+  "depth": [3, 6, 12],
+  "budgets_ms": [5, 25, 100, 500],
+  "epsilon_mm": 0.000001
+}

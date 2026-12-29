@@ -1,6 +1,6 @@
 # Choosing a surface intersection method for Aetheris
 
-**K8c · Research review, December 2026.** Compare two ways of accounting for every component before changing the marcher. Use Popkern's contact and seam failures to design the tests. Keep SolidCore and SCX as external controls. No solver has earned selection yet.
+**K8c · Research review, December 2026.** Compare two ways of accounting for every component before changing the marcher. Use Popkern's contact and seam failures to design the tests. Keep SolidCore and SCX as external controls. The [K8d experiments](../reports/2026-12/kernel-k8d.md) now identify a candidate for bounded plane sections.
 
 ## What needs explaining
 

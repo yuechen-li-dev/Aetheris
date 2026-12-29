@@ -73,3 +73,26 @@ The first output line gives a fresh directory in `artifacts/local/frictionlab/ss
 - When point-only sets trigger integer overflow in the scorer's spatial index, the runner repeats the grade with direct point distances. A disagreement stops the run. Per-case warnings and the second verdict stay visible.
 
 The score cannot establish mathematical completeness between samples. Build times, process startup, sampling and native timing scopes differ across engines. Do not rank runtime from these reports.
+
+## K8d discovery and fitting
+
+Use the environment and the pinned corpus above. These Python experiments are opt-in. They never load a third-party kernel. See the [research report](../../docs/development/reports/2026-12/kernel-k8d.md) for the decision and known counterexamples.
+
+```powershell
+python -m pip install --target "$k/python" sympy==1.14.0
+$l = "$f/SsiLab"
+python -B "$l/compare.py" --corpus $j --jobs 4
+python -B "$l/experiment.py" --methods grid8 grid32 grid128 cell3 cell6 cell12 wind3 wind6 wind12 turn hybrid dispatch
+python -B "$l/experiment.py" --challenge --methods grid32 cell6 cell12 wind6 turn hybrid dispatch
+python -B "$l/experiment.py" --corpus $j --methods grid32 cell6 wind6 turn hybrid dispatch
+python -B "$l/experiment.py" --methods dispatch --memory
+python -B "$l/experiment.py" --precision --methods dispatch zoom
+python -B "$l/fit_lab.py" --corpus $j
+python -B "$l/contacts.py" --corpus $j
+```
+
+The first line from each batch names a fresh ignored output directory. Read `progress.jsonl` during a run and `cases.csv` and `summary.json` afterward. The external run also saves each returned grade. Check the input digest against the baseline. Use `fit.csv` for the independent fit probes. The last command separately compares two declined binary inputs with their analytic designs. It never supplies the solver with a repaired case.
+
+Each row is a complete attempt. A refusal discards partial curves. The phase records where work stopped. An assembled result still needs an independent grade. A wrong answer on the generated designs is named for the failed check. In the summary, the `inf` column includes every attempt. Other columns count a solve that took longer than the indicated milliseconds as over budget. They do not interrupt algebraic operations. Memory profiling repeats each solve separately, checking disposition and counts.
+
+The loop cases carry the nominal vertical separation at the circle center. The precision experiment deliberately tests designs whose topology is sensitive to perturbations within that band. A pass describes the nominal geometry only. Do not infer safe cutting clearance from this table.

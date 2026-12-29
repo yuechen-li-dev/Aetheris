@@ -115,10 +115,10 @@ internal static class AssemblyRegionPorts
     /// <summary>The flat ends and steps that the operations of a Compose made, such as <c>face(Cap.Top)</c>.</summary>
     private static IEnumerable<string> Caps(FirmamentStepExportResult build) => (build.RuntimeCorrespondence?.Descendants ?? []).Where(d => IsCap(d) || IsBoss(d)).Select(d => IsCap(d) ? d.FirmamentSelector! : $"face({d.SourceStableId[(d.SourceStableId.LastIndexOf('.') + 1)..]}.Wall)").Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
     private static bool IsBoss(SemanticTopologyDescendant d) => IsSwept(d) && d.SourceStableId.StartsWith("boss:", StringComparison.Ordinal);
-    private static bool IsCap(SemanticTopologyDescendant d) => d.Face is not null && !d.IsTopologyAlias && d.FirmamentSelector is { } s && System.Text.RegularExpressions.Regex.IsMatch(s, @"^face\([A-Za-z_]\w*\.(?:Top|Bottom|Floor|Shoulder)(?:Inside)?\)$");
+    internal static bool IsCap(SemanticTopologyDescendant d) => d.Face is not null && !d.IsTopologyAlias && d.FirmamentSelector is { } s && System.Text.RegularExpressions.Regex.IsMatch(s, @"^face\([A-Za-z_]\w*\.(?:Top|Bottom|Floor|Shoulder)(?:Inside)?\)$");
 
     /// <summary>A wall swept from one profile segment, flat or curved; the wall of an inner loop counts too.</summary>
-    private static bool IsSide(SemanticTopologyDescendant d) => d.Face is not null && !d.IsTopologyAlias
+    internal static bool IsSide(SemanticTopologyDescendant d) => d.Face is not null && !d.IsTopologyAlias
         && d.Role is SemanticTopologyRole.ExtrusionSideFace or SemanticTopologyRole.HoleWallFace
         && d.SourceStableId.StartsWith("profile:", StringComparison.Ordinal);
 

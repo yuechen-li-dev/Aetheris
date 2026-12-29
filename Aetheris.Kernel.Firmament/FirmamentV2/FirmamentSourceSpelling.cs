@@ -100,9 +100,15 @@ public static class FirmamentSourceSpelling
                 if (token is not null) endpointPositions[token.Start] = canonical;
             }
         }
+        // A semicolon-free Static before a Template is outside its header.
+        // Use the parser's boundary so the preceding data declaration cannot
+        // suppress vocabulary normalization (including expose) inside the part.
+        var templateBodies = new Dictionary<int, string>();
         var symmetryFields = new Dictionary<int, string>();
         foreach (var declaration in FirmamentSyntaxTraversal.Declarations(syntax))
         {
+            if (declaration.Body is { } body && declaration.Modifiers.Any(m => m.Name.Text == "Template"))
+                templateBodies[body.Span.Start] = declaration.Type.Name.Text;
             foreach (var clause in declaration.Clauses.Where(c => c.Kind == ClauseKind.From)) endpointPositions[clause.Span.Start] = "From";
             foreach (var field in declaration.Body?.Statements.OfType<FieldSyntax>() ?? [])
                 if (SemanticSymmetryAuthoring.FieldsFor(declaration).FirstOrDefault(name => FirmamentSyntaxFields.SameField(field.Name.Text, name)) is { } canonical)
@@ -160,7 +166,7 @@ public static class FirmamentSourceSpelling
             else if (t.Text == ">" && angles > 0) angles--;
             if (t.Text == "{")
             {
-                var owner = BlockOwner(tokens, i);
+                var owner = templateBodies.TryGetValue(t.Start, out var template) ? template : BlockOwner(tokens, i);
                 var authored = (scopes.TryPeek(out var parent) && parent.AuthoredData) || owner is "Record" or "Static" or "Table" or "Stations" or "Legacy";
                 // Appearance overrides inherit the material owner's admitted fields.
                 if (owner == "with" && scopes.TryPeek(out parent) && parent.Owner is "Part" or "Assembly") owner = "Material";

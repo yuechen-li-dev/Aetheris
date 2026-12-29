@@ -80,6 +80,7 @@ internal sealed record MaterializedAssemblyDefinition(
 {
     public IReadOnlyList<ConceptIrStructInstance> Concepts { get; init; } = [];
     public IReadOnlyDictionary<int, PartFaceName>? FaceNames { get; init; }
+    internal (string Module, FirmamentStepExportResult Build)? PartEvidence { get; init; }
     /// <summary>The source asked for geometry only, so the part's annotations stay out of the assembly.</summary>
     public bool GeometryOnly { get; init; }
 }
@@ -91,7 +92,7 @@ internal sealed record MaterializedAssemblyDefinition(
 internal static partial class AssemblyDefinitionMaterializer
 {
     public static MaterializedAssemblyDefinition? TryMaterialize(string definitionIdentity, string? definitionSource, string sourceIdentity, List<AssemblyDiagnostic> diagnostics, FirmamentProjectSnapshot? project = null,
-        Func<string, KernelResult<BrepBody>>? importBody = null)
+        Func<string, KernelResult<BrepBody>>? importBody = null, bool retainPartEvidence = false)
     {
         // BUILD-PERF-M2: a session supplies an importer that returns a clone of a body it already
         // imported from the identical canonical STEP text (the importer is deterministic).
@@ -218,11 +219,11 @@ internal static partial class AssemblyDefinitionMaterializer
                 new(externalStableId, definitionIdentity, "external-step:" + externalHash[..16], externalHash, Metrics(externalImport.Value), externalProvenance), stepText);
         }
         if (string.IsNullOrWhiteSpace(definitionSource) || !definitionIdentity.Contains('<', StringComparison.Ordinal)) return null;
-        return MaterializeTemplate(definitionIdentity, definitionSource, sourceIdentity, diagnostics, importBody);
+        return MaterializeTemplate(definitionIdentity, definitionSource, sourceIdentity, diagnostics, importBody, retainPartEvidence);
     }
 
     internal static MaterializedAssemblyDefinition? MaterializeTemplate(string definitionIdentity, string definitionSource,
-        string sourceIdentity, List<AssemblyDiagnostic> diagnostics, Func<string, KernelResult<BrepBody>> importBody)
+        string sourceIdentity, List<AssemblyDiagnostic> diagnostics, Func<string, KernelResult<BrepBody>> importBody, bool retainPartEvidence = false)
     {
         // BUILD-PERF-M2: compile from the declarations this definition depends on. If that closure
         // does not compile on its own (the scope analysis is conservative, but not a full binder),
@@ -232,7 +233,7 @@ internal static partial class AssemblyDefinitionMaterializer
         {
             var attempt = new List<AssemblyDiagnostic>();
             MaterializedAssemblyDefinition? scopedResult = null;
-            try { scopedResult = MaterializeOrdinary(definitionIdentity, scoped, sourceIdentity, attempt, importBody); }
+            try { scopedResult = MaterializeOrdinary(definitionIdentity, scoped, sourceIdentity, attempt, importBody, retainPartEvidence); }
             catch (Exception exception) when (exception is not OutOfMemoryException) { scopedResult = null; }
             if (scopedResult is not null && attempt.All(diagnostic => diagnostic.Severity != AssemblyDiagnosticSeverity.Error))
             {
@@ -240,7 +241,7 @@ internal static partial class AssemblyDefinitionMaterializer
                 return scopedResult with { DeclarationScope = scoped };
             }
         }
-        return MaterializeOrdinary(definitionIdentity, definitionSource, sourceIdentity, diagnostics, importBody);
+        return MaterializeOrdinary(definitionIdentity, definitionSource, sourceIdentity, diagnostics, importBody, retainPartEvidence);
     }
 
     /// <summary>Compiles scoped declarations instead of the whole catalog. Tests switch it off for
@@ -263,8 +264,9 @@ internal static partial class AssemblyDefinitionMaterializer
     }
 
     private static MaterializedAssemblyDefinition? MaterializeOrdinary(string definitionIdentity, string definitionSource, string sourceIdentity,
-        List<AssemblyDiagnostic> diagnostics, Func<string, KernelResult<BrepBody>> importBody)
-    {        // Assembly files keep reusable declarations beside relational assembly syntax.
+        List<AssemblyDiagnostic> diagnostics, Func<string, KernelResult<BrepBody>> importBody, bool retainPartEvidence)
+    {
+        // Assembly files keep reusable declarations beside relational assembly syntax.
         // Wrap that declaration catalog in the ordinary V2 Model root for the exact
         // same compiler/build path used by standalone Firmament parts.
         var templateName = TemplateName(definitionIdentity);
@@ -332,7 +334,11 @@ internal static partial class AssemblyDefinitionMaterializer
         var stableId = "assembly-definition:" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(definitionIdentity)))[..16];
         var artifact = new AssemblyDefinitionArtifactIr(stableId, definitionIdentity, specialization, hash, Metrics(import.Value), provenance);
         return new(definitionIdentity, specialization, import.Value, semantics, artifact, build.Value.StepText, build.Value.Cir)
-        { Concepts = build.Value.ConceptDisplayValues, FaceNames = AssemblyRegionPorts.Names("__AssemblyPart", module, build.Value, import.Value) };
+        {
+            Concepts = build.Value.ConceptDisplayValues,
+            FaceNames = AssemblyRegionPorts.Names("__AssemblyPart", module, build.Value, import.Value),
+            PartEvidence = retainPartEvidence ? (module, build.Value) : null
+        };
     }
 
     private static IEnumerable<SemanticValue> WindingSemantics(FirmamentWireFormReport? wire,
@@ -448,6 +454,9 @@ internal static partial class AssemblyDefinitionMaterializer
 public sealed partial class AssemblyM1Pipeline
 {
     private readonly AssemblyDefinitionCache? cache;
+    // Replay reads only the accepted specialization, after parallel preparation
+    // and any fallback to the complete catalog. Normal builds retain no extra body.
+    internal Action<string, string, FirmamentStepExportResult>? ObservePart { get; init; }
     public AssemblyM1Pipeline() { }
     internal AssemblyM1Pipeline(AssemblyDefinitionCache cache, bool placedInScene = false) => (this.cache, overlapSeverity) = (cache, placedInScene ? AssemblyDiagnosticSeverity.Warning : AssemblyDiagnosticSeverity.Error);
     /// <summary>An Assembly is a product to build, so parts that share space undeclared are an error. One that a Scene only places is a picture of it.</summary>
@@ -519,7 +528,7 @@ public sealed partial class AssemblyM1Pipeline
                     return ready.Definition;
                 }
                 return Materialize(identity, parsed.Source.DefinitionSource, parsed.Source.SourceIdentity, diagnostics,
-                    domainMaterializer, project, cache is null ? null : cache.ImportCanonical);
+                    domainMaterializer, project, cache is null ? null : cache.ImportCanonical, ObservePart is not null);
             }
             var definition = parsed.Source.ModuleGraph?.TryReference(identity, out var imported) == true
                 ? AssemblyDefinitionMaterializer.MaterializeModule(parsed.Source.ModuleGraph, imported, identity, diagnostics, cache)
@@ -527,6 +536,7 @@ public sealed partial class AssemblyM1Pipeline
                     parsed.Source.SourceIdentity, diagnostics, project, Build, localCatalog: true);
             // What a part says about its own layout holds wherever it is used, not only where a unit asks for it.
             if (definition is not null) parsed.Source.ModuleGraph?.CheckLayout(identity, definition.Body, definition.Semantics, diagnostics);
+            if (definition?.PartEvidence is { } evidence) ObservePart?.Invoke(identity, evidence.Module, evidence.Build);
             if (definition is not null) definitions.Add(definition.DefinitionIdentity, definition);
         }
         materializationWatch.Stop();
@@ -612,7 +622,7 @@ public sealed partial class AssemblyM1Pipeline
                 ? AssemblyDefinitionMaterializer.MaterializeGear(gear, sourceIdentity, messages)
                 : FirmamentSourceSpelling.WithinIsolatedCompilation(() =>
                     AssemblyDefinitionMaterializer.MaterializeTemplate(job.Name, ordinary, sourceIdentity, messages,
-                        step => Step242Importer.ImportBody(step)));
+                        step => Step242Importer.ImportBody(step), ObservePart is not null));
             return new PreparedDefinition(job, definition, messages, Environment.CurrentManagedThreadId);
         }, work));
         BuildPerfTrace.Count("assembly.template-jobs", jobs.Count(j => j.Gear is null));
@@ -624,7 +634,7 @@ public sealed partial class AssemblyM1Pipeline
 
     private static MaterializedAssemblyDefinition? Materialize(string identity, string? declarations, string sourceIdentity,
         List<AssemblyDiagnostic> diagnostics, AssemblyPartMaterializer? domainMaterializer, FirmamentProjectSnapshot? project,
-        Func<string, KernelResult<BrepBody>>? importBody = null)
+        Func<string, KernelResult<BrepBody>>? importBody = null, bool retainPartEvidence = false)
     {
         if (domainMaterializer?.Invoke(identity, declarations, sourceIdentity, diagnostics) is { } supplied)
         {
@@ -638,7 +648,7 @@ public sealed partial class AssemblyM1Pipeline
             return new(identity, supplied.SpecializationIdentity, supplied.Body, supplied.Semantics ?? [], artifact);
         }
         using var materializePhase = BuildPerfTrace.Phase("assembly.definition-materialize");
-        return AssemblyDefinitionMaterializer.TryMaterialize(identity, declarations, sourceIdentity, diagnostics, project, importBody);
+        return AssemblyDefinitionMaterializer.TryMaterialize(identity, declarations, sourceIdentity, diagnostics, project, importBody, retainPartEvidence);
     }
 
     private static AssemblyMemberSource Enrich(AssemblyMemberSource member, IReadOnlyDictionary<string, MaterializedAssemblyDefinition> definitions)

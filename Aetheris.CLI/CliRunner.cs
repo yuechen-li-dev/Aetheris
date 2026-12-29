@@ -241,6 +241,7 @@ public static class CliRunner
                 "exchange" => ExchangeCommand.Run(args[1..], stdout, stderr, JsonOptions),
                 "lock" => DependencyLockCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "inspect" => RunInspect(args.Skip(1).ToArray(), stdout, stderr),
+                "preset" => PresetCommand.Run(args[1..], stdout, stderr),
                 "dxf" => DxfCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "measure" => FirmamentMeasureCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "inspect-3dm" => args.Length == 2 && IsHelpFlag(args[1]) ? WriteThreeDmHelp("inspect", stdout) : MissingThreeDmTool(stderr),
@@ -5952,6 +5953,7 @@ Model CanonicalPanel {
         stdout.WriteLine("  exchange      Stage native CAD, convert a translated job to Firmament, or qualify with FreeCAD.");
         stdout.WriteLine("  lock          Generate or update firmament.lock.toml. Use --exchange for native CAD jobs.");
         stdout.WriteLine("  inspect    Inspect Firmament semantics or STEP topology.");
+        stdout.WriteLine("  preset     List table choices or replay a preset against face, PMI, mate and optional CAM references.");
         stdout.WriteLine("  dxf        Read a dimensioned DXF plan view as a parametric part.");
         stdout.WriteLine("  measure    Measure a compiled part and print assertion templates without claiming its assertions passed.");
         stdout.WriteLine("  3DM interop   Optional aetheris-3dm tool: inspect/recover Rhino geometry and bind qualified BReps to STEP.");

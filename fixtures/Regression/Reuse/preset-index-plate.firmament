@@ -1,0 +1,23 @@
+// The pilot keeps its own wall, dimension and machining operation as the pattern changes.
+Model IndexPlate {
+    units: mm
+    Enum Size { Three Five }
+    Record PatternSpec { Kind: Size; Count: Int }
+    Static Table Sizes: PatternSpec Key: Kind {
+        Kind: [Three, Five]
+        Count: [3, 5]
+    }
+    Static Selected = Sizes[Five]
+    Template<Spec: PatternSpec> Struct PlateFamily {
+        Axis MainAxis { origin: [0mm,0mm,0mm]; direction: [0,0,1] }
+        Box Plate { size: [80mm, 80mm, 8mm] }
+        Modify Plate {
+            Hole<Shaft> HoleSeed { on: +Z center: Point2(24mm, 0mm) diameter: 4mm end: ThroughAll }
+            Radial Pattern HalfArc { source: HoleSeed about: MainAxis count: Spec.Count angle: half }
+            Hole<Shaft> Pilot { on: +Z; center: Point2(0mm, 0mm); diameter: 8mm; end: ThroughAll }
+        }
+        Region Hub { feature: Plate.Pilot }
+        Pmi { Dimension HubSize { target: Hub; tolerance: PlusMinus(0.02mm, 0.01mm) } }
+    }
+    Struct Item = PlateFamily<Spec: Selected>
+}

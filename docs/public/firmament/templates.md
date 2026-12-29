@@ -207,6 +207,45 @@ one part independently, give it its own derived specification as above.
 Computed selectors are read-only here. Rebuild the edited source before
 applying it.
 
+### Check what survives a preset change
+
+Run `aetheris preset` on the [hinge](../../../fixtures/Regression/Reuse/preset-hinge.firmament)
+to list selectable rows. The second command previews a wider bracket and
+checks its machining operations with the [example shop](../../../fixtures/Canonical/CNC/shop.firmament).
+Run these commands from the repository root.
+
+```sh
+aetheris preset fixtures/Regression/Reuse/preset-hinge.firmament
+aetheris preset fixtures/Regression/Reuse/preset-hinge.firmament --owner Selected --field Spec --value Large --cam Hinge.Bracket --shop fixtures/Canonical/CNC/shop.firmament --json
+```
+
+Each choice names the owning Static, parameter path and exact selector.
+Replace `Large` with `Loose` to see the press fit fail even though the same
+hole, PMI and drill operation still exist. The report includes the assembly
+compiler's fit diagnostic. Both commands leave the file untouched. On
+success, `edit` is a replacement in the original source, measured in UTF-16
+code units. Apply it only to the same revision. A refusal returns no edit.
+
+In [the index plate](../../../fixtures/Regression/Reuse/preset-index-plate.firmament),
+choosing `Three` removes two hole walls and two drill targets. Resolve their
+consumers before adopting the smaller pattern. A preset preview conservatively
+checks all published construction faces, even faces without a known consumer.
+
+- `Preserved` means the same semantic target resolved. Its face number,
+  dimensions or position can change. Face numbers are local to one built
+  part. The occurrence path distinguishes repeated parts.
+- `Added` records a new target. `Missing`, `Retargeted` and `Unresolved` block
+  the edit. Check compiler diagnostics first if either build failed.
+- Give both `--cam` and `--shop` to regenerate and bind a review setup for
+  one occurrence, or use `--cam part` for a standalone model. Omit both
+  to skip machining. A preserved operation still needs fresh toolpaths,
+  stock verification and shop review before posting.
+
+Replay covers local template selections, supported face-associated part
+PMI and ordinary assembly parts, mates and measured contacts. It cannot
+prove persistence for arbitrary imported or unnamed surfaces, edge-only
+dimensions, manually edited CAM jobs or external template catalogs.
+
 ## Concepts and Require
 
 A language `Concept` names a compile-time requirement. Structural Concepts specify

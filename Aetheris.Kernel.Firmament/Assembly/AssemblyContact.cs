@@ -720,10 +720,10 @@ internal static class AssemblyContactAuthoring
                         ? $"{contract} is a thread of {N(limits.PitchMm!.Value)} mm pitch, whose tap drill leaves an overlap of {N(limits.MinimumMm)} to {N(limits.MaximumMm)} mm on diameter; '{pin.Path}' (Ø{N(shaft)}) in '{bore.Path}' (Ø{N(hole)}) has {N(nominal)}. "
                             + $"Drill Ø{N(shaft - limits.MaximumMm)} to Ø{N(shaft - limits.MinimumMm)}."
                         : $"{contract} allows {N(limits.MinimumMm)} to {N(limits.MaximumMm)} mm of {word} on diameter; at the tolerance limits '{pin.Path}' in '{bore.Path}' has {N(low)} to {N(high)} ({sizes}).", source.SourceSpan);
-                    return evidence;
+                    return evidence with { Failure = "fit-out-of-range" };
                 }
                 if (limits.EngagementMm is { } least && engaged < least - 1e-3)
-                { Error("engagement-short", $"{contract} needs {N(least)} mm of engagement; '{pin.Path}' is {N(engaged)} mm in '{bore.Path}'.", source.SourceSpan); return evidence; }
+                { Error("engagement-short", $"{contract} needs {N(least)} mm of engagement; '{pin.Path}' is {N(engaged)} mm in '{bore.Path}'.", source.SourceSpan); return evidence with { Failure = "engagement-short" }; }
             }
             return evidence;
 

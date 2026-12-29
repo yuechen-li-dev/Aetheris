@@ -186,6 +186,20 @@ def constrain(root, uses, joints):
             raise ValueError('Could not define ' + j['name'])
         joint = root.asBuiltJoints.add(spec)
         joint.name = j['name']
+    native = {j.name: j for j in root.asBuiltJoints}
+    for j in joints:
+        ratio = j.get('ratio')
+        if not ratio:
+            continue
+        spec = root.motionLinks.createInput(native[ratio['driver']], native[j['name']])
+        # Fusion couples joint coordinates, including the moving planet spindle.
+        # Keep the ratio exact when Fusion rounds persisted parameter expressions.
+        divisor = math.gcd(abs(ratio['relative']), ratio['denominator'])
+        spec.valueOne = core.ValueInput.createByReal(ratio['denominator'] // divisor)
+        spec.valueTwo = core.ValueInput.createByReal(abs(ratio['relative']) // divisor)
+        spec.isReversed = ratio['relative'] < 0
+        link = root.motionLinks.add(spec)
+        link.name = 'Drive_' + j['name']
 
 
 def drive(root, joints, local):
@@ -193,6 +207,18 @@ def drive(root, joints, local):
     native = {j.name: j for j in root.asBuiltJoints}
     if len(native) != len(joints):
         raise ValueError('Reopened joint count changed')
+    links = {link.name: link for link in root.motionLinks}
+    for j in joints:
+        ratio = j.get('ratio')
+        if not ratio:
+            continue
+        link = links['Drive_' + j['name']]
+        if (link.isSuppressed or link.jointOne != native[ratio['driver']] or link.jointTwo != native[j['name']]
+                or link.isReversed != (ratio['relative'] < 0)
+                or abs(link.valueTwo.value / link.valueOne.value - abs(ratio['relative']) / ratio['denominator']) > 1e-8):
+            raise ValueError(f"Motion link changed for {j['name']}: {link.jointOne.name} to {link.jointTwo.name}, "
+                             f"values {link.valueOne.value}, {link.valueTwo.value}, reversed={link.isReversed}, "
+                             f"suppressed={link.isSuppressed}, status={link.errorOrWarningMessage}")
     driven = {j['child'] for j in joints}
     if any(o.isGrounded != (name not in driven) for name, o in uses.items()):
         raise ValueError('Grounded occurrences changed')
@@ -343,7 +369,7 @@ def assembly(app, path, request, data):
             product = design(doc)
             product.designType = fusion.DesignTypes.DirectDesignType
             populate(product.rootComponent, defs[-1], core.Matrix3D.create())
-            if request['schema'] == 'aetheris.assembly/2':
+            if request['schema'] in ('aetheris.assembly/2', 'aetheris.assembly/3'):
                 product.designType = fusion.DesignTypes.ParametricDesignType
                 constrain(product.rootComponent, uses, request['joints'])
             app.activeViewport.fit()
@@ -376,7 +402,7 @@ def assembly(app, path, request, data):
 def process(app, path):
     data = path.read_bytes()
     request = json.loads(data.decode('utf-8-sig'))
-    if request.get('schema') in ('aetheris.assembly/1', 'aetheris.assembly/2'):
+    if request.get('schema') in ('aetheris.assembly/1', 'aetheris.assembly/2', 'aetheris.assembly/3'):
         return assembly(app, path, request, data)
     sending = request.get('direction') == 'out' and request.get('schema') == 'aetheris.exchange/2'
     incoming = request.get('direction', 'in') == 'in' and request.get('schema') == 'aetheris.exchange/1'

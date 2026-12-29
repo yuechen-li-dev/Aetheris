@@ -12,20 +12,25 @@ internal sealed record Component(string Name, string? Sha256, Usage[] Children)
 {
     internal string FileName => Name + (Sha256 == null ? ".SLDASM" : ".SLDPRT");
 }
+/// <summary>One independent rolling constraint between two shafts in a moving assembly.</summary>
+public sealed record ExchangeGearMesh(string First, string Second, int FirstTeeth, int SecondTeeth, bool Internal);
+/// <summary>Signed joint turns per driver turn, and the physical mesh used by shaft-based solvers.</summary>
+public sealed record ExchangeRatio(string Driver, int Relative, int Denominator, ExchangeGearMesh Mesh);
 /// <summary>Frame in assembly mm, Z along the axis. Probe delta in degrees or mm from the exported pose.</summary>
 public sealed record ExchangeJoint(string Name, string Kind, string Parent, string Child, double[] Frame,
-    double Delta, Dictionary<string,double[]>? Expected);
+    double Delta, Dictionary<string,double[]>? Expected, ExchangeRatio? Ratio = null);
 internal sealed record JointEvidence(string Name, string Kind, Dictionary<string,double[]>? Observed);
 internal sealed record AssemblyRequest(string Schema, string Provider, string SourceSha256, Component[] Definitions,
     ExchangeJoint[]? Joints = null)
 {
     internal const string Protocol = "aetheris.assembly/1";
     internal const string Mechanism = "aetheris.assembly/2";
+    internal const string Coupled = "aetheris.assembly/3";
     internal string Output => Provider == "fusion" ? "assembly.f3d" : Definitions[^1].FileName;
     internal static AssemblyRequest Read(string dir)
     {
         var job = JsonSerializer.Deserialize<AssemblyRequest>(File.ReadAllBytes(Path.Combine(dir,"request.json")), ExchangeFiles.Json);
-        if (job is not { Schema: Protocol or Mechanism, Definitions.Length: >= 2 and <= 256 }
+        if (job is not { Schema: Protocol or Mechanism or Coupled, Definitions.Length: >= 2 and <= 256 }
             || !ExchangeProfile.All.Any(p => p.Id == job.Provider) || job.Definitions[^1].Sha256 != null
             || job.SourceSha256 != ExchangeFiles.Digest(Path.Combine(dir,"assembly.step")))
             throw new InvalidDataException("Invalid assembly request or changed STEP. Stage the assembly again.");
@@ -46,7 +51,9 @@ internal sealed record AssemblyRequest(string Schema, string Provider, string So
                 Transform3D.FromRowMajor(child.Local);
             }
         }
-        if ((job.Schema == Mechanism) != (job.Joints != null)) throw new InvalidDataException("Assembly protocol mismatch.");
+        if ((job.Schema != Protocol) != (job.Joints != null) ||
+            (job.Schema == Coupled) != (job.Joints?.Any(j => j.Ratio != null) == true))
+            throw new InvalidDataException("Assembly protocol mismatch.");
         if (job.Joints is { } joints)
         {
             var children = job.Definitions[^1].Children;
@@ -69,7 +76,14 @@ internal sealed record AssemblyRequest(string Schema, string Provider, string So
             foreach (var j in joints)
             {
                 Transform3D.FromRowMajor(j.Frame);
-                var passive = j.Kind is "Fixed" or "Wrist" || derived.Contains(j.Name);
+                if (j.Ratio is { } r && (j.Kind != "Revolute" || r.Denominator <= 0 || r.Relative == 0 ||
+                    r.Mesh is not { FirstTeeth: > 0, SecondTeeth: > 0 } mesh ||
+                    !drivers.TryGetValue(mesh.Second, out var planet) || planet.Kind != "Revolute" ||
+                    !joints.TakeWhile(x => x != j).Any(x => x.Name == r.Driver && x.Kind == "Revolute" && x.Expected != null &&
+                        mesh.First == (mesh.Internal ? x.Parent : x.Child) &&
+                        (mesh.Internal ? planet.Parent : planet.Child) == j.Child)))
+                    throw new InvalidDataException($"Invalid rotational coupling for {j.Name}.");
+                var passive = j.Kind is "Fixed" or "Wrist" || derived.Contains(j.Name) || j.Ratio != null;
                 if (!names.Contains(j.Parent) || !names.Contains(j.Child) || j.Kind is not ("Fixed" or "Revolute" or "Prismatic" or "Wrist")
                     || passive != (j.Expected == null) || passive != (j.Delta == 0)
                     || j.Expected != null && !names.SetEquals(j.Expected.Keys))
@@ -101,7 +115,7 @@ public static partial class CadExchange
     public static bool IsAssemblyJob(string directory)
     {
         using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(directory,"request.json")));
-        return doc.RootElement.GetProperty("schema").GetString() is AssemblyRequest.Protocol or AssemblyRequest.Mechanism;
+        return doc.RootElement.GetProperty("schema").GetString() is AssemblyRequest.Protocol or AssemblyRequest.Mechanism or AssemblyRequest.Coupled;
     }
 
     public static PreparedJob PrepareAssembly(string directory, ExchangeHost host, string assemblyStep, ExchangeJoint[]? joints = null)
@@ -114,6 +128,7 @@ public static partial class CadExchange
             throw new InvalidDataException("Supply a structured assembly with 1 to 4096 occurrences.");
         var parts = tree.Definitions.ToDictionary(d => d.StableId);
         var children = tree.Occurrences.ToLookup(o => o.ParentStableId);
+        bool coupled = joints?.Any(j => j.Ratio != null) == true;
         var ids = new Dictionary<string,int>();
         var defs = new List<Component>();
         var profile = ExchangeProfile.All.Single(p => p.Host == host);
@@ -121,15 +136,32 @@ public static partial class CadExchange
         var source = Path.Combine(job.Directory, "assembly.step");
         File.WriteAllText(source, assemblyStep);
         Add(tree.RootDefinitionStableId, null, 0);
-        Write(job.RequestPath, new AssemblyRequest(joints == null ? AssemblyRequest.Protocol : AssemblyRequest.Mechanism,
+        Write(job.RequestPath, new AssemblyRequest(coupled ? AssemblyRequest.Coupled :
+            joints == null ? AssemblyRequest.Protocol : AssemblyRequest.Mechanism,
             profile.Id, ExchangeFiles.Digest(source), defs.ToArray(), joints));
         return job with { NativeAssembly = AssemblyRequest.Read(job.Directory).Output };
+
+        // Rigid product groups may contain independently rotating parts. Expose the
+        // leaves to the native solver while retaining shared geometry and source paths.
+        IEnumerable<Usage> Leaves(string? parent, string prefix, Transform3D frame, int depth)
+        {
+            if (depth > 64) throw new InvalidDataException("Assembly exceeds 64 nested levels.");
+            foreach (var item in children[parent])
+            {
+                var pose = Transform3D.FromRowMajor(item.LocalTransform) * frame;
+                var path = prefix + item.Name;
+                if (parts[item.DefinitionStableId].Geometry != null)
+                    yield return new(path, Add(item.DefinitionStableId, item.StableId, depth + 1), pose.ToRowMajor());
+                else
+                    foreach (var leaf in Leaves(item.StableId, path + ".", pose, depth + 1)) yield return leaf;
+            }
+        }
 
         int Add(string key, string? occurrence, int depth)
         {
             if (depth > 64) throw new InvalidDataException("Assembly exceeds 64 nested levels.");
             var def = parts[key];
-            var usages = children[occurrence].Select(o =>
+            var usages = coupled && depth == 0 ? Leaves(null, "", Transform3D.Identity, 0).ToArray() : children[occurrence].Select(o =>
                 new Usage(o.Name, Add(o.DefinitionStableId, o.StableId, depth + 1), o.LocalTransform.ToArray())).ToArray();
             if (ids.TryGetValue(key, out var old))
             {

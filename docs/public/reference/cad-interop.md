@@ -161,7 +161,45 @@ clearance throughout travel. Motion clips, end stops, contact simulation,
 gear coupling, other loop types, springs and articulated subassemblies are
 outside this path. A Gear interface checks engagement at a pose. It does
 not specify how the shafts are mounted or which member drives a carrier.
-Omit `--mates` when you need only the solved pose.
+Omit motion options when you need only the solved pose.
+
+## Drive a planetary stage
+
+Use `--planetary` followed by the carrier's part path relative to the assembly
+root. This grounds the internal ring and leaves the sun as the input. In the
+[two-planet example](../../../fixtures/Canonical/AssemblyInterfaces/planetary-drive.firmament),
+one turn of the 20-tooth sun advances the arm a quarter turn inside a 60-tooth ring.
+
+```powershell
+$model = "fixtures/Canonical/AssemblyInterfaces/planetary-drive.firmament"
+aetheris exchange out solidworks artifacts/local/sw-drive $model --planetary Arm
+dotnet run --project tools/Aetheris.Connectors -- translate-solidworks artifacts/local/sw-drive
+aetheris exchange qualify artifacts/local/sw-drive --json
+
+aetheris exchange out fusion artifacts/local/fusion-drive $model --planetary Arm
+# Run AetherisExchange in Fusion and select fusion-drive/request.json.
+aetheris exchange qualify artifacts/local/fusion-drive --json
+```
+
+Each planet must have aligned `Interface<Gear>` engagements with the same sun
+and internal ring. Declare `EngagementPhase` on both meshes. Use parallel,
+consistently directed spur axes, a coaxial sun and ring, and a separate carrier.
+The ring needs as many teeth as the sun plus twice the planet tooth count.
+Attach pins and other rigid followers to carrier frames. Start with a static
+assembly without other drivers, closures or springs.
+
+The staged STEP keeps the product hierarchy. In the native mechanism, nested
+parts move independently at the top level and retain their source paths and
+shared part definitions. SOLIDWORKS uses external gear mates for every sun
+mesh and one internal mesh to constrain the orbit. Fusion links the rotary
+joints, measuring each planet's spin relative to its moving spindle.
+
+The host reopens the archive and drives only the sun by 35°. For tooth counts
+S, R and P the carrier angle is `35° × S / (S + R)`. Each planet spins
+`−R / P` times that angle relative to the carrier. The verifier compares
+the resulting world pose of every part, including the grounded ring.
+The saved assembly stays at the starting pose. This is ideal gearing at one
+test angle. It does not simulate backlash, tooth contact or torque.
 
 ## Send a family to Revit
 

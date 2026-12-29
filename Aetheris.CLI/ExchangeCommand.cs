@@ -15,12 +15,14 @@ internal static class ExchangeCommand
         const string usage = """
             Usage: aetheris exchange prepare NEW_JOB_DIR NATIVE_FILE... [--json]
                    aetheris exchange out solidworks|fusion NEW_JOB_DIR PART.firmament|PART.step|ASSEMBLY.firmasm [--mates] [--json]
+                   aetheris exchange out solidworks|fusion NEW_JOB_DIR ASSEMBLY.firmasm --planetary CARRIER [--json]
                    aetheris exchange out revit NEW_JOB_DIR PART.firmament|PART.step... [--json]
                    aetheris exchange receive-solidworks NEW_JOB_DIR PART.step CAPTURE.json [--json]
                    aetheris exchange convert JOB_DIR [--json]
                    aetheris exchange qualify JOB_DIR [--json]
             Revit receives one family. Every part becomes one of its types, also when one file names several parts of a Template.
             --mates transfers fixed, revolute and prismatic joints between top-level parts.
+            --planetary grounds the ring and drives the sun. Specify the carrier part path relative to the root.
             Convert checks part round trips or reopened assembly poses. Qualify adds FreeCAD measurements.
             """;
         if (args.Length == 0 || args[0] is "--help" or "-h")
@@ -39,13 +41,15 @@ internal static class ExchangeCommand
                 var check = FamilyExchange.Check(saved);
                 return Write(check.Passed, check);
             }
+            var carrier = args is ["out", _, _, _, "--planetary", var part] ? part : null;
             bool mates = args is ["out", _, _, _, "--mates"];
-            if (mates) args = args[..^1];
+            if (carrier != null) args = args[..^2];
+            else if (mates) args = args[..^1];
             if (args is ["out", var provider, var destination, var input])
             {
                 var profile = ExchangeProfile.All.SingleOrDefault(p => p.Id == provider)
                     ?? throw new ArgumentException("Choose solidworks, fusion or revit.");
-                var job = mates ? PrepareMechanism(destination, profile.Host, input) : PrepareStatic(destination, profile.Host, input);
+                var job = mates || carrier != null ? PrepareMechanism(destination, profile.Host, input, carrier) : PrepareStatic(destination, profile.Host, input);
                 return Write(true, new { job.Directory, job.RequestPath, provider,
                     next = profile.Instructions, expected = job.NativeAssembly ?? "0." + profile.NativeExtension,
                     afterTranslation = $"aetheris exchange qualify \"{job.Directory}\" --json" });
@@ -102,7 +106,7 @@ internal static class ExchangeCommand
             : CadExchange.PrepareOutbound(dir, host, input, text);
     }
 
-    private static PreparedJob PrepareMechanism(string dir, ExchangeHost host, string input)
+    private static PreparedJob PrepareMechanism(string dir, ExchangeHost host, string input, string? carrier)
     {
         // Keep the solved placement, joint frames and verification poses from one compilation.
         var path = Path.GetFullPath(input);
@@ -114,10 +118,17 @@ internal static class ExchangeCommand
         };
         if (!result.IsSuccess || result.Ir is not { } ir)
             throw new InvalidDataException(string.Join(" | ", result.Diagnostics.Select(d => d.Message)));
+        if (carrier != null)
+        {
+            var plan = PlanetaryExchange.Plan(ir, carrier);
+            var step = AssemblyIrAp242Exporter.Export(result);
+            if (!step.IsSuccess) throw new InvalidDataException(string.Join(" | ", step.Diagnostics.Select(d => d.Message)));
+            return CadExchange.PrepareAssembly(dir, host, step.Value, plan);
+        }
         var instances = ir.Instances.ToDictionary(x => x.StableId);
         var root = ir.RootInstanceStableId;
         if (ir.Mates.Any(m => m.GearResult != null))
-            throw new InvalidDataException("Gear engagement checks do not define native motion coupling. Omit --mates to transfer the assembled pose.");
+            throw new InvalidDataException("For a fixed-ring stage use --planetary CARRIER. Omit --mates to transfer the assembled pose.");
         if (ir.Closures.Any(c => c.Kind != "SliderCrank") || ir.Springs.Count != 0 || ir.Instances.Any(x => x.StableId != root &&
                 (x.ParentStableId != root || x.Kind != AssemblyInstanceKind.Part)))
             throw new InvalidDataException("Native mates require top-level parts without springs. Only SliderCrank closures are supported. Omit --mates for a static assembly.");

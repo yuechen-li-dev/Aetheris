@@ -1,0 +1,31 @@
+// Fixed ring, 4:1 reduction. The two planets share one definition.
+Units: mm
+SpurGear SunWheel { Module: 2mm Teeth: 20 PressureAngle: 20deg FaceWidth: 10mm BoreDiameter: 14mm Backlash: 0.12mm }
+SpurGear Satellite { Module: 2mm Teeth: 20 PressureAngle: 20deg FaceWidth: 10mm BoreDiameter: 10mm Backlash: 0.12mm Phase: 9deg }
+InternalSpurGear Annulus { Module: 2mm Teeth: 60 PressureAngle: 20deg FaceWidth: 10mm OutsideDiameter: 138mm Backlash: 0.12mm }
+
+Template<depth: Length> Struct Crossbar {
+    Profile outline = Rect2 { center: [0mm,0mm]; size: [100mm,16mm] }
+    Extrude beam { profile: outline; from: -depth - 1mm; to: -1mm }
+}
+
+Subassembly Station {
+    <Assembly Station><Part Wheel = Satellite></Part></Assembly>
+    Anchor: Station.Wheel;
+    Expose { Gear Mesh = Wheel; }
+}
+
+Assembly Reduction {
+    <Assembly Reduction>
+        <Part FixedRing = Annulus></Part>
+        <Part Input = SunWheel> Placement ImportedOccurrence = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]; </Part>
+        <Part Arm = Crossbar<depth:4mm>> Placement { From: Origin; To: World; } </Part>
+        <Assembly Left = Station> Placement { From: Origin; To: World; TranslateLocal: [-40mm,0mm,0mm]; } </Assembly>
+        <Assembly Right = Station> Placement { From: Origin; To: World; TranslateLocal: [40mm,0mm,0mm]; } </Assembly>
+    </Assembly>
+    Anchor: Reduction.FixedRing;
+    Interface<Gear> SunLeft { A: Reduction.Left.Mesh; B: Reduction.Input; EngagementPhase: 0deg; }
+    Interface<Gear> RingLeft { A: Reduction.Left.Mesh; B: Reduction.FixedRing; EngagementPhase: 0deg; }
+    Interface<Gear> SunRight { A: Reduction.Right.Mesh; B: Reduction.Input; EngagementPhase: 0deg; }
+    Interface<Gear> RingRight { A: Reduction.Right.Mesh; B: Reduction.FixedRing; EngagementPhase: 0deg; }
+}

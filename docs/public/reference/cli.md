@@ -8,7 +8,7 @@ Commands use `aetheris` unless a separate executable is shown. The optional `aet
 |---|---|
 | `lock <root> [--exchange job]... [--update] [--json]` | Pin project dependencies and [qualify translated CAD parts](cad-interop.md) |
 | `interop <query> [operands] [--json]` | [Open CASCADE measurements](cad-interop.md#query-from-an-agent) on STEP files and locked Inventory parts |
-| `exchange out` | Send [a part](cad-interop.md#send-a-part-to-solidworks-or-fusion) or [a placed assembly](cad-interop.md#send-an-assembly-to-solidworks-or-fusion) to SOLIDWORKS or Fusion. Add [`--mates`](cad-interop.md#transfer-native-mates) for a mechanism |
+| `exchange out` | Send [a part](cad-interop.md#send-a-part-to-solidworks-or-fusion) or [a placed assembly](cad-interop.md#send-an-assembly-to-solidworks-or-fusion) to SOLIDWORKS or Fusion. Use [`--mates`](cad-interop.md#transfer-native-mates) for a mechanism or [`--planetary CARRIER`](cad-interop.md#drive-a-planetary-stage) for a fixed-ring stage |
 | `exchange out revit` | [Send one part, or every named part of a Template, to Revit as one family](cad-interop.md#send-a-family-to-revit) |
 | `exchange prepare`, `exchange convert`, `exchange qualify` | [Stage native files, create pinned Firmament parts or independently check a translated job](cad-interop.md#convert-a-supplier-job-without-freecad) |
 | `validate <file> [--json]` | Check admission; generic mechanical validation includes in-memory geometry preflight |

@@ -10,6 +10,53 @@ namespace Aetheris.CLI.Tests;
 public sealed class ExchangeCommandTests
 {
     [Fact]
+    [Trait("Category", "Slow")]
+    public void PlanetaryDriveUsesToothCountsAndDistinguishesOrbitFromSpin()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root != null && !File.Exists(Path.Combine(root.FullName, "Aetheris.slnx"))) root = root.Parent;
+        var source = Path.Combine(root!.FullName, "fixtures/Canonical/AssemblyInterfaces/planetary-drive.firmament");
+        var work = Directory.CreateTempSubdirectory("planetary-drive-");
+        try
+        {
+            using var log = new StringWriter();
+            var dir = Path.Combine(work.FullName, "job");
+            int Stage(string carrier) => CliRunner.Run(["exchange", "out", "fusion", dir, source, "--planetary", carrier, "--json"], log, log);
+            Assert.Equal(1, Stage("Input"));
+            Assert.Contains("separate carrier", log.ToString());
+            Assert.False(Directory.Exists(dir));
+            Assert.True(Stage("Arm") == 0, log.ToString());
+            var job = JsonNode.Parse(File.ReadAllText(Path.Combine(dir,"request.json")))!;
+            Assert.Equal("aetheris.assembly/3", job["schema"]!.ToString());
+            var joints = job["joints"]!.AsArray();
+            var input = Assert.Single(joints, j => j!["expected"] != null)!;
+            var poses = input["expected"]!;
+            Assert.Equal("Input", input["child"]!.ToString());
+            double angle = 35 * Math.PI / 180;
+            double Value(string key, int i) => poses[key]![i]!.GetValue<double>();
+            double Rotation(string key) => Math.Atan2(Value(key,1),Value(key,0));
+            Assert.Equal(angle, Rotation("Input"), 10);
+            Assert.Equal(0, Rotation("FixedRing"), 10);
+            Assert.Equal(angle/4, Rotation("Arm"), 10);
+            var ringMesh = Assert.Single(joints, j => j!["ratio"]?["mesh"]?["internal"]?.GetValue<bool>() == true)!["ratio"]!["mesh"]!;
+            Assert.Equal("FixedRing", ringMesh["first"]!.ToString());
+            Assert.Equal(60, ringMesh["firstTeeth"]!.GetValue<int>());
+            foreach (var (wheel, x) in new[] { ("Left.Wheel", -40), ("Right.Wheel", 40) })
+            {
+                Assert.Equal(x * Math.Cos(angle/4), Value(wheel,12), 8);
+                Assert.Equal(x * Math.Sin(angle/4), Value(wheel,13), 8);
+                Assert.Equal(-angle/2, Rotation(wheel), 10);
+                var link = joints.Single(j => j!["child"]!.ToString() == wheel)!["ratio"]!;
+                Assert.Equal(-0.75, link["relative"]!.GetValue<double>() / link["denominator"]!.GetValue<double>(), 10);
+                Assert.Equal("Input", link["mesh"]!["first"]!.ToString());
+                Assert.Equal(wheel, link["mesh"]!["second"]!.ToString());
+                Assert.Equal(20, link["mesh"]!["secondTeeth"]!.GetValue<int>());
+            }
+        }
+        finally { work.Delete(true); }
+    }
+
+    [Fact]
     public async Task NativeJointChecksRejectFrozenFollowersAndWrongAxesEvenWhenTheRestPoseMatches()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);

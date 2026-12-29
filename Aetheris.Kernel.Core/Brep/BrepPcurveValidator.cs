@@ -28,6 +28,14 @@ public static class BrepPcurveValidator
 {
     public static BrepPcurveEvidence Validate(BrepBody body, double tolerance = 1e-6, bool requireEveryCoedge = false, int samples = 67,
         BrepPcurveTopologyEvidence? sourceTopology = null)
+        => ValidateCore(body, tolerance, requireEveryCoedge, samples, sourceTopology, qualifySource: false);
+
+    // Import only. The caller discards failed uses before the body can escape.
+    internal static BrepPcurveEvidence QualifySource(BrepBody body, double tolerance, BrepPcurveTopologyEvidence? sourceTopology)
+        => ValidateCore(body, tolerance, false, 67, sourceTopology, qualifySource: true);
+
+    private static BrepPcurveEvidence ValidateCore(BrepBody body, double tolerance, bool requireEveryCoedge, int samples,
+        BrepPcurveTopologyEvidence? sourceTopology, bool qualifySource)
     {
         ArgumentNullException.ThrowIfNull(body);
         if (!double.IsFinite(tolerance) || tolerance <= 0d) throw new ArgumentOutOfRangeException(nameof(tolerance));
@@ -71,29 +79,52 @@ public static class BrepPcurveValidator
                 diagnostics.Add($"surf-pcurve-invalid:coedge={coedge.Id.Value}:domain");
                 continue;
             }
+            var startSamples = residualSamples;
             for (var index = 0; index < samples; index++)
             {
                 var fraction = index / (double)(samples - 1);
                 var parameter = interval.Start + ((interval.End - interval.Start) * fraction);
-                var curveParameter = binding.SameSense ? parameter : interval.End - ((parameter - interval.Start));
-                var uv = binding.Pcurve.Evaluate(curveParameter);
+                if (!Sample(parameter, binding.SameSense ? parameter : interval.End - (parameter - interval.Start))) break;
+            }
+            // Uniform probes may hit the fit's interpolation nodes or miss short spans entirely.
+            // Probe in the UV curve's own parameter, reversing only the shared edge parameter.
+            if (qualifySource && residualSamples - startSamples == samples && binding.Pcurve.PolynomialCurve is { } polynomial)
+            {
+                var knots = polynomial.KnotValues;
+                for (var i = 1; i < knots.Count; i++)
+                {
+                    var lo = double.Max(interval.Start, knots[i - 1]);
+                    var hi = double.Min(interval.End, knots[i]);
+                    if (hi <= lo) continue;
+                    var mid = lo + (hi - lo) * 0.5d;
+                    if (!Sample(binding.SameSense ? mid : interval.End - (mid - interval.Start), mid)) break;
+                }
+            }
+
+            bool Sample(double parameter, double uvParameter)
+            {
+                var uv = binding.Pcurve.Evaluate(uvParameter);
                 if (!WithinSurfaceDomain(surface, uv, bindingTolerance))
                 {
                     domainValid = false;
                     diagnostics.Add($"surf-pcurve-invalid:coedge={coedge.Id.Value}:surface-domain:u={uv.U:R}:v={uv.V:R}");
-                    break;
+                    return false;
                 }
                 var onSurface = Evaluate(surface, uv);
                 var onCurve = Evaluate(curve, parameter);
                 if (onSurface is null || onCurve is null)
                 {
                     diagnostics.Add($"surf-pcurve-invalid:coedge={coedge.Id.Value}:unsupported-evaluator");
-                    break;
+                    return false;
                 }
                 coedgeMaximum = double.Max(coedgeMaximum, (onSurface.Value - onCurve.Value).Length);
                 squaredResidual += (onSurface.Value - onCurve.Value).LengthSquared;
                 residualSamples++;
+                return true;
             }
+            if (qualifySource && binding.SourceStepPcurveEntityId is not null && coedgeMaximum <= bindingTolerance)
+                body.Bindings.SetPcurveQualification(coedge.Id, new(PcurveBindingOrigin.SourceValidated, coedgeMaximum,
+                    bindingTolerance, residualSamples - startSamples, "source-qualified", surface.Kind.ToString()));
             maximum = double.Max(maximum, coedgeMaximum);
             if (coedgeMaximum > bindingTolerance)
                 diagnostics.Add($"surf-pcurve-invalid:coedge={coedge.Id.Value}:face={face.Id.Value}:surface={surface.Kind}:curve={curve.Kind}:pcurve={binding.Pcurve.Kind}:deviation={coedgeMaximum:R}:tolerance={bindingTolerance:R}");

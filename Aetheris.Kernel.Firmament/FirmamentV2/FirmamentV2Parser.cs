@@ -1418,11 +1418,21 @@ public static partial class FirmamentV2Parser
         if (wrapped) owners = owners.Where(d => MechanicalDeclarations(d.Body!.Statements).Any(IsPrimitiveDeclaration)).ToArray();
         if (owners is not [var model]) return null;
         var declarations = (compatibility ? model.Body!.Statements.OfType<DeclarationSyntax>() : MechanicalDeclarations(model.Body!.Statements)).ToArray();
-        // A model whose only body is a Template's (one specialization of it): the Template's body holds the Box.
-        if (!compatibility && !declarations.Any(IsPrimitiveDeclaration)
-            && model.Body.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Struct" && d.Body is not null
-                && d.Modifiers.Any(m => m.Name.Text == "Template") && d.Body.Statements.OfType<DeclarationSyntax>().Any(IsPrimitiveDeclaration)).ToArray() is [var template])
-            declarations = MechanicalDeclarations((model = template).Body!.Statements).ToArray();
+        // Follow the applied Struct. Unused sibling templates may declare their own stock
+        // and must not change whether the specialized Box builds through Compose.
+        if (!compatibility && !declarations.Any(IsPrimitiveDeclaration))
+        {
+            var families = declarations.Where(d => d.Type.Name.Text == "Struct")
+                .Select(d => d.Initializer).OfType<SpecializationSyntax>()
+                .Select(s => s.Target).OfType<ReferenceSyntax>().Select(r => r.Name.Text).ToHashSet(StringComparer.Ordinal);
+            if (model.Body.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Struct" && d.Body is not null
+                && d.Name is not null && families.Contains(d.Name.Text) && d.Modifiers.Any(m => m.Name.Text == "Template")
+                && d.Body.Statements.OfType<DeclarationSyntax>().Any(IsPrimitiveDeclaration)).ToArray() is [var template])
+            {
+                model = template;
+                declarations = MechanicalDeclarations(model.Body!.Statements).ToArray();
+            }
+        }
         // A Template that exposes or requires values is bound per specialization, and a Struct that exposes a Concept's
         // members is materialized by the Concept IR, which reads its Box and Modify from the source. Rewriting those in
         // place would unbind them, so their Compose is a model of its own, built from the bound document; the authored

@@ -4,6 +4,32 @@ Aetheris source code is licensed separately under the GNU Affero General
 Public License v3.0 (`AGPL-3.0`). The assets below retain their respective
 licenses, terms, and provenance and are not relicensed as Aetheris source code.
 
+## CADability triangulation predicates
+
+`Aetheris.Kernel.Core/Numerics/RobustPredicates.cs` adapts the orientation
+and incircle filters and expansion sum from [CDTPredicates](https://github.com/FriendsOfCADability/CADability/blob/9e9ece0ac8a30e9d921c6f6b167532d18e28ff9e/CADability/CDTriangulation.cs#L8-L131).
+The following [MIT notice](https://github.com/FriendsOfCADability/CADability/blob/9e9ece0ac8a30e9d921c6f6b167532d18e28ff9e/LICENSE) applies to that code.
+
+Copyright (c) 2020 SOFA GmbH
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 ## Earcut polygon triangulation
 
 `Aetheris.Kernel.Core/Brep/Tessellation/EarCutTriangulator.cs` adapts the

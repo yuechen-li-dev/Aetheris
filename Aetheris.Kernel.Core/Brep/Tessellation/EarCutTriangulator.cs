@@ -1,4 +1,6 @@
 // Adapted from Mapbox Earcut, ISC license. See THIRD_PARTY_NOTICES.md.
+using static Aetheris.Kernel.Core.Numerics.RobustPredicates;
+
 namespace Aetheris.Kernel.Core.Brep.Tessellation;
 
 /// <summary>
@@ -213,7 +215,7 @@ internal static class EarCutTriangulator
         var a = ear.Prev;
         var b = ear;
         var c = ear.Next;
-        if (Area(a, b, c) >= 0d)
+        if (Turn(a, b, c) >= 0)
         {
             return false;
         }
@@ -223,7 +225,7 @@ internal static class EarCutTriangulator
         {
             if (!SamePosition(p, a) && !SamePosition(p, b) && !SamePosition(p, c)
                 && PointInTriangle(a.X, a.Y, b.X, b.Y, c.X, c.Y, p.X, p.Y)
-                && Area(p.Prev, p, p.Next) >= 0d)
+                && Turn(p.Prev, p, p.Next) >= 0)
             {
                 return false;
             }
@@ -389,7 +391,7 @@ internal static class EarCutTriangulator
     }
 
     private static bool SectorContainsSector(Node m, Node p)
-        => Area(m.Prev, m, p.Prev) < 0d && Area(p.Next, m, m.Next) < 0d;
+        => Turn(m.Prev, m, p.Prev) < 0 && Turn(p.Next, m, m.Next) < 0;
 
     private static Node GetLeftmost(Node start)
     {
@@ -410,15 +412,18 @@ internal static class EarCutTriangulator
     }
 
     private static bool PointInTriangle(double ax, double ay, double bx, double by, double cx, double cy, double px, double py)
-        => ((cx - px) * (ay - py)) >= ((ax - px) * (cy - py))
-            && ((ax - px) * (by - py)) >= ((bx - px) * (ay - py))
-            && ((bx - px) * (cy - py)) >= ((cx - px) * (by - py));
+        => Orient2D((cx, cy), (ax, ay), (px, py)) >= 0
+            && Orient2D((ax, ay), (bx, by), (px, py)) >= 0
+            && Orient2D((bx, by), (cx, cy), (px, py)) >= 0;
 
     private static bool IsValidDiagonal(Node a, Node b)
         => a.Next.Index != b.Index && a.Prev.Index != b.Index && !IntersectsPolygon(a, b)
             && ((LocallyInside(a, b) && LocallyInside(b, a) && MiddleInside(a, b)
-                    && (Area(a.Prev, a, b.Prev) != 0d || Area(a, b.Prev, b) != 0d))
-                || (Same(a, b) && Area(a.Prev, a, a.Next) > 0d && Area(b.Prev, b, b.Next) > 0d));
+                    && (Turn(a.Prev, a, b.Prev) != 0 || Turn(a, b.Prev, b) != 0))
+                || (Same(a, b) && Turn(a.Prev, a, a.Next) > 0 && Turn(b.Prev, b, b.Next) > 0));
+
+    // Earcut uses the opposite winding convention. Keep the magnitude for FilterPoints only.
+    private static int Turn(Node p, Node q, Node r) => -Orient2D((p.X, p.Y), (q.X, q.Y), (r.X, r.Y));
 
     private static double Area(Node p, Node q, Node r)
         => ((q.Y - p.Y) * (r.X - q.X)) - ((q.X - p.X) * (r.Y - q.Y));
@@ -429,10 +434,10 @@ internal static class EarCutTriangulator
 
     private static bool Intersects(Node p1, Node q1, Node p2, Node q2)
     {
-        var o1 = System.Math.Sign(Area(p1, q1, p2));
-        var o2 = System.Math.Sign(Area(p1, q1, q2));
-        var o3 = System.Math.Sign(Area(p2, q2, p1));
-        var o4 = System.Math.Sign(Area(p2, q2, q1));
+        var o1 = Turn(p1, q1, p2);
+        var o2 = Turn(p1, q1, q2);
+        var o3 = Turn(p2, q2, p1);
+        var o4 = Turn(p2, q2, q1);
         if (o1 != o2 && o3 != o4)
         {
             return true;
@@ -479,9 +484,9 @@ internal static class EarCutTriangulator
     }
 
     private static bool LocallyInside(Node a, Node b)
-        => Area(a.Prev, a, a.Next) < 0d
-            ? Area(a, b, a.Next) >= 0d && Area(a, a.Prev, b) >= 0d
-            : Area(a, b, a.Prev) < 0d || Area(a, a.Next, b) < 0d;
+        => Turn(a.Prev, a, a.Next) < 0
+            ? Turn(a, b, a.Next) >= 0 && Turn(a, a.Prev, b) >= 0
+            : Turn(a, b, a.Prev) < 0 || Turn(a, a.Next, b) < 0;
 
     private static bool MiddleInside(Node a, Node b)
     {

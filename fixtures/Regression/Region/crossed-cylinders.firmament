@@ -1,0 +1,11 @@
+Template<otherRadius: Length>
+Model CrossedCylinders {
+    units: mm
+    Concept Struct Layout {
+        Axis Up { origin: [0mm, 0mm, 0mm]; direction: [0, 0, 1] }
+        Axis Across { origin: [0mm, 0mm, 0mm]; direction: [1, 0, 0] }
+        Cylinder A { axis: Up; radius: 5mm; from: -10mm; to: 10mm }
+        Cylinder B { axis: Across; radius: otherRadius; from: -10mm; to: 10mm }
+    }
+    Compose Body { region: AllOf(Layout.A, Layout.B) }
+}

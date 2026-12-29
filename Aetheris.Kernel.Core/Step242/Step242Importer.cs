@@ -822,7 +822,7 @@ public static class Step242Importer
         if (body.Bindings.PcurveBindings.Any())
         {
             var pcurveTolerance = double.Max(1e-6d, document.SourceDistanceAccuracyMillimetres ?? 0d);
-            var pcurveEvidence = BrepPcurveValidator.Validate(body, pcurveTolerance,
+            var pcurveEvidence = BrepPcurveValidator.QualifySource(body, pcurveTolerance,
                 sourceTopology: document.SourceDistanceAccuracyMillimetres is > 0d and var sourceAccuracy
                     ? new BrepPcurveTopologyEvidence(body.Topology.Vertices.ToDictionary(v => v.Id, _ => sourceAccuracy), new HashSet<(CoedgeId, CoedgeId)>())
                     : null);
@@ -3814,7 +3814,7 @@ public static class Step242Importer
                 candidate.SurfaceEntityId,
                 candidate.DeclaredQualificationToleranceMillimetres is double declaredTolerance
                     ? new PcurveQualification(PcurveBindingOrigin.SourceValidated, 0d, declaredTolerance,
-                        67, "source-qualified", surface.Kind.ToString()) : null));
+                        0, "pending-source-validation", surface.Kind.ToString()) : null));
         }
         return KernelResult<IReadOnlyList<CoedgePcurveBinding>>.Success(result);
 

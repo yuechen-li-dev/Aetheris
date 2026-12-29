@@ -5,4 +5,7 @@
     <Nullable>enable</Nullable>
     <Description>Core exact-geometry, ConstructionIR, BRep, STEP AP242, and inspection APIs for Aetheris.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <None Include="../THIRD_PARTY_NOTICES.md" Link="THIRD_PARTY_NOTICES.md" Pack="true" PackagePath="/" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

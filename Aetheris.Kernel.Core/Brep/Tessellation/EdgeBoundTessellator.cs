@@ -1,3 +1,4 @@
+using static Aetheris.Kernel.Core.Numerics.RobustPredicates;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Topology;
@@ -516,7 +517,7 @@ public static partial class BrepDisplayTessellator
                 var longest = double.Max(Distance(plane[a], plane[b]), double.Max(Distance(plane[b], plane[c]), Distance(plane[c], plane[a])));
                 if (double.Abs(o) <= 1e-10 * longest) { flat.Add([a, b, c]); continue; }
                 total += double.Abs(o) / 2;
-                AddTriangle(o > 0 ? [a, b, c] : [a, c, b]);
+                AddTriangle(Orient2D(plane[a], plane[b], plane[c]) > 0 ? [a, b, c] : [a, c, b]);
             }
             if (triangles.Count == 0 || double.Abs(total - expected) > 1e-6 * double.Max(1e-12, double.Abs(areas[outer]))) return null;
             CloseOver(flat);
@@ -559,8 +560,8 @@ public static partial class BrepDisplayTessellator
             foreach (var t in triangles)
             {
                 var o = Orient(plane[t[0]], plane[t[1]], plane[t[2]]);
-                if (!(o > 0)) return false;
-                area += o / 2;
+                if (Orient2D(plane[t[0]], plane[t[1]], plane[t[2]]) <= 0) return false;
+                area += double.Abs(o) / 2;
                 for (var k = 0; k < 3; k++) if (!directed.Add((t[k], t[(k + 1) % 3]))) return false;
             }
             return double.Abs(area - expected) <= 1e-6 * double.Max(1e-12, expected);
@@ -683,8 +684,8 @@ public static partial class BrepDisplayTessellator
                 var c = Opposite(triangles[t], a, b);
                 var d = Opposite(triangles[u], a, b);
                 // Orient so (a, b, c) is counter-clockwise.
-                if (Orient(plane[a], plane[b], plane[c]) < 0) { (a, b) = (b, a); (t, u) = (u, t); (c, d) = (d, c); }
-                if (InCircle(plane[a], plane[b], plane[c], plane[d]) <= 1e-13) continue;
+                if (Orient2D(plane[a], plane[b], plane[c]) < 0) { (a, b) = (b, a); (t, u) = (u, t); (c, d) = (d, c); }
+                if (FilteredInCircle(plane[a], plane[b], plane[c], plane[d]) <= 1e-13) continue;
                 if (Orient(plane[a], plane[d], plane[c]) <= 1e-15 || Orient(plane[d], plane[b], plane[c]) <= 1e-15) continue;
                 owner.Remove((a, b)); owner.Remove((b, a));
                 SetTriangle(t, [a, d, c]);
@@ -878,7 +879,7 @@ public static partial class BrepDisplayTessellator
 
             static bool Cross((double X, double Y) a, (double X, double Y) b, (double X, double Y) c, (double X, double Y) d)
             {
-                var (o1, o2, o3, o4) = (Orient(a, b, c), Orient(a, b, d), Orient(c, d, a), Orient(c, d, b));
+                var (o1, o2, o3, o4) = (Orient2D(a, b, c), Orient2D(a, b, d), Orient2D(c, d, a), Orient2D(c, d, b));
                 return ((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0));
             }
         }
@@ -893,13 +894,6 @@ public static partial class BrepDisplayTessellator
             var sum = 0d;
             for (var i = 0; i < ring.Length; i++) { var (p, q) = (ring[i], ring[(i + 1) % ring.Length]); sum += (p.X * q.Y) - (q.X * p.Y); }
             return sum / 2;
-        }
-
-        private static double InCircle((double X, double Y) a, (double X, double Y) b, (double X, double Y) c, (double X, double Y) d)
-        {
-            var (adx, ady, bdx, bdy, cdx, cdy) = (a.X - d.X, a.Y - d.Y, b.X - d.X, b.Y - d.Y, c.X - d.X, c.Y - d.Y);
-            var (ad, bd, cd) = ((adx * adx) + (ady * ady), (bdx * bdx) + (bdy * bdy), (cdx * cdx) + (cdy * cdy));
-            return (adx * ((bdy * cd) - (bd * cdy))) - (ady * ((bdx * cd) - (bd * cdx))) + (ad * ((bdx * cdy) - (bdy * cdx)));
         }
     }
 }

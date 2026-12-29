@@ -1,0 +1,13 @@
+Model Cuts {
+    units: mm
+    Concept Struct Layout {
+        Box Stock { min: [0mm,0mm,0mm]; max: [10mm,10mm,10mm] }
+        Box A { min: [2mm,2mm,2mm]; max: [4mm,4mm,4mm] }
+        Box B { min: [6mm,6mm,6mm]; max: [8mm,8mm,8mm] }
+        Box Pocket { min: [6mm,6mm,9mm]; max: [8mm,8mm,11mm] }
+        Box Through { min: [6mm,6mm,-1mm]; max: [8mm,8mm,11mm] }
+        Axis Up { origin: [11mm,5mm,0mm]; direction: +Z }
+        Cylinder Tangent { axis: Up; radius: 1mm; from: -1mm; to: 11mm }
+    }
+    Compose Body { region: Except(Except(Layout.Stock, Layout.A), Layout.Pocket) }
+}

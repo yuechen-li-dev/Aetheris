@@ -2,6 +2,7 @@ using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Brep.Verification;
 using Aetheris.Kernel.Core.Step242;
+using Aetheris.Kernel.Firmament.Analysis;
 
 namespace Aetheris.Kernel.Firmament.Tests;
 
@@ -29,6 +30,56 @@ public sealed class RegionTemplateTests
         Assert.True(SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out _, out var report), report.ToString());
         Assert.InRange(report.SignedVolume, mass.AbsoluteVolume * 0.97, mass.AbsoluteVolume * 1.03);
         return (body, mass.AbsoluteVolume);
+    }
+
+    [Theory]
+    [InlineData(4.9975)]
+    [InlineData(4.99999)]
+    [InlineData(4.999999)]
+    [InlineData(4.9999997)]
+    [InlineData(4.9999999)]
+    [InlineData(5)]
+    [InlineData(5.0000001)]
+    [InlineData(5.0000003)]
+    [InlineData(5.000001)]
+    [InlineData(5.00001)]
+    [InlineData(5.0025)]
+    public void CrossedCylinderIntervalCoversIndependentSectionsAfterStep(double radius)
+    {
+        var source = Fixture("crossed-cylinders", FormattableString.Invariant($"CrossedCylinders<otherRadius: {radius:R}mm>"));
+        var built = FirmamentBuildAndExport.CompileForMeasurement(source);
+        Assert.True(built.IsSuccess, string.Join(" | ", built.Diagnostics.Select(d => d.Message)));
+        var measurements = new FirmamentMeasurements(built.Value);
+        var volume = measurements.Volume();
+        Assert.Equal("ExactBoundaryIntegral", volume.Method);
+        Assert.True(volume.Authoritative);
+        var reference = radius == 5 ? 2000d / 3 : BySections(double.Min(5, radius), double.Max(5, radius));
+        Assert.InRange(reference, volume.LowerBoundMm3!.Value, volume.UpperBoundMm3!.Value);
+        Assert.InRange(double.Abs(volume.ValueMm3!.Value - reference), 0, 0.0002);
+        Assert.InRange(volume.ErrorBoundMm3!.Value, 0, 0.003);
+        if (radius == 5)
+        {
+            // The 3D ellipses are exact. Their cubic UV fits deviate inside the spans.
+            Assert.Contains(measurements.Body.Bindings.PcurveBindings, use =>
+                use.Qualification is { Origin: PcurveBindingOrigin.SourceValidated, LiftSamples: > 67,
+                    MaximumLiftDeviationMillimetres: > 1e-6 and < 2e-6 });
+        }
+
+        // Integrate rectangular sections perpendicular to Y. Substitute y = a sin(t)
+        // to remove the square-root endpoint at the smaller radius.
+        static double BySections(double a, double b)
+        {
+            const int n = 16384;
+            var h = double.Pi / (2 * n);
+            var sum = 0d;
+            for (var i = 0; i <= n; i++)
+            {
+                var x = a * double.Cos(i * h);
+                var weight = i == 0 || i == n ? 1 : i % 2 == 0 ? 2 : 4;
+                sum += weight * x * x * double.Sqrt((b - a) * (b + a) + x * x);
+            }
+            return 8 * h * sum / 3;
+        }
     }
 
     private static string Refusal(string source)

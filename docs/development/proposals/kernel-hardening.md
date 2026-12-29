@@ -1,0 +1,19 @@
+# Kernel hardening from the CADability and ShapeIt audits
+
+Start with the failures reproduced in the [CADability audit](../reports/2026-12/cadability-audit.md) and the interface lessons in the [ShapeIt audit](../reports/2026-12/shapeit-audit.md). Use both kernels as independent test subjects. Keep geometry, tolerance decisions and provenance in Aetheris. Record the revision and license of each source adaptation in [third-party notices](../../../THIRD_PARTY_NOTICES.md).
+
+| Stage | Work | Evidence to advance |
+| --- | --- | --- |
+| K0 | Filter planar predicates and repair crossed-cylinder volume intervals. | Six cancellation cases have the right signs under permutation. All 11 measured intervals contain independent section integrals after STEP reimport. Keep area and sliver policy separate. |
+| K1 | Differential geometry tests against CADability, ShapeIt and OCCT. | Replay cavity, through-cut, tangency and near-equal cylinder families through public solid APIs. Check all shells, signed volume, topology, point membership and round trips. Resolve disagreements with analytic witnesses where possible. |
+| K2 | Agent session replay and regression capture. | Record inputs, declared capabilities, parameters, diagnostics and semantic outputs. Replay A/A/B in fresh and reused sessions. A refused edit leaves the previous body intact. Minimize a failure into a fixture. |
+| K3 | Match unequal loft profiles. | Preserve authored seams, test shifts and reversal, compare candidate correspondences for twist and foldover. Reject ambiguity with a witness. Check winding, closure and volume. |
+| K4 | Propagate tolerances through import and feature recovery. | Keep declared, observed and accepted gaps distinct. Check repeated STEP cycles and reordered cuts. Refuse unsupported topology changes without mutating the source. |
+| K5 | Improve dimension witnesses and PMI layout. | Slide attachments along valid geometry while preserving references. Compare dense sheets for overlap, leader crossings and missing dimensions across exports. |
+| K6 | Editable template presets and provenance. | Edit through constraints and replay the source. Verify the same feature references and derived dimensions survive variant changes. |
+| K7 | Compare general surface intersections and experimental reconstruction. | Compare branches, endpoints and lifted pcurves on both supports. Separate tangencies from crossings. Reconstruct a known analytic sample and report residuals and unresolved regions before promoting any fitted surface. |
+
+See the [K0 report](../reports/2026-12/kernel-k0.md) for the predicate stress test, cylinder sweep and qualification limits.
+The [K1 report](../reports/2026-12/kernel-k1.md) records the assembly fix, 24-case comparison and six STEP handoffs per kernel. The [runner](../../../scripts/kernel-differential/README.md) retains both default and adaptive readings.
+
+Each stage should leave a deterministic local regression. External kernels stay optional for the routine test lane. A numerical interval passing a finite sweep establishes coverage of that sweep only.

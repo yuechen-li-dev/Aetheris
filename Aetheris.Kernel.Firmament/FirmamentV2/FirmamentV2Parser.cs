@@ -1494,7 +1494,10 @@ public static partial class FirmamentV2Parser
         }
         // A standalone model has no Construction Planes to drill from.
         if (standalone && construction.Contains("From: ", StringComparison.Ordinal)) return null;
-        if (boundSpecialization) pmi = ""; // The exporter uses the authored BoundPmi, including forwarded record values.
+        // The standalone construction omits the template scope. Reuse its already
+        // bound PMI in ExportWithAdmission. Copying the raw block would rebind
+        // Region names and forwarded record values outside their declarations.
+        if (boundSpecialization || model.Modifiers.Any(m => m.Name.Text == "Template")) pmi = "";
         if (standalone) return $"Model {document.ModelName} {{\nunits: mm\n{construction}{pmi}}}\n";
         var close = model.Span.Start + model.Span.Length - 1;
         if (source[close] != '}') return null;

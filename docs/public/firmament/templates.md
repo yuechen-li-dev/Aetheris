@@ -203,7 +203,12 @@ For a literal selector, send `setTablePreset` to the language edit service.
 Use the preset's `owner` as `node`, its `path` as `field`, its `selectorSpan`
 as `span` and the option's exact `selector` as `value`. The operation replaces
 only the selector. **All consumers of that Static see the change.** To vary
-one part independently, give it its own derived specification as above.
+one part independently, send `setInstancePreset` with the **instance ID**
+as `node` and the same field, span and selector. For a named argument bound
+to a local Static, the editor copies the declarations along the selected
+path, keeps any `with` overrides and redirects only that argument. Try the
+[two brackets](../../../fixtures/Regression/Reuse/preset-stack.firmament)
+with `Stack/Stack/Lower`, field `Spec` and selector `Large`.
 Computed selectors are read-only here. Rebuild the edited source before
 applying it.
 

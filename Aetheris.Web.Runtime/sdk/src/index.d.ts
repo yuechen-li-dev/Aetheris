@@ -189,9 +189,31 @@ export interface LanguageAnalysis { readonly document: string; readonly revision
 export interface OutlineSpan { readonly start: number; readonly length: number }
 export interface OutlineField { readonly name: string; readonly text: string; readonly shape: 'quantity' | 'number' | 'string' | 'boolean' | 'version' | 'entityreference' | 'reference' | 'member' | 'sequence' | 'call' | 'specialization' | 'object' | 'expression' | 'other'; readonly span: OutlineSpan; readonly valueSpan: OutlineSpan }
 /** One declaration. `id` is its name path (`MotorMount/Modify:Body/Pilot`): stable across edits that keep names, kinds and nesting. */
+export interface TemplateValue {
+  readonly path: string; readonly type: string; readonly text: string; readonly origin: string;
+  readonly number: number | null; readonly unit: string | null; readonly minimum?: TemplateInputBound | null; readonly maximum?: TemplateInputBound | null;
+}
+export interface TemplatePreset {
+  readonly path: string; readonly table: string; readonly rowType: string; readonly keyField: string | null; readonly row: number;
+  readonly owner: string; readonly selectorSpan: OutlineSpan; readonly selectorText: string; readonly editable: boolean;
+  readonly options: readonly { readonly selector: string; readonly fields: readonly TemplateValue[] }[];
+}
+export interface TemplateControls {
+  readonly template: string; readonly inputs: readonly TemplateInput[]; readonly presets: readonly TemplatePreset[]; readonly values: readonly TemplateValue[];
+  readonly issues: readonly { readonly input: string; readonly requirement: string; readonly message: string; readonly limit: number; readonly exclusive: boolean; readonly lower: boolean }[];
+}
+export interface ReferenceEvidence { readonly target: string; readonly faces: readonly number[]; readonly valueMm?: number | null; readonly problem?: string | null }
+export interface ReferenceChange {
+  readonly kind: string; readonly scope: string; readonly name: string; readonly status: 'Missing' | 'Retargeted' | 'Unresolved' | 'Added' | 'Preserved';
+  readonly before?: ReferenceEvidence | null; readonly after?: ReferenceEvidence | null; readonly advice?: string | null;
+}
+export interface PresetReplayResult {
+  readonly success: boolean; readonly references: readonly ReferenceChange[];
+  readonly diagnostics: readonly { readonly revision: string; readonly code: string; readonly message: string }[];
+}
 export interface TemplateInputBound { readonly value: number; readonly exclusive: boolean; readonly requirement: string }
 export interface TemplateInput { readonly insertPrefix?: string | null; readonly name: string; readonly type: 'Length' | 'Angle' | 'Int' | 'Float'; readonly unit: string; readonly value: number; readonly text: string; readonly valueSpan: OutlineSpan; readonly minimum?: TemplateInputBound | null; readonly maximum?: TemplateInputBound | null }
-export interface OutlineNode { readonly templateControls?: { readonly template: string; readonly inputs: readonly TemplateInput[] } | null; readonly id: string; readonly kind: string; readonly variant: string | null; readonly modifiers: readonly string[]; readonly name: string | null; readonly occurrence: boolean; readonly parentId: string | null; readonly order: number; readonly span: OutlineSpan; readonly nameSpan: OutlineSpan | null; readonly schemaId: string | null; readonly parameters: readonly string[]; readonly fields: readonly OutlineField[]; readonly children: readonly string[]; /** A bare call placed in a body (`MountHole(center: …)`): `kind` is the callee, `fields` its arguments (positional ones named `#1`…). */ readonly placementControls?: { readonly translationMm: readonly number[]; readonly axis: string; readonly angleDegrees: number; readonly readOnlyReason?: string | null } | null; readonly call?: boolean; /** The initializer of a value declaration (`Static Thickness: Length = 8mm`), named `=`. */ readonly value?: OutlineField | null; /** The declared type annotation, as written. */ readonly annotation?: string | null; /** Declared parameters with types and defaults (Feature, Template). */ readonly signature?: readonly OutlineParameter[] }
+export interface OutlineNode { readonly templateControls?: TemplateControls | null; readonly id: string; readonly kind: string; readonly variant: string | null; readonly modifiers: readonly string[]; readonly name: string | null; readonly occurrence: boolean; readonly parentId: string | null; readonly order: number; readonly span: OutlineSpan; readonly nameSpan: OutlineSpan | null; readonly schemaId: string | null; readonly parameters: readonly string[]; readonly fields: readonly OutlineField[]; readonly children: readonly string[]; /** A bare call placed in a body (`MountHole(center: …)`): `kind` is the callee, `fields` its arguments (positional ones named `#1`…). */ readonly placementControls?: { readonly translationMm: readonly number[]; readonly axis: string; readonly angleDegrees: number; readonly readOnlyReason?: string | null } | null; readonly call?: boolean; /** The initializer of a value declaration (`Static Thickness: Length = 8mm`), named `=`. */ readonly value?: OutlineField | null; /** The declared type annotation, as written. */ readonly annotation?: string | null; /** Declared parameters with types and defaults (Feature, Template). */ readonly signature?: readonly OutlineParameter[] }
 export interface OutlineParameter { readonly name: string; readonly type: string; readonly default: string | null }
 /** A resolved name use from one declaration to another. `via` is `field:<Name>`, `clause:<Using|Over|On|From|Key>`, `target`, `body`, `argument:<Name|type>`, `annotation`, `result` or `initializer`; nested object fields append `.<Name>`. */
 export interface OutlineEdge { readonly from: string; readonly to: string; readonly kind: 'reference' | 'call' | 'specialization' | 'modifies' | 'asserts' | 'recognizes'; readonly via: string; readonly member: string | null; readonly span: OutlineSpan; readonly ambiguous: boolean; readonly toDocument: string | null }
@@ -202,6 +224,7 @@ export interface LanguageOutline { readonly version: 'firmament-outline/1'; read
 export interface DeclarationSpec { readonly kind: string; readonly variant?: string | null; readonly modifiers?: readonly string[] | null; readonly name?: string | null; readonly fields?: readonly { readonly name: string; readonly value: string }[] | null }
 /** One structural edit, addressed by outline node ids. Operations apply in order; each later one sees the ids the earlier ones produced. */
 export type LanguageEditOperation =
+  | { readonly kind: 'setTablePreset' | 'setInstancePreset'; readonly node: string; readonly field: string; readonly value: string; readonly span?: OutlineSpan }
   | { readonly kind: 'setPatternSource' | 'setPatternBody'; readonly node: string; readonly value: string }
   | { readonly kind: 'setSetEntry'; readonly node: string; readonly field: string; readonly value: string }
   | { readonly kind: 'setValue'; readonly node: string; readonly value: string }
@@ -389,7 +412,9 @@ export class Aetheris {
   static create(options?: AetherisOptions): Promise<Aetheris>;
   readonly runtimeInfo: RuntimeInfo;
   readonly workerTiming: WorkerTiming | null;
-  readonly language: { patterns(source: string, options: LanguageOptions): Promise<PatternProjection>; sketch(source: string, node: string | null, options: LanguageOptions): Promise<SketchProjection>; sketchEdit(source: string, edit: SketchEditRequest, options: LanguageOptions): Promise<LanguageEdit>; complete(source: string, offset: number, options: LanguageOptions): Promise<LanguageCompletion>; analyze(source: string, options: LanguageOptions): Promise<LanguageAnalysis>; outline(source: string, options: LanguageOptions): Promise<LanguageOutline>; edit(source: string, operations: readonly LanguageEditOperation[], options: LanguageOptions): Promise<LanguageEdit>; palette(): Promise<LanguagePalette>; hover(source: string, offset: number, options: LanguageOptions): Promise<LanguageHover | null>; definition(source: string, offset: number, options: LanguageOptions): Promise<SourceReference | null>; format(source: string, options: LanguageOptions): Promise<LanguageFormat>; schema(): Promise<SemanticSchema> };
+  readonly language: {
+    presetReplay(source: string, candidate: string, options?: { sourceName?: string; camScope?: string; shopSource?: string }): Promise<PresetReplayResult>;
+    patterns(source: string, options: LanguageOptions): Promise<PatternProjection>; sketch(source: string, node: string | null, options: LanguageOptions): Promise<SketchProjection>; sketchEdit(source: string, edit: SketchEditRequest, options: LanguageOptions): Promise<LanguageEdit>; complete(source: string, offset: number, options: LanguageOptions): Promise<LanguageCompletion>; analyze(source: string, options: LanguageOptions): Promise<LanguageAnalysis>; outline(source: string, options: LanguageOptions): Promise<LanguageOutline>; edit(source: string, operations: readonly LanguageEditOperation[], options: LanguageOptions): Promise<LanguageEdit>; palette(): Promise<LanguagePalette>; hover(source: string, offset: number, options: LanguageOptions): Promise<LanguageHover | null>; definition(source: string, offset: number, options: LanguageOptions): Promise<SourceReference | null>; format(source: string, options: LanguageOptions): Promise<LanguageFormat>; schema(): Promise<SemanticSchema> };
   info(): Promise<RuntimeInfo>;
   capabilities(): Promise<RuntimeCapabilities>;
   prepareStepAssembly(source: string | Blob, sourceName: string): Promise<StepAssemblyWorkspace | null>;

@@ -5,6 +5,53 @@ namespace Aetheris.Kernel.Firmament.Tests;
 [Trait("Suite", "Language")]
 public sealed class TemplateReferenceReplayTests
 {
+    [Theory]
+    [InlineData("setTablePreset", "Selected", "Large")]
+    [InlineData("setInstancePreset", "Stack/Stack/Lower", "Small")]
+    public void SharedAndPrivateSelectionsRebuildTheStack(string kind, string node, string upper)
+    {
+        var text = FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/Reuse/preset-stack.firmament");
+        var change = FirmamentLanguageEditService.Apply(text, "test.firmament", "1",
+            [new(kind) { Node = node, Field = "Spec", Value = "Large" }]);
+        var outline = FirmamentLanguageOutlineService.Outline(change.Text, "test.firmament", "2");
+        string Key(string name) => outline.Nodes.Single(n => n.Id == "Stack/Stack/" + name).TemplateControls!.Presets.Single().SelectorText;
+        Assert.Equal("Large", Key("Lower"));
+        Assert.Equal(upper, Key("Upper"));
+        var replay = FirmamentPresetReplay.Compare(text, change.Text, "test.firmament");
+        Assert.True(replay.Success, string.Join(", ", replay.Diagnostics.Select(d => d.Message)));
+        Assert.Contains(replay.References, r => r.Kind == "Mate" && r.Status == "Preserved");
+    }
+
+    [Fact]
+    public void DetachingANestedPresetKeepsOverridesAndChecksTheOriginalSpan()
+    {
+        var text = FirmamentCorpusHarness.ReadFixtureText("fixtures/Canonical/Templates/table-driven-mounting-plate.firmament");
+        var plate = FirmamentLanguageOutlineService.Outline(text, "test.firmament", "1").Nodes.Single(n => n.TemplateControls != null);
+        var preset = Assert.Single(plate.TemplateControls!.Presets);
+        var op = new FirmamentLanguageEditOperation("setInstancePreset")
+            { Node = plate.Id, Field = preset.Path, Value = "Large", Span = preset.SelectorSpan };
+        var change = FirmamentLanguageEditService.Apply(text, "test.firmament", "1", [op]);
+        var controls = FirmamentLanguageOutlineService.Outline(change.Text, "test.firmament", "2").Nodes.Single(n => n.Id == plate.Id).TemplateControls!;
+        Assert.Contains("Static SmallStandard = PlateStandards[Small]", change.Text);
+        Assert.Contains(controls.Values, v => v.Path == "Spec.Standard.Width" && v.Number == 80);
+        Assert.Contains(controls.Values, v => v.Path == "Spec.Thickness" && v.Number == 10);
+        var stale = Assert.Throws<FirmamentLanguageEditException>(() =>
+            FirmamentLanguageEditService.Apply("  " + text, "test.firmament", "2", [op]));
+        Assert.Equal("edit-preset-stale", stale.Code);
+    }
+
+    [Fact]
+    public void AConstrainedStackKeepsRegionDimensionsWhenLoweringTheBox()
+    {
+        var text = FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/Reuse/preset-stack.firmament")
+            .Replace("    Box Body", "    Require stock => Spec.Width >= 18mm\n    Box Body");
+        var result = FirmamentPresetReplay.Compare(text, text.Replace("Sizes[Small]", "Sizes[Large]"), "test.firmament");
+        Assert.True(result.Success, string.Join(", ", result.Diagnostics.Select(d => d.Message)));
+        var dimensions = result.References.Where(r => r.Kind == "PMI" && r.Name == "Body.SeatSize").ToArray();
+        Assert.Equal(2, dimensions.Length);
+        Assert.All(dimensions, d => Assert.Equal(10, d.After!.ValueMm));
+    }
+
     private static string Hinge => FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/Reuse/preset-hinge.firmament");
     private static string Plate => FirmamentCorpusHarness.ReadFixtureText("fixtures/Regression/Reuse/preset-index-plate.firmament");
     private static string Shop => FirmamentCorpusHarness.ReadFixtureText("fixtures/Canonical/CNC/shop.firmament");

@@ -1,0 +1,33 @@
+// Both brackets start on the same row. Change one independently or resize both.
+Enum Size { Small Large Loose }
+Record PlateSize { Kind: Size; Width: Length; Thickness: Length; Bore: Length }
+Static Table Sizes: PlateSize Key: Kind {
+    Kind: [Small, Large, Loose]
+    Thickness: [12mm, 18mm, 18mm]
+    Width: [40mm, 60mm, 60mm]
+    Bore: [10mm, 10mm, 12mm]
+}
+Static Selected = Sizes[Small]
+Template<Spec: PlateSize> Struct Bracket {
+    Box Body { size: [Spec.Width, 30mm, Spec.Thickness] }
+    Modify Body {
+        Hole<Shaft> Seat { on: +Z; center: Point2(0mm, 0mm); diameter: Spec.Bore; end: ThroughAll }
+    }
+    Region Top { faces: [Body.face(+Z)] }
+    Region SeatBore { feature: Body.Seat }
+    Pmi { Dimension SeatSize { target: SeatBore; tolerance: PlusMinus(0mm, 0.01mm) } }
+    expose {
+        Region Top;
+        Region SeatBore;
+        Semantic Base { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; }
+        Semantic Face { DatumFrame Frame = [0mm,0mm,Spec.Thickness] x [1,0,0] y [0,1,0] z [0,0,1]; }
+    }
+}
+Assembly Stack {
+    <Assembly Stack>
+        <Part Lower = Bracket<Spec: Selected>></Part>
+        <Part Upper = Bracket<Spec: Selected>></Part>
+    </Assembly>
+    anchor: Stack.Lower;
+    Interface<Fixed> StackUp { a: Stack.Lower.Face.Frame; b: Stack.Upper.Base.Frame; }
+}

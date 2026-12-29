@@ -73,6 +73,7 @@ public static partial class Program
                 "languageSketch" => LanguageSketch(request),
                 "languagePatterns" => LanguagePatterns(request),
                 "languageSketchEdit" => LanguageSketchEdit(request),
+                "presetReplay" => PresetReplay(request),
                 "languageEdit" => LanguageEdit(request),
                 "languagePalette" => FirmamentLanguagePaletteService.Palette(),
                 "languageHover" => LanguageHover(request),
@@ -255,6 +256,14 @@ public static partial class Program
         catch (FirmamentLanguageEditException error) { throw new WebRuntimeException(error.Code, error.Message); }
     }
 
+    private static object PresetReplay(WebRequest request)
+    {
+        if (request.Source is null || request.Candidate is null || (request.ShopSource is null) != (request.CamScope is null))
+            throw new WebRuntimeException("language-input-required", "Provide both revisions. CAM checks require a scope and shop library together.");
+        return Aetheris.Kernel.Firmament.FirmamentPresetReplay.Compare(request.Source, request.Candidate,
+            request.SourceName ?? "model.firmament", request.CamScope, request.ShopSource);
+    }
+
     private static object LanguageEdit(WebRequest request)
     {
         if (request.Source is null || string.IsNullOrWhiteSpace(request.SourceRevision) || request.Operations is not { Count: > 0 })
@@ -376,7 +385,7 @@ public static partial class Program
 
     private sealed record WebDrawing(string Text, string Name, double Thickness, string? Layer = null, double? MillimetresPerUnit = null,
         string? GeneralTolerance = null, string? BackDatum = null);
-    private sealed record WebRequest(string Operation, string? SessionId = null, string? Source = null, string? Part = null,
+    private sealed record WebRequest(string Operation, string? Candidate = null, string? CamScope = null, string? SessionId = null, string? Source = null, string? Part = null,
         string? SourceName = null, string? PropertyId = null, WebPropertyValue? Value = null,
         string? SourceRevision = null, int? Offset = null, string? ConstructSemanticId = null,
         string? FieldId = null, FirmamentProjectedValue? FieldValue = null, int? BuildRevision = null,

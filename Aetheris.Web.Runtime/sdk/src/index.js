@@ -98,6 +98,8 @@ export class Aetheris {
         sourceName: options.sourceName, sourceRevision: options.sourceRevision }),
       sketchEdit: (source, sketchEdit, options = {}) => this.transport.request({ operation: 'languageSketchEdit', source, sketchEdit,
         sourceName: options.sourceName, sourceRevision: options.sourceRevision }),
+      presetReplay: (source, candidate, options = {}) => this.transport.request({ operation: 'presetReplay', source, candidate,
+        sourceName: options.sourceName, camScope: options.camScope, shopSource: options.shopSource }),
       edit: (source, operations, options = {}) => this.transport.request({ operation: 'languageEdit', source, operations,
         sourceName: options.sourceName, sourceRevision: options.sourceRevision }),
       hover: (source, offset, options = {}) => this.transport.request({ operation: 'languageHover', source, offset,

@@ -13,6 +13,76 @@ public class PlaneSectionTests
     private static readonly SurfaceParameterDomain Wide = new(-20,20,-20,20);
 
     [Theory]
+    [InlineData(.09)]
+    [InlineData(.002)]
+    public void FindingTheLineDoesNotHideTheLoop(double radius)
+    {
+        // Bernstein controls of (u-1/4)((u-b)^2+(v-c)^2-radius^2).
+        const double b = .6875, c = .4375;
+        Point3D Control(int i, int j)
+        {
+            double k = b * b + c * c - radius * radius - c * j + (j == 2 ? 1 : 0);
+            double z = -.25 * k + (k + .5 * b) * i / 3 - (2 * b + .25) * i * (i - 1) / 6 + (i == 3 ? 1 : 0);
+            return new(i / 3d, j / 2d, z);
+        }
+        var net = Enumerable.Range(0, 4).Select(i => Enumerable.Range(0, 3).Select(j => Control(i, j)).ToArray()).ToArray();
+        var patch = new BSplineSurfaceWithKnots(3, 2, net, "UNSPECIFIED", false, false, false, [4, 4], [3, 3], [0, 1], [0, 1], "UNSPECIFIED");
+        var plane = new PlaneSurface(new(0, 0, 0), D(0, 0, 1), D(1, 0, 0));
+        SurfaceIntersectionResult Section(double left) => BoundedSurfaceIntersector.Intersect(new("s",
+            SurfaceGeometry.FromBSplineSurfaceWithKnots(patch), new(left, 1, 0, 1), "p", SurfaceGeometry.FromPlane(plane), Wide));
+        var both = Section(0);
+        Assert.True(both.Branches.Count == 2, string.Join(",", both.Diagnostics));
+        var loop = Assert.Single(Section(.5).Branches);
+        var curve = loop.Curve3D.BSpline3!.Value;
+        Assert.InRange((curve.Evaluate(curve.DomainEnd) - curve.Evaluate(curve.DomainStart)).Length, 0, 1e-8);
+        double angle = 0, prior = 0;
+        for (int i = 0; i <= 257; i++)
+        {
+            var t = curve.DomainEnd * i / 257;
+            var p = curve.Evaluate(t);
+            var uv = loop.PcurveOnA.Evaluate(t);
+            var st = loop.PcurveOnB.Evaluate(t);
+            Assert.InRange((p - patch.Evaluate(uv.U, uv.V)).Length, 0, 1e-7);
+            Assert.InRange((p - plane.Evaluate(st.U, st.V)).Length, 0, 1e-7);
+            Assert.InRange(Math.Abs(Math.Sqrt(Math.Pow(p.X - b, 2) + Math.Pow(p.Y - c, 2)) - radius), 0, 1e-7);
+            double theta = Math.Atan2(p.Y - c, p.X - b);
+            if (i > 0) angle += Math.IEEERemainder(theta - prior, Math.Tau);
+            prior = theta;
+        }
+        Assert.Equal(Math.Tau, Math.Abs(angle), 7);
+    }
+
+    [Fact]
+    public void ExactBoundaryDoesNotHideAnInteriorKnotContact()
+    {
+        var net = new[] { 0, 1, 0, 1 }.Select((z, x) =>
+            new[] { new Point3D(x, 0, z), new Point3D(x, 1, z) }).ToArray();
+        var patch = new BSplineSurfaceWithKnots(1, 1, net, "UNSPECIFIED", false, false, false,
+            [2, 1, 1, 2], [2, 2], [0, 1, 2, 3], [0, 1], "UNSPECIFIED");
+        var plane = SurfaceGeometry.FromPlane(new PlaneSurface(new(0, 0, 0), D(0, 0, 1), D(1, 0, 0)));
+        var result = BoundedSurfaceIntersector.Intersect(new("plane", plane, Wide, "patch",
+            SurfaceGeometry.FromBSplineSurfaceWithKnots(patch), new(0, 3, 0, 1)));
+        Assert.Empty(result.Branches);
+        Assert.Contains("spline-section-additional-knot-contact", result.Diagnostics);
+    }
+
+    [Fact]
+    public void RoundoffCannotTurnContactIntoTwoCutsOrAnEmptyAnswer()
+    {
+        var plane = SurfaceGeometry.FromPlane(new PlaneSurface(new(0, 0, 0), D(0, 0, 1), D(1, 0, 0)));
+        foreach (bool point in new[] { true, false })
+        {
+            var net = Enumerable.Range(0, 3).Select(i => Enumerable.Range(0, 3).Select(j =>
+                new Point3D(i - 1, j - 1, (i == 1 ? -1 : 1) + (point ? (j == 1 ? -1 : 1) : 0))).ToArray()).ToArray();
+            var patch = new BSplineSurfaceWithKnots(2, 2, net, "UNSPECIFIED", false, false, false, [3, 3], [3, 3], [0, 1], [0, 1], "UNSPECIFIED");
+            var section = BoundedSurfaceIntersector.Intersect(new("plane", plane, Wide, "spline",
+                SurfaceGeometry.FromBSplineSurfaceWithKnots(patch), new(0, 1, 0, 1)));
+            Assert.Equal(SurfaceIntersectionClassification.Ambiguous, section.Classification);
+            Assert.Empty(section.Branches);
+        }
+    }
+
+    [Theory]
     [InlineData(0, 0, -1, 2, 8, 1)]
     [InlineData(0, 0, 1, 2, 8, 1)]
     [InlineData(3, 4, 5, 0, 8, 1)]

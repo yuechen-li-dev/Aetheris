@@ -36,7 +36,9 @@ public sealed class SurfX1aTrimIntersectionClosureTests
     {
         var z0 = SurfaceGeometry.FromPlane(Plane(0));
         var z1 = SurfaceGeometry.FromPlane(Plane(1));
-        var domain = new SurfaceParameterDomain(-10, 10, -10, 10);
+        // The south edge spans the full width and the other boundaries lie at least
+        // 40 mm from the origin. Request a plane that contains the entire patch.
+        var domain = new SurfaceParameterDomain(-100, 100, -100, 100);
         var none = BoundedSurfaceIntersector.Intersect(new("z0", z0, domain, "z1", z1, domain));
         Assert.Equal(SurfaceIntersectionClassification.NoIntersection, none.Classification);
         var coincident = BoundedSurfaceIntersector.Intersect(new("z0a", z0, domain, "z0b", z0, domain));
@@ -50,9 +52,24 @@ public sealed class SurfX1aTrimIntersectionClosureTests
         Assert.Equal(first.Classification, second.Classification); Assert.Equal(first.SelectedBranch, second.SelectedBranch);
         Assert.Equal(first.Branches.Select(branch => branch.StableId), second.Branches.Select(branch => branch.StableId)); Assert.NotNull(first.SelectedBranch);
         Assert.Equal(CurveGeometryKind.BSpline3, Assert.Single(first.Branches).Curve3D.Kind);
+        var narrow = BoundedSurfaceIntersector.Intersect(new("south", supportPlane, new(-10, 10, -10, 10),
+            patch.PatchId, patch.Support, patch.ParameterDomain, SeedOnA: new(0, 0)));
+        Assert.Equal(SurfaceIntersectionClassification.Ambiguous, narrow.Classification);
+        Assert.Empty(narrow.Branches);
 
-        var coplanarBoundary = BoundedSurfaceIntersector.Intersect(new("base-plane", SurfaceGeometry.FromPlane(Plane(20)), domain,
+        // All four active control rows on the first cubic span are at z=20.
+        // The old boundary-only answer silently omitted this entire strip.
+        var basePlane = SurfaceGeometry.FromPlane(Plane(20));
+        var overlap = BoundedSurfaceIntersector.Intersect(new("base-plane", basePlane, domain,
             patch.PatchId, patch.Support, patch.ParameterDomain));
+        Assert.Equal(SurfaceIntersectionClassification.CoincidentRegion, overlap.Classification);
+        Assert.Contains("spline-section-coincident-span", overlap.Diagnostics);
+        Assert.Empty(overlap.Branches);
+
+        // Within the raised part of the crown only the north and south edges remain.
+        var coplanarBoundary = BoundedSurfaceIntersector.Intersect(new("base-plane", basePlane, domain,
+            patch.PatchId, patch.Support, new(.3, .7, 0, 1)));
+        Assert.Equal(2, coplanarBoundary.Branches.Count);
         Assert.Equal(SurfaceIntersectionClassification.MultipleCurves, coplanarBoundary.Classification);
         Assert.Null(coplanarBoundary.SelectedBranch); Assert.Contains("surf-intersection-ambiguous", coplanarBoundary.Diagnostics);
     }

@@ -74,6 +74,14 @@ authoritative. USDA, STL and OBJ do not carry this annotation layer.
 
 Use `aetheris analyze part.step --json` to inspect STEP topology, analytic surface families, bounds, manifold assessment, and semantic PMI. When a part is easiest to understand by its manufacturing section, inspect it first with `aetheris analyze section part.step --xy|--xz|--yz --offset value --json`; use `--origin x,y,z --normal x,y,z` for an arbitrary construction plane and `--out section.svg` for deterministic visual evidence. This section-first path preserves analytic line/arc trims and reports closed-loop nesting instead of asking a tessellated view to carry design intent. Use `aetheris sheetmetal recognize` for bounded Sheet Metal recognition rather than treating generic topology analysis as manufacturing intent.
 
+A plane can cut a B-spline face through one or more openings. Try the example below. At 5.57 mm the circular cut meets only the left window. At 6 mm it meets both.
+
+```powershell
+aetheris analyze section fixtures/Canonical/Surfacing/section-double.step --xy --offset 5.57 --json
+```
+
+For a regular cut the analyzer fits the intersection on both surfaces and clips it against the STEP edges. The section drawing uses line and arc approximations. See `section-spline` in `notes` for the sampled tolerance. Trimmed spline faces need a one-to-one planar projection and supported line or spline boundaries. Tangencies, folded projections and coincident trims can leave the section incomplete. Check `notes` for `UnsupportedSectionCurve` and check `normalization.diagnostics` before using the loops. Even a closed loop can come from just the other faces.
+
 `analyze --json` also reports `splineRecovery`: counts of analytic, exact spline, recovered spline, and unsupported edge/face geometry; the worst measured recovery deviation; and the requested engineering tolerance. The default `ImportPolicy.RecoveryToleranceMillimetres` is 0.1 mm after STEP unit normalization. Rational curves and surfaces are recognized as analytic geometry where qualified; otherwise the importer attempts bounded generic spline recovery and records provenance on recovered geometry. The maximum deviation is sampled evidence.
 
 Analytic surface recovery recognizes rational planar faces and circular-section

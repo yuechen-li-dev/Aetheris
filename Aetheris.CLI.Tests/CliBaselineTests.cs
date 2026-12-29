@@ -11,6 +11,68 @@ public sealed class CliBaselineTests
 {
     private static readonly string RepoRoot = FindRepoRoot();
 
+    [Theory]
+    [InlineData(5.8, 183.5692635007692)]
+    [InlineData(6.75, 182.297275934817)]
+    [InlineData(7.8, 177.42305019035797)]
+    public void SteepSplineTransitionsFormOneClosedPlateauSection(double z, double referenceLength)
+    {
+        var path = Path.Combine(RepoRoot, "fixtures", "Canonical", "Surfacing", "g2-planar-plateau.step");
+        var section = StepAnalyzer.AnalyzeSection(path, SectionPlaneFamily.XY, z);
+        var loop = Assert.Single(section.Loops);
+        Assert.True(loop.IsClosed);
+        Assert.Equal("Outer", loop.Role);
+        Assert.DoesNotContain(section.Notes, n => n.StartsWith("UnsupportedSectionCurve"));
+        Assert.Empty(section.Normalization!.Diagnostics);
+        var actual = loop.Segments.Sum(s => s.Radius is { } r
+            ? r * Math.Abs(s.SweepRadians!.Value)
+            : Math.Sqrt(Math.Pow(s.Start.U - s.End.U, 2) + Math.Pow(s.Start.V - s.End.V, 2)));
+        Assert.InRange(Math.Abs(actual - referenceLength), 0, 1e-4);
+    }
+
+    [Fact]
+    public void DoubleWindowPreservesTheMajorArcAcrossThePlaneSeam()
+    {
+        var path = Path.Combine(RepoRoot, "fixtures", "Canonical", "Surfacing", "section-double.step");
+        var section = StepAnalyzer.AnalyzeSection(path, SectionPlaneFamily.XY, 5.57);
+        Assert.Equal(3, section.Loops.Count);
+        Assert.Equal(2, section.Loops.Count(loop => loop.Role == "Inner" && loop.IsClosed));
+        Assert.Empty(section.Normalization!.Diagnostics);
+        // The left window intersects x² + y² = 57 at x = -7. Only the minor arc
+        // lies inside that window. The second window is clear of the circle.
+        var r = Math.Sqrt(57);
+        var arc = r * (Math.Tau - 2 * Math.Acos(7 / r));
+        var actual = section.Loops.SelectMany(loop => loop.Segments)
+            .Where(s => s.SurfaceFamily == "BSplineSurfaceWithKnots")
+            .Sum(s => s.Radius!.Value * Math.Abs(s.SweepRadians!.Value));
+        Assert.InRange(Math.Abs(actual - arc), 0, 1e-5);
+    }
+
+    // FreeCAD 1.0.2 AP242 reimports. Lengths from OCCT section of the
+    // reimported solid, including the outer 40 x 36 mm rectangle.
+    [Theory]
+    [InlineData("bowl", 219.65917144225347)]
+    [InlineData("double", 227.0985364370668)]
+    [InlineData("bore", 217.5089655074167)]
+    public void ImportedSplineRoofSectionKeepsTheOpening(string model, double length)
+    {
+        var path = Path.Combine(RepoRoot, "fixtures", "Canonical", "Surfacing", $"section-{model}.step");
+        var section = StepAnalyzer.AnalyzeSection(path, SectionPlaneFamily.XY, 6);
+        Assert.DoesNotContain(section.Notes, n => n.StartsWith("UnsupportedSectionCurve") || n.StartsWith("arrangement-rejected"));
+        Assert.Equal(2, section.Loops.Count);
+        var hole = Assert.Single(section.Loops, l => l.Role == "Inner");
+        Assert.Equal("cw", hole.Winding);
+        Assert.Contains(hole.Segments, s => s.SurfaceFamily == "BSplineSurfaceWithKnots");
+        Assert.Contains(hole.Segments, s => s.SurfaceFamily == (model == "bore" ? "Cylinder" : "Plane"));
+        Assert.All(section.Loops, l => Assert.True(l.IsClosed));
+        Assert.Empty(section.Normalization!.Diagnostics);
+        Assert.Equal(0, section.Normalization.UnaccountedFragmentCount);
+        var total = section.Loops.SelectMany(l => l.Segments).Sum(s => s.Radius is { } r
+            ? r * Math.Abs(s.SweepRadians!.Value)
+            : Math.Sqrt(Math.Pow(s.Start.U - s.End.U, 2) + Math.Pow(s.Start.V - s.End.V, 2)));
+        Assert.InRange(Math.Abs(total - length), 0, 1e-4);
+    }
+
     [Fact]
     public void Build_Command_Builds_Firmament_To_Step()
     {

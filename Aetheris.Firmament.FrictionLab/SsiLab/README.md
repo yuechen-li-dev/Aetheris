@@ -96,3 +96,16 @@ The first line from each batch names a fresh ignored output directory. Read `pro
 Each row is a complete attempt. A refusal discards partial curves. The phase records where work stopped. An assembled result still needs an independent grade. A wrong answer on the generated designs is named for the failed check. In the summary, the `inf` column includes every attempt. Other columns count a solve that took longer than the indicated milliseconds as over budget. They do not interrupt algebraic operations. Memory profiling repeats each solve separately, checking disposition and counts.
 
 The loop cases carry the nominal vertical separation at the circle center. The precision experiment deliberately tests designs whose topology is sensitive to perturbations within that band. A pass describes the nominal geometry only. Do not infer safe cutting clearance from this table.
+
+## K8e STEP sections
+
+Run the 119-case comparison above to measure the C# intersector. For the separate end-to-end check, use FreeCAD's Python with the built Release CLI from the repository root. This check needs no external corpus.
+
+```powershell
+dotnet build Aetheris.CLI -c Release
+& 'C:/Program Files/FreeCAD 1.0/bin/python.exe' -B Aetheris.Firmament.FrictionLab/SsiLab/step_sections.py
+```
+
+The first line names the run folder. Inspect `sections.csv`, the CLI JSON and selected SVGs. The script reimports the same files in FreeCAD, compares the plane section and slice, samples 13 points per segment and checks the three roof models independently against their analytic design. The acceptance threshold for length differences and point distances is 0.001 mm.
+
+`agree` requires both FreeCAD paths. A disagreement is recorded separately when the analytic checks and one FreeCAD path agree. The plateau requires both paths because it has no analytic oracle here. `declined` requires the expected singularity diagnostic at the roof apex. A failed check exits nonzero. See the [measured results](../../docs/development/reports/2026-12/kernel-k8e.md).

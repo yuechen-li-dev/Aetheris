@@ -2392,6 +2392,11 @@ public static class Step242Importer
             SurfaceGeometryKind.Cylinder => ClassifyAndNormalizeCylindricalLoops(faceEntityId, loops, surface.Cylinder!.Value),
             SurfaceGeometryKind.Torus => ClassifyAndNormalizeToroidalLoops(faceEntityId, loops, surface.Torus!.Value),
             SurfaceGeometryKind.Cone => ClassifyAndNormalizeConicalLoops(faceEntityId, loops, surface.Cone!.Value),
+            // Some exporters use FACE_BOUND for every wire. An injective graph
+            // chart lets the existing containment checks infer the outer wire.
+            SurfaceGeometryKind.BSplineSurfaceWithKnots when SplineGraphProjection.TryCreate(
+                surface.BSplineSurfaceWithKnots!, out var chart) =>
+                ClassifyAndNormalizePlanarLoops(loops, chart, nearCoincidentTolerance),
             SurfaceGeometryKind.Sphere => LoopRoleFailure<IReadOnlyList<LoopBuildData>>(
                 "Multi-loop spherical faces require an explicit FACE_OUTER_BOUND declaration.",
                 "Importer.LoopRole.UnsupportedSurfaceForHoles.Sphere"),

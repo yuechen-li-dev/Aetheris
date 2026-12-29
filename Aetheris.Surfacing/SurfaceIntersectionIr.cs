@@ -64,8 +64,8 @@ public sealed record SurfaceIntersectionRequest(
     SurfaceParameterPoint? SeedOnA = null);
 
 /// <summary>
-/// Bounded, explicitly qualified surface-intersection facade. It retains exact curves for the
-/// analytic and isoparametric cases it claims and rejects all other combinations by classification.
+/// Bounded intersection with exact analytic and isoparametric curves where available.
+/// Regular plane/spline sections carry fitted curves and sampled lift evidence.
 /// </summary>
 public static partial class BoundedSurfaceIntersector
 {
@@ -92,11 +92,13 @@ public static partial class BoundedSurfaceIntersector
         if (request.SurfaceA.Plane.HasValue && request.SurfaceB.Cylinder.HasValue) return PlaneCylinder(request, false);
         if (request.SurfaceB.Plane.HasValue && request.SurfaceA.Cylinder.HasValue) return PlaneCylinder(request, true);
 
+        if (request.SurfaceA.Plane.HasValue && request.SurfaceB.BSplineSurfaceWithKnots is not null)
+            return SectionSpline(request, false);
+        if (request.SurfaceB.Plane.HasValue && request.SurfaceA.BSplineSurfaceWithKnots is not null)
+            return SectionSpline(Swap(request), true);
         var branches = (request.SurfaceA.Kind, request.SurfaceB.Kind) switch
         {
             (SurfaceGeometryKind.Plane, SurfaceGeometryKind.Plane) => PlanePlane(request),
-            (SurfaceGeometryKind.Plane, SurfaceGeometryKind.BSplineSurfaceWithKnots) => PlaneSpline(request, false),
-            (SurfaceGeometryKind.BSplineSurfaceWithKnots, SurfaceGeometryKind.Plane) => PlaneSpline(Swap(request), true),
             _ => null
         };
         if (branches is null) return Failure(request, SurfaceIntersectionClassification.Unsupported, "surf-intersection-class-unsupported");

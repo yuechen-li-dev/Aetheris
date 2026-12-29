@@ -14,7 +14,7 @@ using System.Text.RegularExpressions;
 
 namespace Aetheris.CLI;
 
-public static class StepAnalyzer
+public static partial class StepAnalyzer
 {
 
 public sealed record VolumeBoundingBox(Point3D Min, Point3D Max);
@@ -301,25 +301,23 @@ public sealed record VolumeAnalysisResult(
                 continue;
             }
 
-            if (surface.Kind == SurfaceGeometryKind.Plane && surface.Plane is PlaneSurface facePlane)
+            try
             {
-                rawSegments.AddRange(BuildPlanarFaceSectionSegments(body, face, facePlane, frame, epsilon, notes));
-                continue;
+                if (surface.Plane is PlaneSurface facePlane)
+                    rawSegments.AddRange(BuildPlanarFaceSectionSegments(body, face, facePlane, frame, epsilon, notes));
+                else if (surface.Cylinder is CylinderSurface cylinder)
+                    rawSegments.AddRange(BuildCylinderFaceSectionSegments(body, face, cylinder, frame, epsilon, notes));
+                else if (surface.Cone is ConeSurface cone)
+                    rawSegments.AddRange(BuildConeFaceSectionSegments(body, face, cone, frame, epsilon, notes));
+                else if (surface.BSplineSurfaceWithKnots is not null)
+                    rawSegments.AddRange(SplineFragments(body, face, frame, epsilon, notes));
+                else
+                    notes.Add($"UnsupportedSectionCurve:face={face.Id.Value}:surface={surface.Kind}:plane={frame.FixedAxis}={offset:R}:bounded analytic intersection adapter is not implemented");
             }
-
-            if (surface.Kind == SurfaceGeometryKind.Cylinder && surface.Cylinder is CylinderSurface cylinder)
+            catch (Surfacing.SplineSectionException e)
             {
-                rawSegments.AddRange(BuildCylinderFaceSectionSegments(body, face, cylinder, frame, epsilon, notes));
-                continue;
+                notes.Add($"UnsupportedSectionCurve:face={face.Id.Value}:surface={surface.Kind}:spline-section-{e.Message}");
             }
-
-            if (surface.Kind == SurfaceGeometryKind.Cone && surface.Cone is ConeSurface cone)
-            {
-                rawSegments.AddRange(BuildConeFaceSectionSegments(body, face, cone, frame, epsilon, notes));
-                continue;
-            }
-
-            notes.Add($"UnsupportedSectionCurve:face={face.Id.Value}:surface={surface.Kind}:plane={frame.FixedAxis}={offset:R}:bounded analytic intersection adapter is not implemented");
         }
 
         // Importer fragments are normalized by the shared analytic arrangement; do
@@ -364,6 +362,7 @@ public sealed record VolumeAnalysisResult(
         if (degrees.Values.Any(degree => degree != 2)) return source;
 
         var oriented = new List<RawSectionSegment>(source.Count);
+        var cycles = new List<List<RawSectionSegment>>();
         while (remaining.Count > 0)
         {
             var cycle = new List<RawSectionSegment>();
@@ -381,7 +380,25 @@ public sealed record VolumeAnalysisResult(
                 cycle.Add(next);
                 current = next.End;
             }
-            if (SectionSignedArea(cycle) < 0d)
+            cycles.Add(cycle);
+        }
+
+        // Orient nested boundaries by containment. Forcing every closed chain
+        // counterclockwise would turn a clipped opening into a second island.
+        var profiles = cycles.Select(c => new ResolvedProfile2D("section", "XY",
+            [new("boundary", true, c.Select((s,i)=>new ResolvedProfileSegment2D($"edge-{i}",
+                s.Center is {} center && s.Radius is {} radius && s.SweepRadians is {} sweep
+                    ? new LineArcCircularArc2D((center.U,center.V),radius,
+                        Math.Atan2(s.Start.V-center.V,s.Start.U-center.U),s.Direction=="cw"?-Math.Abs(sweep):Math.Abs(sweep))
+                    : new LineArcLineSegment2D((s.Start.U,s.Start.V),(s.End.U,s.End.V)),
+                new("section","STEP","face","orientation","XY"))).ToArray())])).ToArray();
+        for (int i = 0; i < cycles.Count; i++)
+        {
+            var cycle = cycles[i];
+            var point = cycle[0].Start;
+            var depth = profiles.Where((_, j) => j != i).Count(p =>
+                ProfileArrangementBuilder.PointInProfile(p, (point.U, point.V)) == ArrangementPointLocation.Inside);
+            if ((SectionSignedArea(cycle) < 0) != (depth % 2 == 1))
                 cycle = cycle.AsEnumerable().Reverse().Select(segment => segment.Reversed()).ToList();
             oriented.AddRange(cycle);
         }
@@ -1814,6 +1831,11 @@ public sealed record VolumeAnalysisResult(
             return [];
         }
 
+        var splineTrims = body.GetEdges(face.Id).Where(id => body.Bindings.TryGetEdgeBinding(id, out var eb)
+            && body.Geometry.GetCurve(eb.CurveGeometryId).BSpline3.HasValue).ToArray();
+        if (splineTrims.Length > 0)
+            return CylinderWithSplineRim(body, face, cylinder, frame, epsilon, notes);
+
         var axisSamples = new List<double>();
         foreach (var edgeId in body.GetEdges(face.Id))
         {
@@ -1956,6 +1978,8 @@ public sealed record VolumeAnalysisResult(
         return curve.Kind switch
         {
             CurveGeometryKind.Line3 when curve.Line3 is { } line => IntersectLineEdge(line, trim, frame, epsilon),
+            CurveGeometryKind.BSpline3 when curve.BSpline3 is { } spline =>
+                Surfacing.BoundedSurfaceIntersector.SectionSplineEdge(spline, trim, SectionPlane(frame)),
             CurveGeometryKind.Circle3 when curve.Circle3 is { } circle => IntersectCircleEdge(circle, trim, frame, epsilon),
             _ => []
         };
@@ -2041,7 +2065,7 @@ public sealed record VolumeAnalysisResult(
     {
         var center = segment.Center ?? throw new InvalidOperationException("Full circle is missing a center.");
         var radius = segment.Radius ?? throw new InvalidOperationException("Full circle is missing a radius.");
-        var role = segment.MaterialSideEvidence?.Contains("False", StringComparison.Ordinal) == true ? "Inner" : "Outer";
+        var role = segment.Direction == "cw" ? "Inner" : "Outer";
         return new(id, true, segment.Direction ?? "ccw", new BoundingBox2D(new(center.U - radius, center.V - radius), new(center.U + radius, center.V + radius)), [ToSectionSegment(segment)], role);
     }
 

@@ -138,7 +138,10 @@ Assert AssemblyPlan Service {
 ```
 
 Use occurrence paths relative to the root or fully qualified. Each optional
-`Remove` fixes one more step at the beginning of disassembly, in source order.
+`Remove` fixes one more step at the beginning of disassembly, in source order
+unless you permit reordering with `order: Flexible`. Use
+[gravity and required parts](tool-access.md#check-what-stays-supported)
+to check what must stay in place.
 Leave out every `Remove` to let the planner choose the whole sequence. Switching
 the first pull to `-Z` drives the head into the wheel. The diagnostic names
 the wheel and suggests a clear direction when one exists.

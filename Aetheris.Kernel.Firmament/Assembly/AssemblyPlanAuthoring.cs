@@ -17,14 +17,16 @@ internal static class AssemblyPlanAuthoring
             bool required = d.Modifiers.Count == 1 && d.Modifiers.Single().Name.Text == "Assert";
             var owner = new Reader(required ? d with { Modifiers = [] } : d, source.SourceIdentity, diagnostics, "Remove");
             if (result != null) owner.Error("plan-duplicate", "Use one AssemblyPlan per root assembly.");
-            string Part(Reader reader, string field)
+            string PathFor(Reader reader, string field, string path)
             {
-                string path = reader.Fields.Reference(field) ?? "";
                 if (!path.StartsWith(ir.Name + ".", StringComparison.Ordinal)) path = ir.Name + "." + path;
                 if (!parts.Contains(path)) reader.Error("plan-part", $"{field} must name a part occurrence in {ir.Name}. Check '{path}'.");
                 return path;
             }
-            var anchor = Part(owner, "Base");
+            var anchor = PathFor(owner, "Base", owner.Fields.Reference("Base") ?? "");
+            var gravity = owner.Fields.Reference("Gravity");
+            if (gravity != null && !AssemblyRemoval.Directions.Contains(gravity))
+                owner.Error("plan-gravity", "Set gravity to a signed world axis such as -Z.");
             var order = owner.Fields.Reference("Order", "Fixed");
             if (order is not ("Fixed" or "Flexible"))
                 owner.Error("plan-order", "Use Fixed for the written order or Flexible to allow reordering the listed removals.");
@@ -34,20 +36,34 @@ internal static class AssemblyPlanAuthoring
             foreach (var child in d.Body?.Statements.OfType<DeclarationSyntax>().Where(s => s.Type.Name.Text == "Remove") ?? [])
             {
                 var item = new Reader(child, source.SourceIdentity, diagnostics);
-                var path = Part(item, "Part");
+                var path = PathFor(item, "Part", item.Fields.Reference("Part") ?? "");
                 string direction = item.Fields.Reference("Direction") ?? "";
                 if (!seen.Add(path) || !labels.Add(child.Name?.Text ?? ""))
                     item.Error("plan-duplicate", "Give each Remove a unique name, pull each part once and leave the base in place.");
                 if (!AssemblyRemoval.Directions.Contains(direction))
                     item.Error("plan-direction", "Use a signed world direction: +X, -X, +Y, -Y, +Z or -Z.");
-                var pull = new AssemblyPull(path, direction);
+                var requiredParts = new List<string>();
+                if (item.Fields.Take("Requires") is { } dependencies)
+                {
+                    if (dependencies is not SequenceSyntax { Kind: SequenceKind.List, Items.Count: > 0 } list)
+                        item.Error("plan-requires", "Give requires a nonempty list of parts that must stay installed.");
+                    else foreach (var element in list.Items)
+                    {
+                        var other = PathFor(item, "requires", FirmamentSyntaxValues.Reference(element.Value) ?? "");
+                        if (other == path || requiredParts.Contains(other))
+                            item.Error("plan-requires", "List each required part once and omit the part being removed.");
+                        requiredParts.Add(other);
+                    }
+                }
+                var pull = new AssemblyPull(path, direction) { Requires = requiredParts };
                 prefix.Add(item.Fields.Reference("Inventory") is { } name
                     ? pull with { Inventory = AssemblyToolInventoryAuthoring.Resolve(item, inventories, name) }
                     : pull with { Tool = ReadTool(item) });
                 item.Complete();
             }
             owner.Complete();
-            result = new(d.Name?.Text ?? "", anchor, required, prefix, owner.Span) { FlexibleOrder = order == "Flexible" };
+            result = new(d.Name?.Text ?? "", anchor, required, prefix, owner.Span)
+                { FlexibleOrder = order == "Flexible", Gravity = gravity };
         }
         return result;
     }
@@ -81,7 +97,8 @@ internal static class AssemblyPlanAuthoring
             plan = new("Unresolved", request.Base, "Cannot prepare assembly meshes: " + ex.Message, [], []);
         }
         if (plan.Status != "Complete")
-            diagnostics.Add(new((plan.ToolChecks?.LastOrDefault()?.Status is "Blocked" or "Unresolved"
+            diagnostics.Add(new((plan.Support?.Failure != null ? "assembly-support-" :
+                plan.ToolChecks?.LastOrDefault()?.Status is "Blocked" or "Unresolved"
                 ? "assembly-tool-" : "assembly-plan-") + plan.Status.ToLowerInvariant(), $"{request.Name}: {plan.Message}",
                 request.Required ? AssemblyDiagnosticSeverity.Error : AssemblyDiagnosticSeverity.Warning) { SourceSpan = request.SourceSpan });
         return result with { Ir = result.Ir with { RemovalPlan = plan } };

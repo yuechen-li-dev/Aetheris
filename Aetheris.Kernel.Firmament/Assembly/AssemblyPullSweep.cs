@@ -121,11 +121,12 @@ internal static class AssemblyPullSweep
         return mask;
     }
 
-    private static double Cross(Point a, Point b, Point p) => (b.X-a.X)*(p.Y-a.Y)-(b.Y-a.Y)*(p.X-a.X);
+    internal static double Cross(Point a, Point b, Point p) => (b.X-a.X)*(p.Y-a.Y)-(b.Y-a.Y)*(p.X-a.X);
 
-    private static int Compare(in Face f, in Face g, double eps)
+    // Both contact patches and straight pulls use the same projected interior.
+    internal static int Intersect(in Face f, in Face g, double eps, Span<Point> polygon)
     {
-        Span<Point> source = stackalloc Point[8], dest = stackalloc Point[8];
+        scoped Span<Point> source = stackalloc Point[8], dest = polygon;
         source[0] = f.A; source[1] = f.B; source[2] = f.C;
         int n = 3;
         var a = g.C;
@@ -161,7 +162,14 @@ internal static class AssemblyPullSweep
             perimeter += Math.Abs(p.X-q.X)+Math.Abs(p.Y-q.Y);
         }
         // A line or point contact, including a sliding nominal seat, has no interior.
-        if (area <= eps * perimeter) return 0;
+        return area <= eps * perimeter ? 0 : n; // three clip sides leave the result in polygon
+    }
+
+    private static int Compare(in Face f, in Face g, double eps)
+    {
+        Span<Point> source = stackalloc Point[8];
+        int n = Intersect(f,g,eps,source);
+        if (n == 0) return 0;
         var denominator = Cross(g.A,g.B,g.C);
         int mask = 0;
         for (int i = 0; i < n; i++)

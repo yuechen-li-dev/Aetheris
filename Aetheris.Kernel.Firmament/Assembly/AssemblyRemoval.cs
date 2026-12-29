@@ -8,11 +8,13 @@ public sealed record AssemblyPull(string Path, string Direction)
 {
     public AssemblyDriveTool? Tool { get; init; }
     public AssemblyToolSearch? Inventory { get; init; }
+    public IReadOnlyList<string> Requires { get; init; } = [];
 }
 public sealed record AssemblyPlanRequest(string Name, string Base, bool Required, IReadOnlyList<AssemblyPull> Prefix,
     SemanticSourceSpan? SourceSpan = null)
 {
     public bool FlexibleOrder { get; init; }
+    public string? Gravity { get; init; }
 }
 public sealed record AssemblyOrderChange(string MovedFirst, string Deferred, string Reason, AssemblyToolCheck? PreviousCheck);
 public sealed record AssemblyBlock(string Part, string Direction, string Obstacle);
@@ -24,20 +26,26 @@ public sealed record AssemblyRemovalResult(string Status, string Base, string Me
     public IReadOnlyList<AssemblyToolCheck>? ToolChecks { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<AssemblyOrderChange>? OrderChanges { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AssemblySupportReport? Support { get; init; }
 }
 
-/// <summary>Only rigid, independent parts and straight principal-axis translations.
-/// A part that leaves removes constraints, so choosing a feasible move cannot close
-/// another part's exit. Assembly is the exact time reversal of the removal sequence.</summary>
+/// <summary>Rigid parts and straight principal-axis translations. Removing a
+/// support can invalidate a later step, so support-aware plans can revisit choices.
+/// Assembly is the exact time reversal of the removal sequence.</summary>
 public static class AssemblyRemoval
 {
     internal static readonly string[] Directions = ["+X","-X","+Y","-Y","+Z","-Z"];
     private sealed record Move(Part Part, int Direction);
-    private sealed record Choice(Move Move, Part? Obstacle, double Score, AssemblyToolCheck? Check = null)
+    private sealed record Failure(string Status, string Message, AssemblyToolCheck? Tool = null,
+        AssemblySupportCheck? Support = null, AssemblyBlock[]? Blocks = null);
+    private sealed record Choice(Move Move, Part? Obstacle, double Score, AssemblyToolCheck? Check = null,
+        AssemblySupportCheck? Support = null)
     {
-        internal bool Feasible => Obstacle == null && (Check == null || Check.Status == "Clear");
-        internal string? Blocker => Obstacle?.Item.Path ?? Check?.Obstacle;
-        internal string Reason => Check?.Message ?? $"Blocked by {Blocker}.";
+        internal bool Feasible => Obstacle == null && (Check == null || Check.Status == "Clear") &&
+            (Support == null || Support.Status == "Clear");
+        internal string? Blocker => Obstacle?.Item.Path ?? (Support is { Status: not "Clear" } ? Support.Part : Check?.Obstacle);
+        internal string Reason => Support is { Status: not "Clear" } ? Support.Message : Check?.Message ?? $"Blocked by {Blocker}.";
     }
 
     /// <summary>Bound opportunistic planning to small, unposed viewer builds. Authored
@@ -55,8 +63,12 @@ public static class AssemblyRemoval
         string anchor = request?.Base ?? "";
         var blocks = new List<AssemblyBlock>();
         var checks = new List<AssemblyToolCheck>();
+        bool mechanical = request?.Gravity != null || request?.Prefix.Any(p => p.Requires.Count > 0) == true;
+        var states = new List<AssemblySupportCheck>();
+        AssemblySupportCheck? failure = null;
+        AssemblySupportReport? Report() => mechanical ? new(request?.Gravity,states,failure) : null;
         AssemblyRemovalResult Stop(string message, string status = "Unresolved") => new(status, anchor, message, [], blocks)
-            { ToolChecks = checks.Count == 0 ? null : checks };
+            { ToolChecks = checks.Count == 0 ? null : checks, Support = Report() };
         var items = document.Occurrences.Where(o => o.DefinitionId != null).OrderBy(o => o.Path, StringComparer.Ordinal).ToArray();
         if (items.Length is < 2 or > 48) return Stop("Check a rigid assembly with 2 to 48 separate part occurrences.");
         if (request != null && (!items.Any(i => i.Path == anchor) || request.Prefix.Count >= items.Length))
@@ -76,6 +88,33 @@ public static class AssemblyRemoval
                 return Stop("Specify each non-base part once with a signed axis and at most one tool or inventory.");
             var changes = new List<AssemblyOrderChange>();
             var budget = new Budget();
+            if (pending.Any(p => p.Requires.Distinct().Count() != p.Requires.Count ||
+                p.Requires.Any(r => r == p.Path || !parts.Any(o => o.Item.Path == r))))
+                return Stop("List distinct required parts in this assembly, excluding the part being removed.");
+            AssemblySupport? support = null;
+            if (request?.Gravity is { } gravity)
+            {
+                int down = Array.IndexOf(Directions,gravity);
+                if (down < 0) return Stop("Gravity must be a signed world axis.");
+                support = new(parts,anchor,down,budget);
+                if (support.Check(remaining,null) is { } initial)
+                {
+                    if (initial.Status != "Clear")
+                    {
+                        failure = initial;
+                        return Stop(initial.Message,initial.Status);
+                    }
+                    states.Add(initial);
+                }
+            }
+            AssemblySupportCheck? After(Part removed)
+            {
+                var path = removed.Item.Path;
+                var dependent = pending.FirstOrDefault(p => p.Requires.Contains(path));
+                return dependent == null ? support?.Check(remaining,removed) :
+                    new(path,"Blocked",dependent.Path,[path],null,
+                        $"{dependent.Path} requires {path} to stay installed. Check the removal order and access to {dependent.Path}.");
+            }
             var moves = new List<Move>();
             var masks = new Dictionary<(Part,Part,int),int>();
             var extent = Enumerable.Range(0,3).Select(k => parts.Max(p => p.High[k]) - parts.Min(p => p.Low[k])).ToArray();
@@ -105,7 +144,8 @@ public static class AssemblyRemoval
                     int d = Array.IndexOf(Directions, pull.Direction);
                     var obstacle = remaining.FirstOrDefault(o => o != part && Stops(part,o,d));
                     AssemblyToolCheck? check = null;
-                    if (obstacle == null)
+                    var bearing = obstacle == null ? After(part) : null;
+                    if (obstacle == null && (bearing == null || bearing.Status == "Clear"))
                     {
                         check = pull.Inventory?.Choose(part, d, remaining, budget) ??
                             (pull.Tool is { } tool ? AssemblyToolAccess.Check(tool, part, d, remaining, budget) : null);
@@ -114,11 +154,11 @@ public static class AssemblyRemoval
                     }
                     bool unlocks = candidates.FirstOrDefault()?.Blocker == pull.Path;
                     var choice = new Choice(new(part,d), obstacle, pending.Count - candidates.Count +
-                        (unlocks ? pending.Count : 0), check);
+                        (unlocks ? pending.Count : 0), check, bearing);
                     candidates.Add(choice);
                     // A seat mismatch cannot be repaired by moving another part.
                     if (request?.FlexibleOrder != true || (candidates.Count == 1 && check?.Status == "Unresolved") ||
-                        (choice.Feasible && (candidates.Count == 1 || unlocks))) break;
+                        (!mechanical && choice.Feasible && (candidates.Count == 1 || unlocks))) break;
                 }
                 return candidates;
             }
@@ -129,6 +169,7 @@ public static class AssemblyRemoval
                 foreach (var part in remaining)
                 {
                     if (part.Item.Path == anchor) continue;
+                    var bearing = After(part);
                     for (int d = 0; d < 6; d++)
                     {
                         var obstacle = remaining.FirstOrDefault(o => o != part && Stops(part,o,d));
@@ -139,61 +180,111 @@ public static class AssemblyRemoval
                         double diameter = Enumerable.Range(0,3).Max(k => part.High[k]-part.Low[k]);
                         double score = 3 - extent[d/2]/scale - diameter/scale
                             + (moves.LastOrDefault()?.Direction == d ? 0.15 : 0) + (d%2 == 0 ? 0.01 : 0);
-                        candidates.Add(new(new(part,d), obstacle, score));
+                        candidates.Add(new(new(part,d), obstacle, score, Support: obstacle == null ? bearing : null));
                     }
                 }
                 return candidates;
             }
 
-            while (remaining.Count > 1)
+            Failure Explain(List<Choice> candidates, AssemblyPull? forced)
             {
+                var first = forced == null ? candidates.FirstOrDefault(c => c.Support != null) ?? candidates[0] : candidates[0];
+                if (first.Support is { Status: not "Clear" } lost)
+                    return new(lost.Status,lost.Message,Support: lost);
+                if (first.Check is { } failed)
+                {
+                    var blocker = candidates.FirstOrDefault(c => c.Move.Part.Item.Path == failed.Obstacle);
+                    var hint = blocker != null ? $" {failed.Obstacle} cannot go first. {blocker.Reason}" :
+                        failed.Obstacle != null && pending.Any(p => p.Path == failed.Obstacle)
+                            ? $" Move {failed.Obstacle} earlier or allow order: Flexible." : "";
+                    var cause = blocker?.Support is { Status: not "Clear" } dependency ? dependency : null;
+                    return new(cause?.Status ?? failed.Status,failed.Message + hint,
+                        failed with { Message = failed.Message + hint },cause);
+                }
+                var stops = new List<AssemblyBlock>();
+                if (forced == null)
+                    stops.AddRange(candidates.Select(c => new AssemblyBlock(c.Move.Part.Item.Path,
+                        Directions[c.Move.Direction], c.Obstacle!.Item.Path)));
+                int other = -1;
+                for (int d = 0; d < Directions.Length; d++)
+                {
+                    var obstacle = remaining.FirstOrDefault(o => o != first.Move.Part && Stops(first.Move.Part,o,d));
+                    if (obstacle == null && other < 0) other = d;
+                    if (forced != null && obstacle != null)
+                        stops.Add(new(first.Move.Part.Item.Path, Directions[d], obstacle.Item.Path));
+                }
+                string fix = other >= 0 ? $"Try {Directions[other]}." : forced != null ?
+                    "Remove the obstruction first or change the base." :
+                    "No remaining single part has a straight principal-axis exit. Check the base, rotating moves or subassemblies.";
+                return new("Blocked",$"{first.Move.Part.Item.Path} cannot leave along {Directions[first.Move.Direction]}: " +
+                    $"{first.Obstacle!.Item.Path} blocks it. {fix}", Blocks: stops.ToArray());
+            }
+
+            // Parked parts leave the workspace. The remaining set determines
+            // all future feasibility, even if the order used to reach it differs.
+            var bits = parts.Select((part,i) => (part,bit: 1UL << i)).ToDictionary(p => p.part,p => p.bit);
+            var dead = new Dictionary<ulong,Failure>();
+            int visited = 0;
+            Failure? Search(ulong removed)
+            {
+                if (remaining.Count == 1) return null;
+                if (dead.TryGetValue(removed,out var known)) return known;
+                if (++visited > 256) throw new Unresolved("Support search reached 256 states. Specify more of the removal order.");
                 var forced = pending.FirstOrDefault();
                 var candidates = forced == null ? AutomaticChoices() : ListedChoices();
-                if (candidates.Count == 0) return Stop("Name a remaining non-base part and use +X, -X, +Y, -Y, +Z or -Z.");
-                var options = candidates.Select((c,i) => new JudgmentCandidate<int>(
-                    c.Move.Part.Item.Path + " " + Directions[c.Move.Direction], _ => c.Feasible,
-                    _ => c.Score, _ => c.Reason, i)).ToArray();
-                var decision = new JudgmentEngine<int>().Evaluate(moves.Count, options);
-                if (decision.Selection is not { } selection)
+                var tried = new HashSet<Part>();
+                Failure? rejected = null;
+                while (true)
                 {
-                    var first = candidates[0];
-                    if (first.Check is { } failed)
+                    var options = candidates.Select((c,i) => new JudgmentCandidate<int>(
+                        c.Move.Part.Item.Path + " " + Directions[c.Move.Direction], _ => c.Feasible && !tried.Contains(c.Move.Part),
+                        _ => c.Score, _ => c.Reason, i)).ToArray();
+                    var decision = new JudgmentEngine<int>().Evaluate(moves.Count, options);
+                    if (decision.Selection is not { } selection)
                     {
-                        var blocker = candidates.FirstOrDefault(c => c.Move.Part.Item.Path == failed.Obstacle);
-                        var hint = blocker != null ? $" {failed.Obstacle} cannot go first. {blocker.Reason}" :
-                            failed.Obstacle != null && pending.Any(p => p.Path == failed.Obstacle)
-                                ? $" Move {failed.Obstacle} earlier or allow order: Flexible." : "";
-                        checks.Add(failed with { Message = failed.Message + hint });
-                        return Stop(checks[^1].Message, failed.Status);
+                        // An inconclusive split could hide another viable order.
+                        // Don't turn it into a definitive refusal at the parent.
+                        var uncertain = candidates.FirstOrDefault(c => c.Support?.Status == "Unresolved")?.Support;
+                        if (uncertain != null) return dead[removed] = new("Unresolved",uncertain.Message,Support: uncertain);
+                        return dead[removed] = rejected ?? Explain(candidates,forced);
                     }
-                    if (forced == null)
-                        blocks = candidates.Select(c => new AssemblyBlock(c.Move.Part.Item.Path,
-                            Directions[c.Move.Direction], c.Obstacle!.Item.Path)).ToList();
-                    int other = -1;
-                    for (int d = 0; d < Directions.Length; d++)
+                    var chosen = candidates[Array.IndexOf(options,selection.Candidate)];
+                    var move = chosen.Move;
+                    int index = remaining.IndexOf(move.Part);
+                    int slot = pending.FindIndex(p => p.Path == move.Part.Item.Path);
+                    var pull = slot < 0 ? null : pending[slot];
+                    if (pull != null) pending.RemoveAt(slot);
+                    remaining.RemoveAt(index);
+                    moves.Add(move);
+                    var problem = Search(removed | bits[move.Part]);
+                    if (problem == null)
                     {
-                        var obstacle = remaining.FirstOrDefault(o => o != first.Move.Part && Stops(first.Move.Part,o,d));
-                        if (obstacle == null && other < 0) other = d;
-                        if (forced != null && obstacle != null)
-                            blocks.Add(new(first.Move.Part.Item.Path, Directions[d], obstacle.Item.Path));
+                        if (slot > 0)
+                        {
+                            var reason = candidates[0].Feasible && rejected != null
+                                ? $"Removing {forced!.Path} first leads to a dead end. {rejected.Message}"
+                                : candidates[0].Reason;
+                            changes.Insert(0,new(move.Part.Item.Path,forced!.Path,reason,candidates[0].Check));
+                        }
+                        if (chosen.Check != null) checks.Insert(0,chosen.Check);
+                        if (chosen.Support != null) states.Insert(1,chosen.Support); // initial state remains first
+                        return null;
                     }
-                    string fix = other >= 0 ? $"Try {Directions[other]}." : forced != null ?
-                        "Remove the obstruction first or change the base." :
-                        "No remaining single part has a straight principal-axis exit. Check the base, rotating moves or subassemblies.";
-                    return Stop($"{first.Move.Part.Item.Path} cannot leave along {Directions[first.Move.Direction]}: " +
-                        $"{first.Obstacle!.Item.Path} blocks it. {fix}", "Blocked");
+                    if (!mechanical) return problem;
+                    moves.RemoveAt(moves.Count-1);
+                    remaining.Insert(index,move.Part);
+                    if (pull != null) pending.Insert(slot,pull);
+                    tried.Add(move.Part);
+                    if (rejected == null || problem.Status == "Unresolved") rejected = problem;
                 }
-                var chosen = candidates[Array.IndexOf(options, selection.Candidate)];
-                var move = chosen.Move;
-                if (forced != null)
-                {
-                    pending.RemoveAll(p => p.Path == move.Part.Item.Path);
-                    if (move.Part.Item.Path != forced.Path)
-                        changes.Add(new(move.Part.Item.Path, forced.Path, candidates[0].Reason, candidates[0].Check));
-                }
-                if (chosen.Check is { } accepted) checks.Add(accepted);
-                moves.Add(move);
-                remaining.Remove(move.Part);
+            }
+
+            if (Search(0) is { } problem)
+            {
+                if (problem.Blocks != null) blocks = problem.Blocks.ToList();
+                if (problem.Tool != null) checks.Add(problem.Tool);
+                failure = problem.Support;
+                return Stop(problem.Message,problem.Status);
             }
             anchor = remaining.Single().Item.Path;
             // Reserve parking positions in reverse. Earlier withdrawals go farther out.
@@ -219,6 +310,8 @@ public static class AssemblyRemoval
                 steps[i] = new(part.Item.Id, part.Item.Path, Directions[d], offset);
             }
             string summary = "Straight pulls checked on closed meshes. Nominal sliding contact allowed.";
+            if (support != null) summary += $" Static support checked under {request!.Gravity} gravity with common density.";
+            if (request?.Prefix.Any(p => p.Requires.Count > 0) == true) summary += " Required parts stay installed at each listed step.";
             if (changes.Count != 0)
             {
                 summary += " Install in this order: " + string.Join(" → ", steps.Reverse().Select(s => s.Path)) + ".";
@@ -231,7 +324,7 @@ public static class AssemblyRemoval
                 }
             }
             return new("Complete", anchor, summary, steps, blocks)
-                { ToolChecks = checks.Count == 0 ? null : checks, OrderChanges = changes.Count == 0 ? null : changes };
+                { ToolChecks = checks.Count == 0 ? null : checks, OrderChanges = changes.Count == 0 ? null : changes, Support = Report() };
         }
         catch (Unresolved ex) { return Stop(ex.Message); }
     }

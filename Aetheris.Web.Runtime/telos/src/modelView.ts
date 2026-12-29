@@ -4,7 +4,16 @@ import { toolAccessScene, type ToolCheck } from "./toolAccessView.js";
 import type { NumericArray, TelosLine, TelosMesh, TelosScene } from "./contracts.js";
 
 type Axis = 0 | 1 | 2;
+export interface AssemblySupportCheck {
+  readonly removed?: string | null; readonly status: "Clear" | "Blocked" | "Unresolved";
+  readonly part: string; readonly supports: readonly string[]; readonly marginMm?: number | null;
+  readonly message: string;
+}
 export interface RemovalPlan {
+  readonly support?: {
+    readonly gravity?: string | null; readonly states: readonly AssemblySupportCheck[];
+    readonly failure?: AssemblySupportCheck | null;
+  } | null;
   readonly orderChanges?: readonly {
     readonly movedFirst: string; readonly deferred: string; readonly reason: string;
     readonly previousCheck?: ToolCheck | null;

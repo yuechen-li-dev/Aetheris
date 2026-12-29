@@ -45,6 +45,29 @@ export function mountModelViews(host: HTMLElement, assembly: boolean, change: (v
     const disassemble = button("Disassemble", () => play(1));
     controls.append(slider);
     button("Reset view", () => update(null));
+    const caption = document.createElement("div");
+    note.replaceChildren(caption);
+    const support = current.plan.support;
+    if (support) {
+      const details = document.createElement("details");
+      details.style.cssText = "text-align:left;max-width:410px;max-height:190px;overflow:auto;margin-left:auto";
+      const title = document.createElement("summary");
+      title.style.cssText = "cursor:pointer;font-weight:600;padding:4px 0";
+      title.textContent = support.gravity ? "Support under " + support.gravity + " gravity" : "Required parts";
+      if (current.plan.orderChanges?.length) title.textContent += " · Order changed";
+      details.append(title);
+      function row(text: string) {
+        const line = document.createElement("div");
+        line.style.cssText = "padding:4px 0;border-top:1px solid var(--border,#aea897)";
+        line.textContent = text;
+        details.append(line);
+      }
+      for (const change of current.plan.orderChanges ?? [])
+        row("Remove " + short(change.movedFirst) + " before " + short(change.deferred) + ". " + change.reason);
+      row(current.plan.message);
+      for (const state of support.states) row(state.message);
+      note.append(details);
+    }
     function describe() {
       slider.value = String(position);
       assemble.textContent = direction < 0 ? "Pause" : "Assemble";
@@ -55,7 +78,7 @@ export function mountModelViews(host: HTMLElement, assembly: boolean, change: (v
         direction < 0 ? `Install ${steps.length-index}/${steps.length} · ${short(step.path)} ${step.direction[0] === "+" ? "-" : "+"}${step.direction[1]}` :
           `Remove ${index+1}/${steps.length} · ${short(step.path)} ${step.direction}`;
       slider.setAttribute("aria-valuetext", label);
-      note.textContent = label + "  ·  Fixed " + short(base) + "  ·  Mesh checked";
+      caption.textContent = label + "  ·  Fixed " + short(base) + "  ·  Mesh checked";
       note.title = current.plan.message;
     }
     function seek(next: number) {

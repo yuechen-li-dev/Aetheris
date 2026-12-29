@@ -116,7 +116,16 @@ export interface CharacteristicPlan {
 }
 export interface DisplayMesh { readonly characteristicPlan?: CharacteristicPlan | null }
 export interface DisplayMesh { readonly removalPlan?: AssemblyRemovalPlan | null }
+export interface AssemblySupportCheck {
+  readonly removed?: string | null; readonly status: "Clear" | "Blocked" | "Unresolved";
+  readonly part: string; readonly supports: readonly string[]; readonly marginMm?: number | null;
+  readonly message: string;
+}
 export interface AssemblyRemovalPlan {
+  readonly support?: {
+    readonly gravity?: string | null; readonly states: readonly AssemblySupportCheck[];
+    readonly failure?: AssemblySupportCheck | null;
+  } | null;
   readonly orderChanges?: readonly {
     readonly movedFirst: string; readonly deferred: string; readonly reason: string;
     readonly previousCheck?: AssemblyToolCheck | null;

@@ -102,12 +102,12 @@ the verified removals for installation. Read `removalPlan.orderChanges` for
 the original obstruction and the step moved ahead. Use `Assert AssemblyPlan`
 to require a complete sequence.
 
-Only opt in when the listed removals are independent. The planner keeps the
+The planner keeps the
 base, directions and tool requirements fixed. It tries the written order first,
 then a movable blocker, then other listed steps in order. Unlisted parts stay
-in place until all listed steps finish. This assumes removing a part can only
-free space. It cannot infer that one part holds another up or that a hidden
-fastener must be undone first.
+in place until all listed steps finish. If a part holds another up, specify
+[gravity or a required part](#check-what-stays-supported). With neither
+field the planner checks access and motion only.
 
 To compare sockets, set the guard X translation to 11 mm and put these tools
 at the start of `Bench`. The regular wall overlaps the guard by 0.5 mm.
@@ -117,6 +117,61 @@ The slim one leaves 0.75 mm and preserves the original sequence.
 Tool Regular { kind: Socket; acrossFlats: 13mm; outerDiameter: 19mm }
 Tool Slim { kind: Socket; acrossFlats: 13mm; outerDiameter: 16.5mm }
 ```
+
+## Check what stays supported
+
+In the [supported bridge](../../../fixtures/Canonical/AssemblyInterfaces/supported-bridge.firmament)
+two shoes hold up a bridge. Both shoes can slide sideways. Removing the
+left one would put the bridge's center of mass 16 mm past the edge of
+the remaining shoe. This plan lifts the bridge before sliding out either shoe.
+
+```firmament
+AssemblyPlan Service {
+    base: Base
+    gravity: -Z
+    order: Flexible
+    Remove SlideLeft  { part: Left;   direction: -X }
+    Remove Lift       { part: Bridge; direction: +Z }
+    Remove SlideRight { part: Right;  direction: +X }
+}
+```
+
+Open **Sequence** in Helios or Cadmata and expand the support summary.
+Try `order: Fixed` to see the refusal. For automation use
+`aetheris asm inspect fixtures/Canonical/AssemblyInterfaces/supported-bridge.firmament --json`.
+Read `removalPlan.support.states` for the initial state and the limiting
+part after each removal until only the fixed base remains. The signed
+`marginMm` measures the distance from the vertical load line to the nearest
+edge of the support polygon. Zero or negative margins fail. When no seat
+exists the margin is absent. Read `support.failure` for a failed state
+and `orderChanges` for the reasons behind a successful repair.
+
+**Required parts.** A retaining clip, fixture or temporary brace can carry
+an ordering requirement the geometry cannot reveal. For example,
+`Remove Lift { part: Bridge; direction: +Z; requires: [Left, Right] }`
+keeps both shoes installed through that operation. On assembly, both must
+go in before the bridge. Each entry names another occurrence. This rule
+works with or without gravity and never substitutes for a bearing contact.
+
+**Gravity.** Choose a signed world axis. The base is fixed. The compiler
+assumes homogeneous rigid parts of equal density, integrates their closed
+meshes for mass centers and intersects opposing planar triangles perpendicular
+to gravity. Only overlapping area carries load. It combines each body's
+weight with forces from above, checks the load line against the convex hull
+of the contact patches and transmits compressive reactions to the parts below.
+A positive margin describes the chosen load distribution. If a shared load
+cannot be verified with that distribution, the result is unresolved.
+
+The operator carries the departing part. The check covers resting states,
+including the automatic steps after the listed pulls. A flexible plan can
+backtrack when an initially feasible choice prevents finishing. Search
+stops after 256 distinct states or the mesh work limit. Cyclic bearing
+contacts and exhausted budgets are unresolved. Use `Assert AssemblyPlan`
+to reject blocked or unresolved plans at build time.
+
+This screen omits friction, strength, clamping, threads, dynamic loads,
+operator forces and any support from unmodeled fixtures. It does not infer
+restraint from a mate. Model the supports and declare necessary dependencies.
 
 ## What to specify
 

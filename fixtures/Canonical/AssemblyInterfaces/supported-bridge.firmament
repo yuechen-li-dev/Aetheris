@@ -1,0 +1,25 @@
+// Open Sequence. The left shoe can slide out but the bridge would tip.
+// Change order to Fixed and rebuild to inspect the blocked step.
+Units: mm
+Template<W: Length, D: Length, H: Length> Struct Block {
+    Box Stock { size: [W,D,H] }
+}
+
+Assembly Stand {
+    <Assembly Stand>
+        <Part Base = Block<W: 84mm, D: 50mm, H: 6mm>></Part>
+        <Part Left = Block<W: 12mm, D: 36mm, H: 18mm>> Placement ImportedOccurrence = [1,0,0,0, 0,1,0,0, 0,0,1,0, -22,0,6,1]; </Part>
+        <Part Right = Block<W: 12mm, D: 36mm, H: 18mm>> Placement ImportedOccurrence = [1,0,0,0, 0,1,0,0, 0,0,1,0, 22,0,6,1]; </Part>
+        <Part Bridge = Block<W: 68mm, D: 32mm, H: 6mm>> Placement ImportedOccurrence = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,24,1]; </Part>
+    </Assembly>
+    Anchor: Stand.Base;
+}
+
+AssemblyPlan Service {
+    base: Base
+    gravity: -Z
+    order: Flexible
+    Remove SlideLeft { part: Left; direction: -X }
+    Remove Lift { part: Bridge; direction: +Z }
+    Remove SlideRight { part: Right; direction: +X }
+}

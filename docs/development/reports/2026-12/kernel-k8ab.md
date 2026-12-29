@@ -17,6 +17,8 @@ The common comparison uses the corpus Python scorer, approximation tolerance 1e-
 
 On all 119, both SolidCore paths reproduced the [published 118 passes](https://github.com/tangency-labs/solidcraft/blob/0e4d6e365f5921bdde01d1ca19bf20f742f20333/solidcore/docs/ssi.md#L803-L820). They refused `y23_fig1d_two_quads`, where two patches approach within 1e-8 and separate at second order. I first linked the upstream SSI driver separately while the complete goldens executable built. All 238 JSON answers matched the complete executable after removing elapsed time.
 
+SolidCore's native grader independently counted 118 passes and one error on each path. Its [separate Rust port](https://github.com/tangency-labs/solidcraft/blob/0e4d6e365f5921bdde01d1ca19bf20f742f20333/solidcore/crates/goldens/src/ssi/engine.rs) passed 111, with six incomplete and two topology errors. That port passed the very case the two newer paths refused. I independently graded just that port output with the common Python scorer. It passed with a maximum 3D surface distance of 9.48e-7 and case coverage tolerance 0.01. Compare their treatment of near-coincidence in K8c. This evidence does not justify automatically retrying every refusal.
+
 Aetheris had six additional unsupported inputs for 80 total. Nine passes returned curves and two correctly returned empty. The maximum observed distance between a passing 3D sample and either surface evaluated at the corresponding pcurve parameter was 4.95e-7 or less. Four ambiguous cylinder cases were refused. One plane–cylinder tangency and two plane overlaps supplied a label alone.
 
 ## What the scores hide

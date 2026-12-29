@@ -50,6 +50,18 @@ python -B "$f/SsiLab/compare.py" --corpus $j --goldens "$s/target/release/golden
 
 The native SCX test expects the directory **containing the individual JSON cases**. Passing the repository root picks up two index files instead. A green Cargo test means that the inputs loaded. Read the actual table for geometry outcomes. Keep the tables from the same input snapshot and build as the probe.
 
+For a second grade using SolidCore's own scorer and its additional Rust port, use a fresh SolidCore snapshot with no existing corpus. The native grader can take several minutes after writing the raw answers.
+
+```powershell
+New-Item -ItemType Directory -Path "$s/corpus/ssi/cases/data" -ErrorAction Stop
+Copy-Item "$j/cases/data/*.json" -Destination "$s/corpus/ssi/cases/data"
+$reports = (Resolve-Path $k).Path
+Push-Location $s
+try {
+    ./target/release/goldens.exe --ssi-corpus --jobs 4 --tol 1e-6 --report-dir $reports
+} finally { Pop-Location }
+```
+
 ## Reading a run
 
 The first output line gives a fresh directory in `artifacts/local/frictionlab/ssi`. Open `cases.csv` for a case-by-case comparison, `summary.json` for aggregate counts and file digests, and each engine's JSON for diagnostics. Each engine has a separate folder of raw answers. Missing observations, mismatched case lists, crashes, timeouts and setup errors fail the run. Geometry verdicts are research data.

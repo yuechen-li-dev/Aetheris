@@ -58,7 +58,7 @@ def source(case):
         "origin: [11mm,", f'origin: [{case.get("x", 11)}mm,')
 
 
-def adapter(directory, shapeit=None):
+def adapter(directory, shapeit=None, source="Probe.cs"):
     directory.mkdir()
     dependency = '<PackageReference Include="CADability" Version="[2.1.0]" />'
     if shapeit:
@@ -69,7 +69,7 @@ def adapter(directory, shapeit=None):
     project.write_text(f"""<Project Sdk="Microsoft.NET.Sdk">
       <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>
       <ImplicitUsings>enable</ImplicitUsings><ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
-      </PropertyGroup><ItemGroup><Compile Include="{escape(str(HERE / 'Probe.cs'))}"/>
+      </PropertyGroup><ItemGroup><Compile Include="{escape(str(HERE / source))}"/>
       {dependency}</ItemGroup></Project>""")
     subprocess.run(["dotnet", "build", project, "-c", "Release", "-v:q",
                     "-p:ImportDirectoryBuildProps=false", "-p:ImportDirectoryBuildTargets=false"], check=True)

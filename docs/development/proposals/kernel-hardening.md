@@ -22,4 +22,7 @@ The [K5 report](../reports/2026-12/kernel-k5.md) compares bearing mount rim lead
 The [K6a and K6b report](../reports/2026-12/kernel-k6ab.md) checks typed plate presets and Concept-derived gear limits against compiled parts.
 The [K6c report](../reports/2026-12/kernel-k6c.md) follows faces, PMI, machining operations and assembly relationships through preset changes.
 
+K6d connects those checks to the Dimensions configurator in HeliosCAD at `4bcf6e3c`, pinned to Aetheris `78e45897`.
+The [K7 report](../reports/2026-12/kernel-k7.md) compares bounded sections across four kernels and measures where a fitted cylinder departs from its source triangles.
+
 Each stage should leave a deterministic local regression. External kernels stay optional for the routine test lane. A numerical interval passing a finite sweep establishes coverage of that sweep only.

@@ -30,3 +30,16 @@ To repeat only the measurements, pass the run directory to `check.py` using Free
 ```powershell
 dotnet test Aetheris.Kernel.Firmament.Tests -c Release --no-build --filter "FullyQualifiedName~RegionCutSequenceTests|FullyQualifiedName~CrossedCylinderInterval"
 ```
+
+## K7 sections and reconstruction
+
+Use the ShapeIt build and Python environment above. The section comparison uses the OCP bindings directly. The reconstruction check needs only Python and the Aetheris CLI.
+
+```powershell
+& artifacts/local/k1-venv/Scripts/python.exe -B scripts/kernel-differential/sections.py --shapeit "$shapeit/CADability/bin/Release/netstandard2.0/CADability.dll"
+python scripts/kernel-differential/reconstruct.py --cli Aetheris.CLI/bin/Release/net10.0/aetheris.exe
+```
+
+Both scripts write under `artifacts/local/k7`. Each run replaces the previous observations. In `sections.json`, each row records branch endpoints, maximum errors for the two lifted traces and maximum violation of the implicit equations or height window. A null acceptance means that the API returns geometry without a contact classification. The run fails on a missing observation or an Aetheris disagreement with the analytic cases. Other API differences remain visible.
+
+The five generated `tube-*.ply` files exercise [radial fit evidence](../../docs/public/experimental/cylinder-fit.md). The script verifies the analytic chord error and the identities of triangles affected by a dent. Each JSON report belongs to its original PLY.

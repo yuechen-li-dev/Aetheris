@@ -33,6 +33,8 @@ Flat patterns, seams and a solver that sews them on a body. A T-shirt, a T-shirt
 
 ## Exterior reconstruction
 
+- [Cylinder fit](cylinder-fit.md) checks the radial deviation of a triangular side wall, including the interior of each facet.
+
 - [iPhone exterior reconstruction](iphone-reconstruction.md): an editable
   blockout of a phone from published dimensions, as a test of reconstruction
   workflow rather than a finished model.

@@ -89,16 +89,19 @@ public static partial class BoundedSurfaceIntersector
                 separation <= request.IntersectionTolerance ? "surf-intersection-coincident-region" : "surf-intersection-none");
         }
 
+        if (request.SurfaceA.Plane.HasValue && request.SurfaceB.Cylinder.HasValue) return PlaneCylinder(request, false);
+        if (request.SurfaceB.Plane.HasValue && request.SurfaceA.Cylinder.HasValue) return PlaneCylinder(request, true);
+
         var branches = (request.SurfaceA.Kind, request.SurfaceB.Kind) switch
         {
             (SurfaceGeometryKind.Plane, SurfaceGeometryKind.Plane) => PlanePlane(request),
-            (SurfaceGeometryKind.Plane, SurfaceGeometryKind.Cylinder) => PlaneCylinder(request, false),
-            (SurfaceGeometryKind.Cylinder, SurfaceGeometryKind.Plane) => PlaneCylinder(Swap(request), true),
             (SurfaceGeometryKind.Plane, SurfaceGeometryKind.BSplineSurfaceWithKnots) => PlaneSpline(request, false),
             (SurfaceGeometryKind.BSplineSurfaceWithKnots, SurfaceGeometryKind.Plane) => PlaneSpline(Swap(request), true),
             _ => null
         };
         if (branches is null) return Failure(request, SurfaceIntersectionClassification.Unsupported, "surf-intersection-class-unsupported");
+        if (branches.Any(b => !(b.Evidence.MaximumResidual <= double.Min(request.IntersectionTolerance, request.PcurveTolerance))))
+            return Failure(request, SurfaceIntersectionClassification.NumericalFailure, "surf-intersection-lift-exceeds-tolerance");
         return Complete(request, branches);
     }
 
@@ -133,7 +136,14 @@ public static partial class BoundedSurfaceIntersector
         var pointVector = ((nb.Cross(direction) * ca) + (direction.Cross(na) * cb)) / direction.LengthSquared;
         var origin = Point3D.Origin + pointVector;
         var dir = Direction3D.Create(direction);
-        var interval = new ParameterInterval(-DomainScale(request.DomainA), DomainScale(request.DomainA));
+        double lo = double.NegativeInfinity, hi = double.PositiveInfinity;
+        foreach (var (plane, domain) in new[] { (a, request.DomainA), (b, request.DomainB) })
+        {
+            var uv = PlaneUv(plane, origin);
+            if (!Clip(uv.U, dir.ToVector().Dot(plane.UAxis.ToVector()), domain.UMin, domain.UMax, ref lo, ref hi) ||
+                !Clip(uv.V, dir.ToVector().Dot(plane.VAxis.ToVector()), domain.VMin, domain.VMax, ref lo, ref hi)) return [];
+        }
+        var interval = new ParameterInterval(lo, hi);
         var start = origin + (dir.ToVector() * interval.Start);
         var end = origin + (dir.ToVector() * interval.End);
         var pa = PcurveGeometry.Line(interval, PlaneUv(a, start), PlaneUv(a, end));
@@ -141,29 +151,25 @@ public static partial class BoundedSurfaceIntersector
         return [Branch(request, "line", CurveGeometry.FromLine(new Line3Curve(origin, dir)), interval, pa, pb)];
     }
 
-    private static IReadOnlyList<SurfaceIntersectionBranch>? PlaneCylinder(SurfaceIntersectionRequest request, bool reverseOutput)
-    {
-        var plane = request.SurfaceA.Plane!.Value;
-        var cylinder = request.SurfaceB.Cylinder!.Value;
-        var alignment = double.Abs(plane.Normal.ToVector().Dot(cylinder.Axis.ToVector()));
-        if (alignment < 1d - request.IntersectionTolerance) return null;
-        var axial = (plane.Origin - cylinder.Origin).Dot(cylinder.Axis.ToVector()) / plane.Normal.ToVector().Dot(cylinder.Axis.ToVector());
-        if (axial < request.DomainB.VMin - request.IntersectionTolerance || axial > request.DomainB.VMax + request.IntersectionTolerance) return [];
-        var center = cylinder.Origin + (cylinder.Axis.ToVector() * axial);
-        var interval = new ParameterInterval(request.DomainB.UMin, request.DomainB.UMax);
-        var circle = CurveGeometry.FromCircle(new Circle3Curve(center, cylinder.Axis, cylinder.Radius, cylinder.XAxis));
-        var onPlane = PcurveGeometry.Circle(interval, PlaneUv(plane, center), cylinder.Radius, cylinder.Radius);
-        var onCylinder = PcurveGeometry.Line(interval, new(interval.Start, axial), new(interval.End, axial));
-        var branch = reverseOutput
-            ? Branch(request, "circle", circle, interval, onCylinder, onPlane)
-            : Branch(request, "circle", circle, interval, onPlane, onCylinder);
-        return [branch];
-    }
-
     private static IReadOnlyList<SurfaceIntersectionBranch>? PlaneSpline(SurfaceIntersectionRequest request, bool reverseOutput)
     {
         var plane = request.SurfaceA.Plane!.Value;
         var spline = request.SurfaceB.BSplineSurfaceWithKnots!;
+        // Only clamped polynomial edges have the boundary control rows as their exact curves.
+        if (spline.IsRational || spline.KnotMultiplicitiesU[0] != spline.DegreeU + 1 ||
+            spline.KnotMultiplicitiesU[^1] != spline.DegreeU + 1 || spline.KnotMultiplicitiesV[0] != spline.DegreeV + 1 ||
+            spline.KnotMultiplicitiesV[^1] != spline.DegreeV + 1 || request.DomainB.UMin < spline.DomainStartU ||
+            request.DomainB.UMax > spline.DomainEndU || request.DomainB.VMin < spline.DomainStartV ||
+            request.DomainB.VMax > spline.DomainEndV) return null;
+
+        PcurveGeometry Project(BSpline3Curve curve, ParameterInterval interval)
+        {
+            var controls = curve.ControlPoints.Select(point => PlaneUv(plane, point))
+                .Select(uv => new Point3D(uv.U, uv.V, 0)).ToArray();
+            return PcurveGeometry.Polynomial(interval, new(curve.Degree, controls, curve.KnotMultiplicities, curve.KnotValues,
+                "UNSPECIFIED", curve.ClosedCurve, false, spline.KnotSpec));
+        }
+        var original = reverseOutput ? Swap(request) : request;
         var branches = new List<SurfaceIntersectionBranch>();
         foreach (var uIndex in new[] { 0, spline.ControlPoints.Count - 1 }.Distinct())
         {
@@ -174,10 +180,10 @@ public static partial class BoundedSurfaceIntersector
             var curve = new BSpline3Curve(spline.DegreeV, row, spline.KnotMultiplicitiesV, spline.KnotValuesV, "UNSPECIFIED", spline.VClosed, false, spline.KnotSpec);
             var interval = new ParameterInterval(request.DomainB.VMin, request.DomainB.VMax);
             var onSpline = PcurveGeometry.Line(interval, new(u, interval.Start), new(u, interval.End));
-            var onPlane = PcurveGeometry.Polyline(interval, Sample(interval, 65, t => PlaneUv(plane, curve.Evaluate(t))));
+            var onPlane = Project(curve, interval);
             branches.Add(reverseOutput
-                ? Branch(request, $"iso-u-{u:R}", CurveGeometry.FromBSpline(curve), interval, onSpline, onPlane)
-                : Branch(request, $"iso-u-{u:R}", CurveGeometry.FromBSpline(curve), interval, onPlane, onSpline));
+                ? Branch(original, $"iso-u-{u:R}", CurveGeometry.FromBSpline(curve), interval, onSpline, onPlane)
+                : Branch(original, $"iso-u-{u:R}", CurveGeometry.FromBSpline(curve), interval, onPlane, onSpline));
         }
         foreach (var vIndex in new[] { 0, spline.ControlPoints[0].Count - 1 }.Distinct())
         {
@@ -188,10 +194,10 @@ public static partial class BoundedSurfaceIntersector
             var curve = new BSpline3Curve(spline.DegreeU, column, spline.KnotMultiplicitiesU, spline.KnotValuesU, "UNSPECIFIED", spline.UClosed, false, spline.KnotSpec);
             var interval = new ParameterInterval(request.DomainB.UMin, request.DomainB.UMax);
             var onSpline = PcurveGeometry.Line(interval, new(interval.Start, v), new(interval.End, v));
-            var onPlane = PcurveGeometry.Polyline(interval, Sample(interval, 65, t => PlaneUv(plane, curve.Evaluate(t))));
+            var onPlane = Project(curve, interval);
             branches.Add(reverseOutput
-                ? Branch(request, $"iso-v-{v:R}", CurveGeometry.FromBSpline(curve), interval, onSpline, onPlane)
-                : Branch(request, $"iso-v-{v:R}", CurveGeometry.FromBSpline(curve), interval, onPlane, onSpline));
+                ? Branch(original, $"iso-v-{v:R}", CurveGeometry.FromBSpline(curve), interval, onSpline, onPlane)
+                : Branch(original, $"iso-v-{v:R}", CurveGeometry.FromBSpline(curve), interval, onPlane, onSpline));
         }
         return branches.GroupBy(branch => branch.StableId, StringComparer.Ordinal).Select(group => group.First()).ToArray();
     }
@@ -221,8 +227,35 @@ public static partial class BoundedSurfaceIntersector
 
     private static SurfaceIntersectionBranch Branch(SurfaceIntersectionRequest request, string suffix, CurveGeometry curve,
         ParameterInterval interval, PcurveGeometry a, PcurveGeometry b)
-        => new($"{request.SupportA}|{request.SupportB}|{suffix}", curve, interval, a, b, true, true,
-            new(request.IntersectionTolerance, request.PcurveTolerance, 0d, 65, "exact-qualified"));
+    {
+        // Measure the actual parameter correspondence, including both endpoints.
+        // A small implicit surface residual alone would miss reversed/shifted traces.
+        static Point3D Lift(SurfaceGeometry support, SurfaceParameterPoint uv) =>
+            support.Plane?.Evaluate(uv.U, uv.V) ?? support.Cylinder?.Evaluate(uv.U, uv.V)
+            ?? support.BSplineSurfaceWithKnots!.Evaluate(uv.U, uv.V);
+
+        double residual = 0;
+        for (int i = 0; i <= 64; ++i)
+        {
+            var t = i == 64 ? interval.End : interval.Start + (interval.End - interval.Start) * i / 64;
+            var point = curve.Line3?.Evaluate(t) ?? curve.Circle3?.Evaluate(t)
+                ?? curve.Ellipse3?.Evaluate(t) ?? curve.BSpline3!.Value.Evaluate(t);
+            residual = double.Max(residual, double.Max((Lift(request.SurfaceA, a.Evaluate(t)) - point).Length,
+                (Lift(request.SurfaceB, b.Evaluate(t)) - point).Length));
+        }
+        return new($"{request.SupportA}|{request.SupportB}|{suffix}", curve, interval, a, b, true, true,
+            new(request.IntersectionTolerance, request.PcurveTolerance, residual, 65, "sampled-dual-lift"));
+    }
+
+    private static bool Clip(double origin, double slope, double min, double max, ref double lo, ref double hi)
+    {
+        if (slope == 0) return origin >= min && origin <= max;
+        var a = (min - origin) / slope;
+        var b = (max - origin) / slope;
+        lo = double.Max(lo, double.Min(a, b));
+        hi = double.Min(hi, double.Max(a, b));
+        return hi > lo;
+    }
 
     private static SurfaceIntersectionRequest Swap(SurfaceIntersectionRequest r)
         => new(r.SupportB, r.SurfaceB, r.DomainB, r.SupportA, r.SurfaceA, r.DomainA, r.IntersectionTolerance, r.PcurveTolerance, r.SeedOnA);
@@ -237,12 +270,8 @@ public static partial class BoundedSurfaceIntersector
     }
     private static double Greville(IReadOnlyList<double> knots, int degree, int index)
         => Enumerable.Range(1, degree).Average(offset => knots[index + offset]);
-    private static double DomainScale(SurfaceParameterDomain domain)
-        => double.Max(domain.UMax - domain.UMin, domain.VMax - domain.VMin);
     private static double Mid(ParameterInterval interval) => (interval.Start + interval.End) * .5d;
     private static double DistanceSquared(SurfaceParameterPoint a, SurfaceParameterPoint b)
         => ((a.U - b.U) * (a.U - b.U)) + ((a.V - b.V) * (a.V - b.V));
-    private static IReadOnlyList<SurfaceParameterPoint> Sample(ParameterInterval interval, int count, Func<double, SurfaceParameterPoint> evaluator)
-        => Enumerable.Range(0, count).Select(i => evaluator(interval.Start + ((interval.End - interval.Start) * i / (count - 1d)))).ToArray();
     private sealed record BranchSelectionContext(IReadOnlyList<SurfaceIntersectionBranch> Branches, SurfaceParameterPoint? Seed);
 }

@@ -26,8 +26,8 @@ fit is 2.577. Not used here.
   before and after. Helios's mounting plate (field, edges, grid): zero.
 - `tests/host-witness.ts`: draw counts, culling that does not change the picture, five sabotaged passes contained,
   shadows only darken, AA round trip, nothing left after disposal. Run it with `scripts/qualify-three-telos-host.mts`.
-- Telos unit tests 34 of 34. Cadmata client 102 of 102. Helios 466 pass, 3 fail: gallery parts newer than the SDK
-  build on that machine, none of them viewport code.
+- Telos unit tests 34 of 34. Cadmata client 102 of 102. Helios 469 of 469 run,
+  against an SDK built from this commit.
 
 **Not run.** `browser-witness` and `taa-witness` need generated CIR artifacts and Edge. No timing on a real GPU.
 

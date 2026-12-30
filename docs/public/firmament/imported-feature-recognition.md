@@ -385,7 +385,7 @@ Model ImportedEdge {
 
 - `SingleEdge` selects one `EDGE_CURVE` from the pinned file through `Stock.Edge`.
   Eligible selections include straight convex edges between planar faces with
-  perpendicular planar end caps, and complete circular outer rims.
+  perpendicular planar end caps, and complete circular outer rims and hole entries.
 - `Boundary` selects the whole outer loop of an `ADVANCED_FACE` through `Stock.Face`.
   It accepts a complete circular rim at a planar cap on an exterior cylinder,
   or a convex polygon cap with perpendicular planar sides and straight axial
@@ -400,12 +400,50 @@ Model ImportedEdge {
   You can apply disjoint finishes in source order while their original STEP
   selectors still resolve.
 
-Reentrant edges, oblique single-edge caps, split circular rims, concave polygon
+Reentrant edges, oblique single-edge caps, interrupted circular rims, concave polygon
 loops, and intersecting finishes are refused. Select a smaller finish when the
 diagnostic reports clearance, or select a supported edge when the endpoint or
 support geometry is outside the admitted family. `aetheris analyze stock.step --json`
 reports imported STEP entity references. Review those references whenever the
 source pin changes.
+
+### Break a circular edge or round a bore entry
+
+Use `aetheris imported-features inspect part.step --json`. Each
+`inspection.circularRims` entry gives the center in model coordinates,
+cylindrical diameter, whether this is a hole, and the current finish.
+A sharp ring has no `kind`. Match its `entity` to
+`inspection.circularRimTemplates` for a declaration to put in `Modify part`.
+The 0.5 mm example size still needs a clearance check. Give each edit a
+unique name. For example, on the STEP exported from the bearing mount,
+check the identifiers for the Ø22 bore and Ø44 hub at Z = 28 mm.
+
+```firmament
+Modify part {
+  EdgeFinish<Chamfer> LeadIn {
+    on: part.Edge("#465") target: CircularRim distance: 0.75mm
+  }
+  EdgeFinish<Fillet> HubLip {
+    on: part.Edge("#448") target: CircularRim radius: 1.5mm
+  }
+}
+```
+
+- A circular rim is one full turn between a flat face and a perpendicular
+  cylindrical wall. The arcs may be split across matching wall panels.
+  The whole circle changes, even when the selector addresses one arc.
+  The opposite end of a bore keeps its own finish.
+- Use `ReplaceFinish<Fillet> Round { on: part.Edge("#465") radius: 1mm }`
+  or `RemoveFinish Sharp { on: part.Edge("#465") }` to revise the added
+  finish in the same source. A finish already in the STEP uses
+  `part.Face("#…")`. Inspect again after a STEP round trip.
+- An equal-leg entry chamfer and a 90° countersink are geometrically
+  indistinguishable. Removing the finish leaves the cylindrical bore open.
+  Review fastener seating before changing a recess.
+- The size plus clearance must fit on the adjacent wall panel and clear
+  other trims. Short wall panels, intersecting blends, interrupted circles,
+  tapered walls and unequal chamfers can require a different edit. Use
+  a pinned single solid and review source PMI before excluding it.
 
 ## Move an outside face
 
@@ -559,8 +597,8 @@ After exporting and reopening a STEP file, inspect it again for new selectors.
   on replacement defaults to 0.1 mm. Both dimensions must exceed the import
   tolerance. The compiler rechecks the restored sharp edge and replacement
   against nearby boundaries. Reduce the requested size if it reaches a hole.
-- A rounded pocket profile uses `ResizePocket` and `cornerRadius`. Circular
-  edge breaks, partial chains, unequal setbacks, variable blends, freeform
+- A rounded pocket profile uses `ResizePocket` and `cornerRadius`. Partial
+  chains, unequal setbacks, variable blends, freeform
   corners and interrupted rails are outside this edit. Inspection is a
   proposal. Only a successful build verifies the result and its STEP reimport.
 - For a part with source PMI, review the requirements and explicitly exclude

@@ -308,21 +308,23 @@ public static partial class FirmamentV2Parser
         var remove = d.Type.Name.Text == "RemoveFinish";
         var kind = d.Type.Arguments is [{ Name: null, Default: null } arg] ? FirmamentSyntaxValues.Reference(arg.Value) : null;
         if (d.Modifiers.Count != 0 || d.Name is null || (remove ? d.Type.Arguments.Count != 0 : kind is not ("Fillet" or "Chamfer")) ||
-            fields.Take("On") is not CallSyntax { Target: MemberSyntax { Target: ReferenceSyntax owner, Member.Text: "Face" or "face" },
+            fields.Take("On") is not CallSyntax { Target: MemberSyntax { Target: ReferenceSyntax owner, Member.Text: "Face" or "face" or "Edge" or "edge" } member,
                 Arguments: [{ Name: null, Default: null } selector] } || owner.Name.Text != solid.Name ||
-            StringValue(selector.Value) is not { } face || !solid.InlineStep!.TopologyMap.TryResolveFaceEntity(face, out _) ||
-            !int.TryParse(face.TrimStart('#'), out var entity) || solid.InlineStep.SourceHashPin is null)
+            StringValue(selector.Value) is not { } face || (member.Member.Text is "Face" or "face" && !solid.InlineStep!.TopologyMap.TryResolveFaceEntity(face, out _)) ||
+            face.Length < 2 || face[0] != '#' || !int.TryParse(face.AsSpan(1), System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var entity) || entity <= 0 || solid.InlineStep!.SourceHashPin is null)
         {
-            diagnostics.Add("firmament-imported-finish: Pin the STEP and select a finish face for RemoveFinish, ReplaceFinish<Fillet> or ReplaceFinish<Chamfer>.");
+            diagnostics.Add("firmament-imported-finish: Pin the STEP and select the original finish face or the edge used to add a circular rim.");
             return null;
         }
-        if (remove) return new(d.Name.Text, entity, null, 0, 0, d.Span);
+        var edge = member.Member.Text is "Edge" or "edge";
+        if (remove) return new(d.Name.Text, entity, null, 0, 0, d.Span, edge);
         var field = kind == "Fillet" ? "Radius" : "Distance";
         var size = fields.Number(field, "mm", 0);
         var clearance = fields.Number("Clearance", "mm", .1);
         if (!double.IsFinite(size) || size <= 0 || !double.IsFinite(clearance) || clearance <= 0)
             diagnostics.Add($"firmament-imported-finish: Specify positive {field} and clearance in millimetres.");
-        return new(d.Name.Text, entity, kind, size, clearance, d.Span);
+        return new(d.Name.Text, entity, kind, size, clearance, d.Span, edge);
     }
 
     private static ImportedPrismEdit? BindImportedPrism(FirmamentSyntaxFields fields, List<string> diagnostics, FirmamentV2SolidBinding solid)
@@ -435,14 +437,14 @@ public static partial class FirmamentV2Parser
         }
 
         var memberName = target == "Boundary" ? "Face" : "Edge";
-        if (target is not ("SingleEdge" or "Boundary")
+        if (target is not ("SingleEdge" or "CircularRim" or "Boundary")
             || selection is not CallSyntax { Target: MemberSyntax { Target: ReferenceSyntax owner } member, Arguments.Count: 1 } call
             || owner.Name.Text != solid || !string.Equals(member.Member.Text, memberName, StringComparison.OrdinalIgnoreCase)
             || call.Arguments[0].Name is not null || StringValue(call.Arguments[0].Value) is not { } entity
             || entity.Length < 2 || entity[0] != '#' || !int.TryParse(entity.AsSpan(1),
                 System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var number) || number <= 0)
         {
-            diagnostics.Add("firmament-imported-finish-selector: Use on: Body.Edge(\"#123\") with target: SingleEdge, or Body.Face(\"#456\") with target: Boundary.");
+            diagnostics.Add("firmament-imported-finish-selector: Use on: Body.Edge(\"#123\") with target: SingleEdge or CircularRim, or Body.Face(\"#456\") with target: Boundary.");
             return null;
         }
         return new(name.Text, "", target, kind!, size, fields.Declaration.Span)

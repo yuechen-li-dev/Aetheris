@@ -246,7 +246,7 @@ public sealed record FirmamentV2ModifyBlock(
     internal IReadOnlyList<ImportedDrill> ImportedDrills { get; init; } = [];
     public FirmamentV2ModifyBlock(string TargetSolid, IReadOnlyList<FirmamentV2RegionDecl> Regions) : this(TargetSolid, Regions, []) { }
 }
-internal sealed record ImportedFinishEdit(string Name, int Entity, string? Kind, double Size, double Clearance, FirmamentV2SourceSpan Span);
+internal sealed record ImportedFinishEdit(string Name, int Entity, string? Kind, double Size, double Clearance, FirmamentV2SourceSpan Span, bool EdgeSelector = false, bool Add = false);
 internal sealed record ImportedPrismEdit(string Name, string Entry, bool Boss, double? Size, double? X, double? Y,
     double? Width, double? Length, double? Radius, double? Diameter, double Clearance, FirmamentV2SourceSpan Span)
 {

@@ -130,9 +130,11 @@ internal static partial class BrepImportedEdgeFinish
     }
 
     internal static (BrepBody Body, FaceId[] Removed) Revise(BrepBody body, int entity, string? kind,
-        double size, double clearance, double tolerance)
+        double size, double clearance, double tolerance, bool edgeSelector = false, bool add = false)
     {
+        body = OrientCircularBands(body, tolerance);
         BrepLocalEditValidation.RequireQualified(body, tolerance);
+        if (EditRing(body, entity, edgeSelector, add, kind, size, clearance, tolerance) is { } ring) return ring;
         var group = Groups(body, tolerance).SingleOrDefault(g => g.Strips.Any(s => s.Entity == entity))
             ?? throw new ArgumentException("Pick an isolated straight fillet or equal-leg chamfer, or a strip on a complete uniform outer rim. Use the original STEP face number.");
         var t = body.Topology;

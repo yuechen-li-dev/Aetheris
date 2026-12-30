@@ -52,7 +52,7 @@ public static partial class FirmamentBuildAndExport
                 if (!names.Add(finish.Name)) return Fail("Choose a unique finish edit name.");
                 try
                 {
-                    var revised = BrepImportedEdgeFinish.Revise(body, finish.Entity, finish.Kind, finish.Size, finish.Clearance, tolerance);
+                    var revised = BrepImportedEdgeFinish.Revise(body, finish.Entity, finish.Kind, finish.Size, finish.Clearance, tolerance, finish.EdgeSelector, finish.Add);
                     foreach (var face in revised.Removed)
                         if (faces.Remove(face)) edited.Add(face);
                     body = revised.Body;
@@ -222,7 +222,7 @@ public static partial class FirmamentBuildAndExport
             RuntimeBody = body, RuntimeBodySourceName = solid.Name, RuntimeAdmissionDocument = bound, DocumentName = document.ModelName,
             RuntimeStepPmi = pmi, GeneratedSemanticPmi = [.. generated, .. recessSizes], RetainedPmi = carried.Value.Items,
             MaterializedFeatures = [.. FirmamentFeatureAccounting.Receipts(solid.Name, "Hole", generated.Select(g => g.Name!).ToArray()),
-                .. finishEdits.SelectMany(e => FirmamentFeatureAccounting.Receipts(solid.Name, e.Kind is null ? "RemoveFinish" : "ReplaceFinish", [e.Name])),
+                .. finishEdits.SelectMany(e => FirmamentFeatureAccounting.Receipts(solid.Name, e.Add ? "EdgeFinish" : e.Kind is null ? "RemoveFinish" : "ReplaceFinish", [e.Name])),
                 .. profiles.SelectMany(p => FirmamentFeatureAccounting.Receipts(solid.Name, p.Operation, [p.Name])),
                 .. FirmamentFeatureAccounting.Receipts(solid.Name, "OffsetFace", offsets.Select(o => o.Name).ToArray())]
         }, [.. step.Diagnostics, .. SourcePmiWarnings(carried.Value, solid.Name, solid.SourceSpan)]);

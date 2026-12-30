@@ -66,6 +66,8 @@ internal static class ImportedFeaturesCommand
                         stdout.WriteLine(FormattableString.Invariant($"Boundary (mm): declared {declared}, max endpoint gap {boundary.MaximumEndpointGapMillimetres:G6}, import trim lift {boundary.MaximumLiftDeviationMillimetres:G6} ({boundary.UniformSamplesPerCoedge} uniform samples per coedge), requested {inspection.Discovery.ImportToleranceMillimetres:G6}, unmeasured edges {boundary.UnmeasuredEdges}."));
                     }
                     foreach (var reason in inspection.Discovery.Diagnostics) stdout.WriteLine(reason);
+                    foreach (var r in inspection.CircularRims)
+                        stdout.WriteLine(FormattableString.Invariant($"{r.Kind ?? "Sharp"} {(r.Hole ? "hole entry" : "outer ring")} D{r.Diameter:G9} mm at ({r.X:G9}, {r.Y:G9}, {r.Z:G9}), part.{(r.EdgeSelector ? "Edge" : "Face")}(\"#{r.Entity}\")"));
                     foreach (var finish in inspection.Finishes)
                         stdout.WriteLine(FormattableString.Invariant($"{finish.Kind} {(finish.Rim ? "rim" : "edge")} {finish.Size:G9} mm ({finish.Faces.Length} faces): part.Face(\"#{finish.Entity}\")"));
                     foreach (var c in inspection.Discovery.Candidates)

@@ -250,4 +250,80 @@ public sealed class ImportedPrismTests
             Assert.Contains(reason,string.Join(" ",result.Diagnostics.Select(d=>d.Message)));
         }
     }
+
+    [Theory]
+    [InlineData("Learn/03-machined-block.firmament", 6, 18)]
+    [InlineData("PMI/showcase-bearing-mount.firmament", 22, 28)]
+    public void EntryTemplatesRoundTripAndKeepTheOppositeEndSharp(string file, int diameter, int z)
+    {
+        var (text,pin,_) = Fixture(file);
+        var inspection = FirmamentImportedFeatures.Inspect(text).Value;
+        var entry = Assert.Single(inspection.CircularRims, r => r.Hole && r.Diameter == diameter && r.Z == z);
+        var add = inspection.CircularRimTemplates.Single(t => t.Entity == entry.Entity);
+        Assert.Null(add.Remove);
+        Assert.False(Revise(text,pin,add.Fillet.Replace("0.5mm","15mm")).IsSuccess);
+        Assert.False(Revise(text,pin,add.Fillet + "\n" + add.Chamfer.Replace("Break ","Again ")).IsSuccess);
+        var round = Neutral(Revise(text,pin,add.Fillet));
+        var result = FirmamentImportedFeatures.Inspect(round.Text).Value;
+        var lip = Assert.Single(result.CircularRims, r => r.Kind == "Fillet");
+        Assert.Equal(diameter,lip.Diameter,7);
+        Assert.Equal(z,lip.Z,7);
+        Assert.Equal(.5,lip.Size,7);
+        Assert.Contains(result.CircularRims, r => r.X == entry.X && r.Y == entry.Y && r.Z == 0 && r.Kind == null);
+        var change = result.CircularRimTemplates.Single(t => t.Entity == lip.Entity);
+        var bevel = Neutral(Revise(round.Text,round.Pin,change.Chamfer));
+        var check = FirmamentImportedFeatures.Inspect(bevel.Text).Value;
+        Assert.Contains(check.CircularRims, r => r.Z == z && r.Kind == "Chamfer" && r.Diameter == diameter);
+        var removed = Neutral(Revise(round.Text,round.Pin,change.Remove!));
+        Assert.Contains(FirmamentImportedFeatures.Inspect(removed.Text).Value.CircularRims,
+            r => r.Z == z && r.Kind == null && r.Diameter == diameter);
+        var bottom = inspection.CircularRims.Single(r => r.X == entry.X && r.Y == entry.Y && r.Z == 0);
+        Neutral(Revise(text,pin,inspection.CircularRimTemplates.Single(t => t.Entity == bottom.Entity).Chamfer));
+    }
+
+    [Fact]
+    public void SuppressingAConicalSeatRestoresOnlyTheLip()
+    {
+        var (text,pin,_) = Fixture("Learn/03-machined-block.firmament");
+        var original = FirmamentImportedFeatures.Inspect(text).Value;
+        var cone = Assert.Single(original.CircularRims, r => r.Kind == "Chamfer");
+        Assert.True(cone.Hole);
+        var remove = original.CircularRimTemplates.Single(t => t.Entity == cone.Entity).Remove!;
+        var result = Neutral(Revise(text,pin,remove));
+        var rims = FirmamentImportedFeatures.Inspect(result.Text).Value.CircularRims;
+        Assert.Equal(original.CircularRims.Count,rims.Count);
+        Assert.Equal(new[] { 0d, 12d }, rims.Where(r => r.X == 26 && r.Y == -13 && r.Diameter == 6 && r.Kind == null)
+            .Select(r => r.Z).Order().ToArray());
+        var seat = Assert.Single(original.CircularRims, r => r.Z == 9 && r.X == 26);
+        var round = original.CircularRimTemplates.Single(t => t.Entity == seat.Entity).Fillet;
+        Neutral(Revise(text,pin,round));
+        Assert.False(Revise(text,pin,round.Replace("0.5mm","2.45mm")).IsSuccess);
+    }
+
+    [Fact]
+    public void SplitHubAndItsBoreAreIndependentAndMayNotMeet()
+    {
+        var (text,pin,_) = Fixture("PMI/showcase-bearing-mount.firmament");
+        var report = FirmamentImportedFeatures.Inspect(text).Value;
+        var hub = Assert.Single(report.CircularRims,r => !r.Hole);
+        Assert.Equal(4,hub.Edges.Length);
+        var bore = report.CircularRims.Single(r => r.Hole && r.Z == hub.Z);
+        var outer = report.CircularRimTemplates.Single(t => t.Entity == hub.Entity).Fillet;
+        var inner = report.CircularRimTemplates.Single(t => t.Entity == bore.Entity).Chamfer;
+        var both = Neutral(Revise(text,pin,outer + "\n" + inner));
+        var check = FirmamentImportedFeatures.Inspect(both.Text).Value;
+        var finished = Assert.Single(check.CircularRims,r => !r.Hole);
+        Assert.Equal(4,finished.Faces.Length);
+        var remove = check.CircularRimTemplates.Single(t => t.Entity == finished.Entity).Remove!;
+        var one = Neutral(Revise(both.Text,both.Pin,remove));
+        var remaining = FirmamentImportedFeatures.Inspect(one.Text).Value.CircularRims;
+        Assert.Contains(remaining,r => !r.Hole && r.Kind == null);
+        Assert.Contains(remaining,r => r.Hole && r.Kind == "Chamfer" && r.Z == hub.Z);
+        Assert.False(Revise(text,pin,outer.Replace("0.5mm","5mm") + "\n" + inner.Replace("0.5mm","6mm")).IsSuccess);
+        var changed = Neutral(Revise(text,pin,outer + "\n" + $$"""
+            ReplaceFinish<Chamfer> Resize { on: part.Edge("#{{hub.Entity}}") distance: 1mm }
+            """));
+        Assert.Contains(FirmamentImportedFeatures.Inspect(changed.Text).Value.CircularRims,
+            r => !r.Hole && r.Kind == "Chamfer" && r.Size == 1);
+    }
 }

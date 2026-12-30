@@ -15,6 +15,7 @@ using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 
 namespace Aetheris.Kernel.Firmament;
 
+public sealed record RimEditTemplates(int Entity, string Fillet, string Chamfer, string? Remove);
 public sealed record FinishEditTemplates(int Entity, string Remove, string Replace);
 
 public sealed class ImportedFeatureInspection
@@ -25,6 +26,7 @@ public sealed class ImportedFeatureInspection
         SourceHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n')))).ToLowerInvariant();
         Discovery = BrepThroughHoleRevision.Discover(body, tolerance);
+        CircularRims = FirmamentImportedFeatures.EditableRims(body, tolerance);
         Finishes = FirmamentImportedFeatures.EditableFinishes(body, tolerance);
     }
     internal string SourceText { get; }
@@ -33,6 +35,21 @@ public sealed class ImportedFeatureInspection
     public string SourceHashKind => "sha256-utf8-lf";
     public double? SourceDistanceAccuracyMillimetres => Body.ImportQualification?.SourceDistanceAccuracyMillimetres;
     public BrepBoundaryEvidence? BoundaryEvidence => Body.BoundaryEvidence;
+    public IReadOnlyList<StepCircularRim> CircularRims { get; }
+    public IEnumerable<RimEditTemplates> CircularRimTemplates => CircularRims.Select(r =>
+    {
+        var on = $"on: part.{(r.EdgeSelector ? "Edge" : "Face")}(\"#{r.Entity}\")";
+        var add = r.Kind == null;
+        var action = add ? "EdgeFinish" : "ReplaceFinish";
+        var target = add ? " target: CircularRim" : "";
+        var resize = double.Abs(r.Size - .5) < 1e-7;
+        var radius = resize && r.Kind == "Fillet" ? "0.25" : "0.5";
+        var distance = resize && r.Kind == "Chamfer" ? "0.25" : "0.5";
+        return new RimEditTemplates(r.Entity,
+            $"{action}<Fillet> Round {{ {on}{target} radius: {radius}mm }}",
+            $"{action}<Chamfer> Break {{ {on}{target} distance: {distance}mm }}",
+            add ? null : $"RemoveFinish Restore {{ {on} }}");
+    });
     public IReadOnlyList<StepFinish> Finishes { get; }
     public IEnumerable<FinishEditTemplates> FinishTemplates => Finishes.Select(f => new FinishEditTemplates(
         f.Entity,
@@ -61,6 +78,9 @@ public sealed record ImportedFeatureRemovalPlan(string Source, string Candidate,
 /// admission belongs exclusively to the existing production kernel/compiler.</summary>
 public static class FirmamentImportedFeatures
 {
+    public static StepCircularRim[] EditableRims(BrepBody body, double tolerance = .001) =>
+        BrepImportedEdgeFinish.CircularRims(body, tolerance);
+
     public static IReadOnlyList<StepFinish> EditableFinishes(BrepBody body, double tolerance = .001) =>
         BrepImportedEdgeFinish.Discover(body, tolerance);
 

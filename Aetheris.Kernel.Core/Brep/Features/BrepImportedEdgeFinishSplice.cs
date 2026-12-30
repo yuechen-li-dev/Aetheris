@@ -75,12 +75,14 @@ internal static partial class BrepImportedEdgeFinish
         private readonly Dictionary<CoedgeId, Coedge> uses = [];
         private readonly List<Face> addedFaces = [];
         private readonly Dictionary<FaceId, List<LoopId>> addedInnerLoops = [];
+        private readonly HashSet<FaceId> removed;
         private readonly int stockUseMax;
         private int vertexNumber, edgeNumber, curveNumber, useNumber, faceNumber, loopNumber, surfaceNumber;
 
-        internal Patch(BrepBody source, double tolerance, HashSet<VertexId> removedVertices)
+        internal Patch(BrepBody source, double tolerance, HashSet<VertexId> removedVertices, HashSet<FaceId>? removedFaces = null)
         {
             this.source = source;
+            removed = removedFaces ?? [];
             this.tolerance = tolerance;
             var stock = source.Topology;
             geometry = source.Geometry.Clone();
@@ -97,8 +99,8 @@ internal static partial class BrepImportedEdgeFinish
                 topology.AddVertex(vertex);
                 points.Add(vertex.Id, Point(source, vertex.Id));
             }
-            foreach (var binding in source.Bindings.FaceBindings) bindings.AddFaceBinding(binding);
-            foreach (var binding in source.Bindings.FaceBoundaryRoleBindings) bindings.AddFaceBoundaryRoleBinding(binding);
+            foreach (var binding in source.Bindings.FaceBindings.Where(item => !removed.Contains(item.FaceId))) bindings.AddFaceBinding(binding);
+            foreach (var binding in source.Bindings.FaceBoundaryRoleBindings.Where(item => !removed.Contains(item.FaceId))) bindings.AddFaceBoundaryRoleBinding(binding);
             foreach (var binding in source.Bindings.VertexLoopParameterBindings) bindings.AddVertexLoopParameterBinding(binding);
         }
 
@@ -207,13 +209,15 @@ internal static partial class BrepImportedEdgeFinish
                 if (source.Bindings.TryGetPcurveBinding(original.Id, out var binding)) bindings.AddPcurveBinding(binding);
             }
             foreach (var use in uses.Values.Where(use => use.Id.Value > stockUseMax)) topology.AddCoedge(use);
-            foreach (var loop in stock.Loops) topology.AddLoop(loops.GetValueOrDefault(loop.Id, loop));
+            foreach (var loop in stock.Loops)
+                if (!source.Bindings.TryGetFaceBoundaryRoleBinding(loop.Id, out var role) || !removed.Contains(role.FaceId))
+                    topology.AddLoop(loops.GetValueOrDefault(loop.Id, loop));
             foreach (var face in addedFaces)
                 foreach (var id in face.LoopIds) topology.AddLoop(loops[id]);
             foreach (var id in addedInnerLoops.Values.SelectMany(ids => ids)) topology.AddLoop(loops[id]);
-            foreach (var face in stock.Faces.Concat(addedFaces))
+            foreach (var face in stock.Faces.Where(f => !removed.Contains(f.Id)).Concat(addedFaces))
                 topology.AddFace(addedInnerLoops.TryGetValue(face.Id, out var added) ? face with { LoopIds = [.. face.LoopIds, .. added] } : face);
-            foreach (var shell in stock.Shells) topology.AddShell(shell with { FaceIds = [.. shell.FaceIds, .. addedFaces.Select(face => face.Id)] });
+            foreach (var shell in stock.Shells) topology.AddShell(shell with { FaceIds = [.. shell.FaceIds.Where(id => !removed.Contains(id)), .. addedFaces.Select(face => face.Id)] });
             foreach (var body in stock.Bodies) topology.AddBody(body);
             return new(topology, geometry, bindings, points, shellRepresentation: source.ShellRepresentation);
         }

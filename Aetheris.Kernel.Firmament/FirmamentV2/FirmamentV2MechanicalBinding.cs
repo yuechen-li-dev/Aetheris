@@ -287,7 +287,14 @@ public static partial class FirmamentV2Parser
                         var finish = solid.InlineStep is not null
                             ? BindImportedFinish(fields, diagnostics, solid.Name)
                             : BindMechanicalFinish(fields, diagnostics);
-                        if (finish is not null) finishes.Add(finish);
+                        if (finish is { Target: "CircularRim", ImportedTarget: { } target })
+                        {
+                            if (solid.InlineStep?.SourceHashPin is null)
+                                diagnostics.Add("firmament-imported-finish: Pin the STEP before editing a circular rim.");
+                            else finishEdits.Add(new(finish.Name, target.StepEntity, finish.Kind, finish.Distance,
+                                target.Clearance, finish.SourceSpan, EdgeSelector: true, Add: true));
+                        }
+                        else if (finish is not null) finishes.Add(finish);
                         break;
                     case "Perforation":
                         if (BindMechanicalPerforation(fields, diagnostics) is { } perforation) perforations.Add(perforation);

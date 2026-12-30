@@ -201,7 +201,13 @@ export interface StepPrism {
 export interface StepFinish {
   readonly entity: number; readonly faces: readonly number[]; readonly kind: 'Fillet' | 'Chamfer'; readonly size: number; readonly rim: boolean;
 }
+export interface StepCircularRim {
+  readonly entity: number; readonly edgeSelector: boolean; readonly edges: readonly number[]; readonly faces: readonly number[];
+  readonly hole: boolean; readonly x: number; readonly y: number; readonly z: number; readonly diameter: number;
+  readonly kind?: StepFinish['kind'] | null; readonly size: number;
+}
 export interface StepAsset {
+  readonly circularRims?: readonly StepCircularRim[];
   readonly finishes?: readonly StepFinish[];
   readonly sections?: readonly StepPrism[];
   readonly offsets?: readonly StepOffsetChoice[];

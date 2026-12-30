@@ -58,6 +58,7 @@ public readonly record struct FaceGeometryBinding
     public int? SourceStepEntityId { get; init; }
     // A generated replacement belongs to a finish group, not to an original STEP face.
     internal int? FinishGroupSeed { get; init; }
+    internal bool FinishSeedIsEdge { get; init; }
 }
 
 public readonly record struct SurfaceParameterPoint(double U, double V);
@@ -286,8 +287,8 @@ public sealed class BrepBindingModel
 
     public void AddFaceBinding(FaceGeometryBinding binding) => _faceBindings.Add(binding.FaceId, binding);
     public void AddPcurveBinding(CoedgePcurveBinding binding) => _pcurveBindings.Add(binding.CoedgeId, binding);
-    internal void SetFinishGroupSeed(FaceId id, int entity)
-        => _faceBindings[id] = _faceBindings[id] with { FinishGroupSeed = entity };
+    internal void SetFinishGroupSeed(FaceId id, int entity, bool edge = false)
+        => _faceBindings[id] = _faceBindings[id] with { FinishGroupSeed = entity, FinishSeedIsEdge = edge };
     internal void SetPcurveQualification(CoedgeId id, PcurveQualification qualification)
         => _pcurveBindings[id] = _pcurveBindings[id] with { Qualification = qualification };
     public bool RemovePcurveBinding(CoedgeId coedgeId) => _pcurveBindings.Remove(coedgeId);

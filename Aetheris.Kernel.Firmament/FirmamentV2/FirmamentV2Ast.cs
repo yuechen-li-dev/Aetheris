@@ -246,7 +246,12 @@ public sealed record FirmamentV2ModifyBlock(
     public FirmamentV2ModifyBlock(string TargetSolid, IReadOnlyList<FirmamentV2RegionDecl> Regions) : this(TargetSolid, Regions, []) { }
 }
 internal sealed record ImportedPrismEdit(string Name, string Entry, bool Boss, double? Size, double? X, double? Y,
-    double? Width, double? Length, double? Radius, double? Diameter, double Clearance, FirmamentV2SourceSpan Span);
+    double? Width, double? Length, double? Radius, double? Diameter, double Clearance, FirmamentV2SourceSpan Span)
+{
+    internal bool Remove { get; init; }
+    internal bool? KeepBores { get; init; }
+    internal string Operation => (Remove ? "Remove" : "Resize") + (Boss ? "Boss" : "Pocket");
+}
 internal sealed record ImportedFaceOffset(string Name, string Entry, double Value, bool FinalSize, double Clearance, FirmamentV2SourceSpan Span);
 internal sealed record ImportedDrill(string Name, string Entry, Point3D Center, double Diameter, double Clearance, FirmamentV2SourceSpan Span, Aetheris.Kernel.Core.Brep.Features.BoreProfile Profile);
 public sealed record FirmamentV2EdgeFinishDecl(

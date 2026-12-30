@@ -498,3 +498,30 @@ that remove a rail, rotate a slot, join cuts or open a side are unsupported.
 Source annotations can become incorrect. For a geometry-only revision
 explicitly set `geometryOnly: true` on the pinned import, keep the original
 STEP and review each requirement separately.
+
+### Remove a pocket or boss
+
+Use the same original face selectors as for resizing. These examples fill
+the pocket in the Machined block and lower its pad flush with the plate.
+
+```firmament
+Modify part {
+  RemovePocket Restore { on: part.Face("#119") }
+  RemoveBoss Flatten { on: part.Face("#290") bores: Keep }
+}
+```
+
+Use the entity numbers from your own pinned STEP. The kernel resolves each
+feature on the solid produced by the preceding edits. For example, moving
+a pad and then removing it with `bores: Keep` leaves the bore at the new
+location. The through hole runs from the surrounding face to the original
+underside at the current diameter. `bores: Fill` closes both openings.
+The choice applies to every bore on that boss and is required when bores
+are present. Omit `bores` on a solid boss or a pocket.
+
+Removal requires the complete isolated rim of a recognized vertical
+feature. A pocket must have an uninterrupted floor. Only straight through
+bores are supported on a boss. Remove the boss before adding new holes on
+that face. To refer to the rebuilt bore in another hole edit, export and
+reimport the revised STEP. The original bore wall selectors expire with
+the removed feature. Review and explicitly exclude source PMI as above.

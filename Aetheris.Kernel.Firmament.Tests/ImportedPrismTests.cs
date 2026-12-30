@@ -14,6 +14,12 @@ public sealed class ImportedPrismTests
         while (dir != null && !File.Exists(Path.Combine(dir.FullName,"Aetheris.slnx"))) dir = dir.Parent;
         var path = Path.Combine(dir!.FullName,"fixtures","Canonical",file);
         var result = FirmamentBuildAndExport.CompileSource(File.ReadAllText(path),Path.GetDirectoryName(path));
+        return Neutral(result);
+    }
+
+    static (string Text, string Pin, IReadOnlyList<StepPrism> Sections) Neutral(
+        Core.Results.KernelResult<FirmamentStepExportResult> result)
+    {
         Assert.True(result.IsSuccess,string.Join(" | ", result.Diagnostics.Select(d=>d.Message)));
         var text = result.Value.StepText.Replace("\r\n","\n");
         var pin = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
@@ -65,6 +71,103 @@ public sealed class ImportedPrismTests
         Assert.Equal(3,lower.Profile.Radius,7);
         Assert.Equal(15,lower.Profile.Width,7);
         if (circular) Assert.False(Revise(text,pin,edits,false).IsSuccess);
+    }
+
+    [Theory]
+    [InlineData("Learn/03-machined-block.firmament",6,12)]
+    [InlineData("PMI/showcase-bearing-mount.firmament",22,14)]
+    public void RemoveUsesCurrentProfileAndRequiresExplicitBoreDisposition(string file, double diameter, double thickness)
+    {
+        var (text,pin,sections) = Fixture(file);
+        var boss = Assert.Single(sections, p=>p.Boss);
+        var pocket = sections.Where(p=>!p.Boss).MinBy(p=>p.Profile.X)!;
+        var restore = $$"""RemovePocket Restore { on: part.Face("#{{pocket.Entity}}") }""";
+        var select = $$"""part.Face("#{{boss.Entity}}")""";
+        string Flatten(string options) => $$"""RemoveBoss Flatten { on: {{select}} {{options}} }""";
+        var missing = Revise(text,pin,Flatten(""));
+        Assert.False(missing.IsSuccess);
+        Assert.Contains("bores: Keep",string.Join(" ",missing.Diagnostics.Select(d=>d.Message)));
+        Assert.False(Revise(text,pin,Flatten("bores: Maybe")).IsSuccess);
+        Assert.False(Revise(text,pin,Flatten("bores: Fill height: 3mm")).IsSuccess);
+        Assert.False(Revise(text,pin,restore + "\n" + restore.Replace("Restore","Again")).IsSuccess);
+        Assert.False(Revise(text,pin,restore.Replace("RemovePocket","RemoveBoss")).IsSuccess);
+        if (diameter == 22) Assert.False(Revise(text,pin,Flatten("bores: Keep"),false).IsSuccess);
+
+        foreach (var choice in new[] { "Keep", "Fill" })
+        {
+            var edits = $$"""
+                {{restore}}
+                ResizeBoss Move { on: {{select}} height: 11mm centerY: 2mm }
+                {{Flatten("bores: " + choice)}}
+                """;
+            var result = Revise(text,pin,edits);
+            Assert.True(result.IsSuccess,string.Join(" | ",result.Diagnostics.Select(d=>d.Message)));
+            var body = Step242Importer.ImportBody(result.Value.StepText).Value;
+            var remaining = FirmamentImportedFeatures.EditableSections(body);
+            Assert.Equal(sections.Count - 2, remaining.Count);
+            Assert.All(remaining,p=>Assert.Equal(sections.Single(s=>!s.Boss && s != pocket).Profile,p.Profile));
+            var proof = BrepThroughHoleRevision.Discover(body);
+            Assert.True(proof.Qualified);
+            // The straight shafts below the unrelated counterbores also qualify.
+            var holes = proof.Candidates.Where(h => h.Recognized && h.Depth is { } depth && Math.Abs(depth - thickness) < 1e-7).ToArray();
+            Assert.Equal(diameter == 22 ? 4 : 1, proof.Candidates.Count(h => h.Recognized && h.Depth < thickness - 1e-7));
+            if (choice == "Fill") Assert.Empty(holes);
+            else
+            {
+                var kept = Assert.Single(holes);
+                Assert.Equal(diameter,kept.Diameter,7);
+                Assert.Equal(thickness,kept.Depth!.Value,7);
+                Assert.Equal(boss.Profile.X,kept.Center!.Value.X,7);
+                Assert.Equal(2,kept.Center.Value.Y,7);
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void SolidBlindAndTwinBoreBosses(int count)
+    {
+        var cuts = count switch
+        {
+            0 => "",
+            1 => "Hole<Shaft> recess { on: +Z; center: [0mm, 0mm]; diameter: 4mm; end: Blind(2mm) }",
+            _ => """
+                 Hole<Shaft> left { on: +Z; center: [-5mm, 0mm]; diameter: 4mm; end: ThroughAll }
+                 Hole<Shaft> right { on: +Z; center: [5mm, 0mm]; diameter: 4mm; end: ThroughAll }
+                 """
+        };
+        var (text,pin,sections) = Neutral(FirmamentBuildAndExport.CompileSource($$"""
+            Model PadTest {
+              units: mm
+              Profile stockOutline = Rect2 { center: [0mm, 0mm]; size: [60mm, 30mm] }
+              Profile bossOutline = Rect2 { center: [0mm, 0mm]; size: [22mm, 14mm] }
+              Compose body {
+                Base stock { profile: stockOutline; from: 0mm; to: 10mm; role: Stock }
+                Boss pad { on: Top; profile: bossOutline; height: 5mm }
+                {{cuts}}
+              }
+            }
+            """,""));
+        var boss = Assert.Single(sections, s => s.Boss);
+        foreach (var option in count == 0 ? new[] { "" } : new[] { "bores: Keep", "bores: Fill" })
+        {
+            var edit = $$"""RemoveBoss Flatten { on: part.Face("#{{boss.Entity}}") {{option}} }""";
+            var result = Revise(text,pin,edit);
+            if (count == 1)
+            {
+                Assert.False(result.IsSuccess);
+                Assert.Contains("blind hole", string.Join(" ", result.Diagnostics.Select(d => d.Message)));
+                continue;
+            }
+            Assert.True(result.IsSuccess,string.Join(" | ", result.Diagnostics.Select(d=>d.Message)));
+            var reopened = Step242Importer.ImportBody(result.Value.StepText).Value;
+            Assert.Empty(FirmamentImportedFeatures.EditableSections(reopened));
+            var holes = BrepThroughHoleRevision.Discover(reopened).Candidates.Where(c => c.Recognized);
+            Assert.Equal(option == "bores: Keep" ? new[] { -5d, 5d } : Array.Empty<double>(),
+                holes.Select(c => c.Center!.Value.X).Order().ToArray());
+        }
     }
 
     [Fact]

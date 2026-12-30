@@ -305,7 +305,7 @@ public static partial class FirmamentV2Parser
     private static ImportedPrismEdit? BindImportedPrism(FirmamentSyntaxFields fields, List<string> diagnostics, FirmamentV2SolidBinding solid)
     {
         var d = fields.Declaration;
-        var boss = d.Type.Name.Text == "ResizeBoss";
+        var boss = d.Type.Name.Text is "ResizeBoss" or "RemoveBoss";
         if (d.Modifiers.Count != 0 || d.Name is null || d.Type.Arguments.Count != 0 ||
             fields.Take("On") is not CallSyntax { Target: MemberSyntax { Target: ReferenceSyntax owner, Member.Text: "Face" or "face" },
                 Arguments: [{ Name: null, Default: null } selector] } || owner.Name.Text != solid.Name ||
@@ -314,6 +314,14 @@ public static partial class FirmamentV2Parser
         {
             diagnostics.Add("firmament-imported-profile: Pin the STEP and select the pocket floor or boss top by its original face.");
             return null;
+        }
+        if (d.Type.Name.Text is "RemovePocket" or "RemoveBoss")
+        {
+            var bores = boss ? fields.Reference("Bores") : null;
+            if (bores is not (null or "Keep" or "Fill"))
+                diagnostics.Add("firmament-imported-profile: Choose bores: Keep or bores: Fill.");
+            return new(d.Name.Text, entity, boss, null, null, null, null, null, null, null, .1, d.Span)
+                { Remove = true, KeepBores = bores is null ? null : bores == "Keep" };
         }
         double? Length(string field)
         {

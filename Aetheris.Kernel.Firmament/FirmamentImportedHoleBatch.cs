@@ -34,9 +34,9 @@ public static partial class FirmamentBuildAndExport
 
         var offsets = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedOffsets).ToArray();
         var profiles = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedPrisms).ToArray();
-        bool resize = offsets.Length + profiles.Length > 0;
-        if (resize && (document.Pmi is { Count: > 0 } || document.PmiBlock?.Records.Count > 0))
-            return Fail("Resize before adding annotations. Existing dimensions or datum references need review.");
+        bool editsSupportFaces = offsets.Length + profiles.Length > 0;
+        if (editsSupportFaces && (document.Pmi is { Count: > 0 } || document.PmiBlock?.Records.Count > 0))
+            return Fail("Edit profiles and faces before adding annotations. Existing dimensions or datum references need review.");
         var operations = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedDrills).Select(d => (d.Span.Start, Edit: (object)d))
             .Concat(profiles.Select(o => (o.Span.Start, (object)o)))
             .Concat(offsets.Select(o => (o.Span.Start, (object)o)))
@@ -49,18 +49,31 @@ public static partial class FirmamentBuildAndExport
                 if (!names.Add(edit.Name) || Original(edit.Entry) is not { } origin || !faces.TryGetValue(origin, out var profileCap) ||
                     Cnc.StepPlateRecovery.EditableSections(body).SingleOrDefault(p=>p.Cap == profileCap.Value && p.Boss == edit.Boss) is not { } feature)
                     return Fail("Select a distinct pocket floor or boss top with a complete vertical rim and use a unique edit name.");
-                var shape = feature.Profile;
-                if (shape.Kind == "Circle" ? edit.Width != null || edit.Length != null || edit.Radius != null
-                    : edit.Diameter != null || edit.Radius != null && shape.Kind != "RoundedRect")
-                    return Fail("Edit diameter for a circular boss, width and length for a rectangle or slot, and cornerRadius only for a rounded rectangle.");
-                var width = edit.Diameter ?? edit.Width ?? shape.Width;
-                var length = edit.Diameter ?? edit.Length ?? shape.Length;
-                var desired = shape with { Width=width, Length=length, X=edit.X ?? shape.X, Y=edit.Y ?? shape.Y,
-                    Radius = shape.Kind is "Circle" or "Slot" ? Math.Min(width,length)/2 : edit.Radius ?? shape.Radius };
-                var size = edit.Size ?? feature.Size;
-                if (desired == shape && size == feature.Size) return Fail("Change a dimension or the feature center first.");
                 try
                 {
+                    if (edit.Remove)
+                    {
+                        var removal = BrepThroughHoleRevision.RemovePrism(body, feature, edit.KeepBores, tolerance);
+                        if (generated.Any(h => h.GeometricFaceIds.Any(id => removal.Removed.Contains(new(id)))))
+                            return Fail("Remove the boss before drilling or revising its bore. An earlier hole edit depends on these faces.");
+                        foreach (var id in faces.Where(pair => removal.Removed.Contains(pair.Value)).Select(pair => pair.Key).ToArray())
+                        {
+                            edited.Add(id);
+                            faces.Remove(id);
+                        }
+                        body = removal.Body;
+                        continue;
+                    }
+                    var shape = feature.Profile;
+                    if (shape.Kind == "Circle" ? edit.Width != null || edit.Length != null || edit.Radius != null
+                        : edit.Diameter != null || edit.Radius != null && shape.Kind != "RoundedRect")
+                        return Fail("Edit diameter for a circular boss, width and length for a rectangle or slot, and cornerRadius only for a rounded rectangle.");
+                    var width = edit.Diameter ?? edit.Width ?? shape.Width;
+                    var length = edit.Diameter ?? edit.Length ?? shape.Length;
+                    var desired = shape with { Width=width, Length=length, X=edit.X ?? shape.X, Y=edit.Y ?? shape.Y,
+                        Radius = shape.Kind is "Circle" or "Slot" ? Math.Min(width,length)/2 : edit.Radius ?? shape.Radius };
+                    var size = edit.Size ?? feature.Size;
+                    if (desired == shape && size == feature.Size) return Fail("Change a dimension or the feature center first.");
                     var revised = BrepThroughHoleRevision.RevisePrism(body, feature, desired, size, edit.Clearance, tolerance);
                     body = revised.Body;
                     for (int i = 0; i < generated.Count; i++)
@@ -115,7 +128,7 @@ public static partial class FirmamentBuildAndExport
             var region = document.RecognizedRegions!.Single(r => r.BodyName == solid.Name && r.RegionName == name);
             var ids = region.FaceRefs.Select(Original).OfType<FaceId>().ToArray();
             if (ids.Length == 0 || ids.Length != region.FaceRefs.Count || !names.Add(move?.ReplacementFeatureName ?? name)
-                || ids.Any(id => !edited.Add(id)))
+                || ids.Any(id => !faces.ContainsKey(id) || !edited.Add(id)))
                 return Fail("Select each original hole only once.");
             if (region.Kind == "Bore" && remove is not null)
             {
@@ -159,8 +172,8 @@ public static partial class FirmamentBuildAndExport
 
         var carried = CarrySourcePmi(document, imported, original, body, faces, edited, solid.SourceSpan);
         if (!carried.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(carried.Diagnostics);
-        if (resize && carried.Value.Items.Count > 0)
-            return Fail("The input has semantic annotations. Review and explicitly exclude the source PMI before resizing, then reapply the requirements.");
+        if (editsSupportFaces && carried.Value.Items.Count > 0)
+            return Fail("The input has semantic annotations. Review and explicitly exclude the source PMI before editing the profile or face, then reapply the requirements.");
         if (carried.Value.Transfer?.Consequences.Any(c => c.Kind == "DIMENSIONAL_SIZE") == true)
             return Fail("A source size governs an edited hole. Keep this edit in a separate revision to verify its size.");
         var map = imported.TopologyMap.FaceEntityToFaceId.Keys.Where(k => Original(k) is { } id && faces.ContainsKey(id))
@@ -192,7 +205,7 @@ public static partial class FirmamentBuildAndExport
             RuntimeBody = body, RuntimeBodySourceName = solid.Name, RuntimeAdmissionDocument = bound, DocumentName = document.ModelName,
             RuntimeStepPmi = pmi, GeneratedSemanticPmi = [.. generated, .. recessSizes], RetainedPmi = carried.Value.Items,
             MaterializedFeatures = [.. FirmamentFeatureAccounting.Receipts(solid.Name, "Hole", generated.Select(g => g.Name!).ToArray()),
-                .. profiles.SelectMany(p => FirmamentFeatureAccounting.Receipts(solid.Name, p.Boss ? "ResizeBoss" : "ResizePocket", [p.Name])),
+                .. profiles.SelectMany(p => FirmamentFeatureAccounting.Receipts(solid.Name, p.Operation, [p.Name])),
                 .. FirmamentFeatureAccounting.Receipts(solid.Name, "OffsetFace", offsets.Select(o => o.Name).ToArray())]
         }, [.. step.Diagnostics, .. SourcePmiWarnings(carried.Value, solid.Name, solid.SourceSpan)]);
     }

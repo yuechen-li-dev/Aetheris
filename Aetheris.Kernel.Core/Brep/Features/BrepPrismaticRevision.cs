@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep.Surgery;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
@@ -12,6 +13,75 @@ public sealed record StepPrism(int Entity, int Cap, int[] Walls, int Deck, bool 
 
 public static partial class BrepThroughHoleRevision
 {
+    private static IEnumerable<Region> PrismBores(BrepBody body, StepPrism feature)
+    {
+        var cap = new FaceId(feature.Cap);
+        var z = feature.Level + feature.Size;
+        var incidence = Incidence(body);
+        var capFace = body.Topology.GetFace(cap);
+        foreach (var loop in capFace.LoopIds.Where(l => body.Bindings.GetFaceBoundaryRoleBinding(l).Role == FaceBoundaryRole.Inner))
+        {
+            var e = body.Topology.GetCoedge(body.Topology.GetLoop(loop).CoedgeIds.First()).EdgeId;
+            const string message = "This boss needs straight through bores to the underside. " +
+                "Remove any blind hole, recess or nested feature first, or choose a different boss.";
+            Region region;
+            try { region = Recognize(body, incidence[e].Single(id => id != cap), incidence, allowAxialBands: true); }
+            catch (Exception ex) when (IsRecognitionFailure(ex)) { throw new ArgumentException(message, ex); }
+            if (!feature.Boss || region.Axis != 2 || double.Abs(region.Low - feature.Bottom) > Tol ||
+                double.Abs(region.High - z) > Tol)
+                throw new ArgumentException(message);
+            yield return region;
+        }
+    }
+
+    // Suppress the entire closed extrusion and its openings in one rewrite.
+    // Never collapse the walls to zero height. A retained bore is rebuilt on
+    // the deck and its original exit, independent of axial STEP patch splits.
+    internal static (BrepBody Body, HashSet<FaceId> Removed) RemovePrism(
+        BrepBody body, StepPrism feature, bool? keepBores, double tolerance)
+    {
+        RequireQualified(body, tolerance);
+        if (feature.Bores > 0 && keepBores is null)
+            throw new ArgumentException("Choose bores: Keep to keep the through hole or bores: Fill to close it.");
+        if (feature.Bores == 0 && keepBores.HasValue)
+            throw new ArgumentException("This feature has no bore. Omit the bores setting.");
+        var cap = new FaceId(feature.Cap);
+        var deck = new FaceId(feature.Deck);
+        var removed = feature.Walls.Select(i => new FaceId(i)).ToHashSet();
+        var wallEdges = removed.SelectMany(id => Edges(body, body.Topology.GetFace(id))).ToHashSet();
+        var rim = body.Topology.GetFace(deck).LoopIds.Where(l =>
+            body.Bindings.GetFaceBoundaryRoleBinding(l).Role == FaceBoundaryRole.Inner &&
+            body.GetCoedgeIds(l).Select(body.GetCoedgeEdgeId).Any(wallEdges.Contains)).ToArray();
+        if (rim.Length != 1 || !body.GetCoedgeIds(rim[0]).Select(body.GetCoedgeEdgeId).All(wallEdges.Contains))
+            throw new ArgumentException("Select a feature with one complete, isolated rim on the supporting face.");
+
+        removed.Add(cap);
+        var loops = rim.ToHashSet();
+        var bores = PrismBores(body, feature).ToArray();
+        foreach (var bore in bores)
+        {
+            removed.UnionWith(bore.Walls);
+            loops.Add(bore.Openings.Single(o => o.Face.Id != cap).Loop.Id);
+        }
+        var output = BrepLocalBoundaryRewrite.Apply(body, removed, loops);
+        BrepLocalEditValidation.RequireQualified(output, tolerance, body);
+        if (keepBores == true)
+        {
+            foreach (var bore in bores)
+            {
+                var c = bore.Cylinder;
+                var exit = bore.Openings.Single(o => o.Face.Id != cap).Face.Id;
+                var cut = TryInsert(output, deck, exit, new(c.Origin.X, c.Origin.Y, feature.Level),
+                    2 * c.Radius, tolerance, double.Max(.1, 2 * tolerance));
+                if (!cut.IsSuccess)
+                    throw new ArgumentException("Cannot keep this bore. " + cut.Diagnostics[0].Message +
+                        " Review nearby features or choose Fill to close the bore.");
+                output = cut.Value.Body;
+            }
+        }
+        return (output, removed);
+    }
+
     // The caller resolves the pinned cap anew on the current solid. Preserve
     // topology, including seams where the STEP writer split a cylinder.
     internal static (BrepBody Body, HashSet<FaceId> Through) RevisePrism(BrepBody body, StepPrism feature,
@@ -44,15 +114,9 @@ public static partial class BrepThroughHoleRevision
             throw new ArgumentException($"Reduce depth to {feature.Level-feature.Bottom-clearance:G7} mm or less to keep {clearance:G6} mm under the pocket.");
 
         var points = Points(body);
-        var incidence = Incidence(body);
         var through = new HashSet<FaceId>();
-        var capFace = body.Topology.GetFace(cap);
-        foreach (var loop in capFace.LoopIds.Where(l => body.Bindings.GetFaceBoundaryRoleBinding(l).Role == FaceBoundaryRole.Inner))
+        foreach (var region in PrismBores(body, feature))
         {
-            var e = body.Topology.GetCoedge(body.Topology.GetLoop(loop).CoedgeIds.First()).EdgeId;
-            var region = Recognize(body, incidence[e].Single(id=>id!=cap), incidence, allowAxialBands:true);
-            if (!feature.Boss || region.Axis!=2 || double.Abs(region.Low-feature.Bottom)>Tol || double.Abs(region.High-z)>Tol)
-                throw new ArgumentException("Only isolated through bores from the boss to the underside can follow this edit.");
             through.UnionWith(region.Walls);
             var c = region.Cylinder;
             var dx = double.Abs(c.Origin.X-old.X) - next.Width/2 + next.Radius;

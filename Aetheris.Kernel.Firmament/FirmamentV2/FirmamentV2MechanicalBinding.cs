@@ -267,7 +267,7 @@ public static partial class FirmamentV2Parser
                 var diagnosticStart = diagnostics.Count;
                 switch (feature.Type.Name.Text)
                 {
-                    case "ResizePocket" or "ResizeBoss" when solid.InlineStep is not null:
+                    case "ResizePocket" or "ResizeBoss" or "RemovePocket" or "RemoveBoss" when solid.InlineStep is not null:
                         if (BindImportedPrism(fields, diagnostics, solid) is { } prism) prisms.Add(prism);
                         break;
                     case "OffsetFace" when solid.InlineStep is not null:

@@ -28,10 +28,9 @@ A Copeland checkout or private package feed is not required to build Aetheris. T
 compiler dependency, not a dependency of native fields. Applications consuming
 only fields need no Copeland checkout or compiler packages.
 
-The library is `AGPL-3.0-only`, as declared by Aetheris package metadata. Exported
-field source specializes Aetheris implementation code; consumers must preserve its
-AGPL provenance rather than treating generated shaders as a licence boundary.
-Geometry data, third-party assets and application code retain their own licences.
+The library is available under GPLv3 or AGPLv3, at your choice. Field source it
+generates is output, which you may use under any terms, including in a closed
+application. See [licensing](https://github.com/yuechen-li-dev/Aetheris/blob/master/LICENSING.md).
 
 `CirVisualTsLowerer` admits bounded primitives and rigid Boolean compositions.
 It rejects nonrigid transforms explicitly. Exact Euclidean signed distance,

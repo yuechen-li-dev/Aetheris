@@ -3,6 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <PackageLicenseExpression>GPL-3.0-only OR AGPL-3.0-only</PackageLicenseExpression>
     <Description>Core exact-geometry, ConstructionIR, BRep, STEP AP242, and inspection APIs for Aetheris.</Description>
   </PropertyGroup>
   <ItemGroup>

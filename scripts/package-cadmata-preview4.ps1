@@ -92,6 +92,8 @@ Copy-Item -LiteralPath (Join-Path $repoRoot 'fixtures/Canonical/Integration/mach
 Copy-Item -LiteralPath (Join-Path $repoRoot 'fixtures/Canonical/Basics/cylinder.firmament') -Destination (Join-Path $stage 'samples/cylinder.firmament')
 Copy-Item -LiteralPath (Join-Path $repoRoot 'docs/public/cadmata/portable-windows.md') -Destination (Join-Path $stage 'README.md')
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSING.md') -Destination $stage
+Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE-GPL-3.0') -Destination $stage
 Copy-Item -LiteralPath (Join-Path $repoRoot 'THIRD_PARTY_NOTICES.md') -Destination $stage
 $compilerCommit = (Get-Content (Join-Path $PSScriptRoot 'managed-wgsl-commit-pin.txt') -Raw).Trim()
 @"

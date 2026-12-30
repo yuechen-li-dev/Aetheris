@@ -16,7 +16,10 @@ Extensions declaring `UNSAFE` require explicit host consent. Because extensions
 execute in-process, this API policy is not a cryptographic CLR sandbox.
 
 Aetheris targets .NET 10. Aetheris is licensed under the GNU Affero General
-Public License v3.0 (`AGPL-3.0`); third-party assets retain their respective
+Public License v3.0 (`AGPL-3.0`). `Aetheris.Kernel.Core`, `Aetheris.Modules`,
+`Aetheris.Fields`, `Aetheris.Humanoid` and `Aetheris.Cloth3D` are also offered
+under GPLv3, and exported files may be used under any terms; see `LICENSING.md`
+in this package. Third-party assets retain their respective
 licenses and provenance. Alternative licensing is available on request.
 Documentation and examples are available at
 <https://yuechen-li-dev.github.io/aetheris/>.

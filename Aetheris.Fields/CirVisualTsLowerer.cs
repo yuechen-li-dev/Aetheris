@@ -13,7 +13,8 @@ public sealed record CirVisualTsProgram(string StructuralHash, string FieldSourc
     // Optional packed float4 arguments for a display program. The standalone
     // lowering remains self-contained for non-Telos consumers.
     public IReadOnlyList<float>? Parameters { get; init; }
-    public string SourceLicense => "AGPL-3.0-only";
+    /// <summary>Generated source is output: any terms, under the additional permission in LICENSING.md.</summary>
+    public string SourceLicense => "LicenseRef-Aetheris-Output";
 }
 
 public sealed record CirVisualTsLoweringResult(CirVisualTsProgram? Program, string? FallbackReason)

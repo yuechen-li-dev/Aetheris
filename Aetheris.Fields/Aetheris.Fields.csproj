@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
+    <PackageLicenseExpression>GPL-3.0-only OR AGPL-3.0-only</PackageLicenseExpression>
     <Description>Native analytic SDF expressions, deterministic evaluation tape, and Visual TypeScript field source lowering. No application or shader compiler dependency.</Description>
     <PackageReadmeFile>Aetheris.Fields.README.md</PackageReadmeFile>
   </PropertyGroup>
@@ -8,5 +9,6 @@
     <ProjectReference Include="../Aetheris.Kernel.Core/Aetheris.Kernel.Core.csproj" />
     <None Include="../docs/public/fields.md" Pack="true" PackagePath="/Aetheris.Fields.README.md" />
     <None Include="../LICENSE" Pack="true" PackagePath="licenses/" />
+    <None Include="../LICENSE-GPL-3.0" Pack="true" PackagePath="licenses/" />
   </ItemGroup>
 </Project>

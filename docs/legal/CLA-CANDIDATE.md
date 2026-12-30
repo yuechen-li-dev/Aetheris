@@ -16,7 +16,8 @@ The contributor retains copyright and ownership in their Contribution. This agre
 
 The contributor grants the Aetheris project owner a worldwide, royalty-free, non-exclusive license broad enough to use, reproduce, publicly display, publicly perform, modify, prepare derivative works of, distribute, sublicense, and license the Contribution as part of Aetheris:
 
-- under GNU Affero General Public License v3.0; and
+- under GNU Affero General Public License v3.0;
+- under GNU General Public License v3.0, and with the output permission, as stated in `LICENSING.md`; and
 - under alternative or commercial licenses offered alongside the AGPL version.
 
 Counsel must determine the exact operative wording, duration, revocability, sublicensing language, recipient, successor treatment, and whether any patent terms are appropriate.

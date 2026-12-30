@@ -90,7 +90,7 @@ The managed CLI is qualified on Windows x64 and Linux x64. The self-contained bu
 
 ## License and acknowledgments
 
-Aetheris code is licensed under the [GNU Affero General Public License v3.0](LICENSE). Alternative licensing is available on request. [Mara Venn](demos/mara), the example character, is CC BY 4.0. Third-party assets retain their own terms and provenance; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Aetheris code is licensed under the [GNU Affero General Public License v3.0](LICENSE). `Aetheris.Kernel.Core`, `Modules`, `Fields`, `Humanoid` and `Cloth3D` are also available under the [GNU GPL v3.0](LICENSE-GPL-3.0), and files you export carry no Aetheris licence terms; see [LICENSING.md](LICENSING.md). Alternative licensing is available on request. [Mara Venn](demos/mara), the example character, is CC BY 4.0. Third-party assets retain their own terms and provenance; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Special thanks to the National Institute of Standards and Technology (NIST) for STEP AP242 test models used in development and validation. Their presence does not imply NIST endorsement or place those models under the Aetheris license. Stanford Bunny provenance is recorded separately in the third-party notices.
 

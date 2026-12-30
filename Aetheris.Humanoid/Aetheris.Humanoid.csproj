@@ -3,6 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <PackageLicenseExpression>GPL-3.0-only OR AGPL-3.0-only</PackageLicenseExpression>
     <Description>Canonical adult humanoid semantics, deterministic topology, fitting evidence, measurements, morphs, pose, and attachments.</Description>
   </PropertyGroup>
   <ItemGroup>

@@ -24,6 +24,9 @@
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
     <PackageReadmeFile Condition="'$(PackageReadmeFile)' == '' and '$(MSBuildProjectName)' != 'Aetheris.CLI'">Aetheris.Libraries.README.md</PackageReadmeFile>
   </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)LICENSING.md" Pack="true" PackagePath="\" Link="LICENSING.md" />
+  </ItemGroup>
   <ItemGroup Condition="'$(MSBuildProjectName)' != 'Aetheris.CLI'">
     <None Include="$(MSBuildThisFileDirectory)docs\release\Aetheris.Libraries.README.md"
           Pack="true"

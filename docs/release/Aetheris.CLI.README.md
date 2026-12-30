@@ -10,7 +10,8 @@ aetheris --help
 
 The tool supports validation, STEP build, inspection, analysis, and verification
 from Firmament source. It requires the .NET 10 runtime. Aetheris is licensed
-under the GNU Affero General Public License v3.0 (`AGPL-3.0`); third-party
+under the GNU Affero General Public License v3.0 (`AGPL-3.0`). Files you export with it
+may be used under any terms; see `LICENSING.md` in this package. Third-party
 assets retain their respective licenses and provenance. Alternative licensing
 is available on request.
 

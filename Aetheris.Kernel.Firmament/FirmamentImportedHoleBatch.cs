@@ -33,14 +33,44 @@ public static partial class FirmamentBuildAndExport
             int.TryParse(id.AsSpan("face-".Length), out var number) ? new(number) : null;
 
         var offsets = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedOffsets).ToArray();
-        if (offsets.Length != 0 && (document.Pmi is { Count: > 0 } || document.PmiBlock?.Records.Count > 0))
+        var profiles = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedPrisms).ToArray();
+        bool resize = offsets.Length + profiles.Length > 0;
+        if (resize && (document.Pmi is { Count: > 0 } || document.PmiBlock?.Records.Count > 0))
             return Fail("Resize before adding annotations. Existing dimensions or datum references need review.");
         var operations = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedDrills).Select(d => (d.Span.Start, Edit: (object)d))
+            .Concat(profiles.Select(o => (o.Span.Start, (object)o)))
             .Concat(offsets.Select(o => (o.Span.Start, (object)o)))
             .Concat((document.Replacements ?? []).Select(r => (r.SourceSpan!.Start, (object)r)))
             .Concat(document.Removals.Select(r => (r.SourceSpan.Start, (object)r))).OrderBy(p => p.Item1);
         foreach (var (_, operation) in operations)
         {
+            if (operation is ImportedPrismEdit edit)
+            {
+                if (!names.Add(edit.Name) || Original(edit.Entry) is not { } origin || !faces.TryGetValue(origin, out var profileCap) ||
+                    Cnc.StepPlateRecovery.EditableSections(body).SingleOrDefault(p=>p.Cap == profileCap.Value && p.Boss == edit.Boss) is not { } feature)
+                    return Fail("Select a distinct pocket floor or boss top with a complete vertical rim and use a unique edit name.");
+                var shape = feature.Profile;
+                if (shape.Kind == "Circle" ? edit.Width != null || edit.Length != null || edit.Radius != null
+                    : edit.Diameter != null || edit.Radius != null && shape.Kind != "RoundedRect")
+                    return Fail("Edit diameter for a circular boss, width and length for a rectangle or slot, and cornerRadius only for a rounded rectangle.");
+                var width = edit.Diameter ?? edit.Width ?? shape.Width;
+                var length = edit.Diameter ?? edit.Length ?? shape.Length;
+                var desired = shape with { Width=width, Length=length, X=edit.X ?? shape.X, Y=edit.Y ?? shape.Y,
+                    Radius = shape.Kind is "Circle" or "Slot" ? Math.Min(width,length)/2 : edit.Radius ?? shape.Radius };
+                var size = edit.Size ?? feature.Size;
+                if (desired == shape && size == feature.Size) return Fail("Change a dimension or the feature center first.");
+                try
+                {
+                    var revised = BrepThroughHoleRevision.RevisePrism(body, feature, desired, size, edit.Clearance, tolerance);
+                    body = revised.Body;
+                    for (int i = 0; i < generated.Count; i++)
+                        if (generated[i].GeometricFaceIds.Any(id=>revised.Through.Contains(new(id))))
+                            generated[i] = generated[i] with { Depth = generated[i].Depth + size - feature.Size };
+                }
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException or NotSupportedException)
+                { return Fail($"{edit.Name}: {e.Message}"); }
+                continue;
+            }
             if (operation is ImportedFaceOffset offset)
             {
                 if (!names.Add(offset.Name) || Original(offset.Entry) is not { } target || !faces.TryGetValue(target, out var selectedFace))
@@ -129,7 +159,7 @@ public static partial class FirmamentBuildAndExport
 
         var carried = CarrySourcePmi(document, imported, original, body, faces, edited, solid.SourceSpan);
         if (!carried.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(carried.Diagnostics);
-        if (offsets.Length != 0 && carried.Value.Items.Count > 0)
+        if (resize && carried.Value.Items.Count > 0)
             return Fail("The input has semantic annotations. Review and explicitly exclude the source PMI before resizing, then reapply the requirements.");
         if (carried.Value.Transfer?.Consequences.Any(c => c.Kind == "DIMENSIONAL_SIZE") == true)
             return Fail("A source size governs an edited hole. Keep this edit in a separate revision to verify its size.");
@@ -153,8 +183,8 @@ public static partial class FirmamentBuildAndExport
         if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
         var reopened = Step242Importer.ImportBody(step.Value, new ImportPolicy(PcurveQualificationToleranceMillimetres: tolerance));
         if (!reopened.IsSuccess || reopened.Value.ImportQualification?.GeometryStatus != ImportQualificationStatus.Qualified)
-            return Fail("The drilled solid failed qualified STEP reimport.");
-        var strategy = offsets.Length > 0 ? "planar-face-offset" : "through-hole-batch";
+            return Fail("The revised solid failed qualified STEP reimport.");
+        var strategy = profiles.Length > 0 ? "prismatic-feature-edit" : offsets.Length > 0 ? "planar-face-offset" : "through-hole-batch";
         return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, solid.Name, 0, "inline-step", strategy,
             InlineStepMigration: InlineStepMigrationReportBuilder.Build(bound, solid, emissionStrategy: strategy, residualSurgery: true))
         {
@@ -162,6 +192,7 @@ public static partial class FirmamentBuildAndExport
             RuntimeBody = body, RuntimeBodySourceName = solid.Name, RuntimeAdmissionDocument = bound, DocumentName = document.ModelName,
             RuntimeStepPmi = pmi, GeneratedSemanticPmi = [.. generated, .. recessSizes], RetainedPmi = carried.Value.Items,
             MaterializedFeatures = [.. FirmamentFeatureAccounting.Receipts(solid.Name, "Hole", generated.Select(g => g.Name!).ToArray()),
+                .. profiles.SelectMany(p => FirmamentFeatureAccounting.Receipts(solid.Name, p.Boss ? "ResizeBoss" : "ResizePocket", [p.Name])),
                 .. FirmamentFeatureAccounting.Receipts(solid.Name, "OffsetFace", offsets.Select(o => o.Name).ToArray())]
         }, [.. step.Diagnostics, .. SourcePmiWarnings(carried.Value, solid.Name, solid.SourceSpan)]);
     }

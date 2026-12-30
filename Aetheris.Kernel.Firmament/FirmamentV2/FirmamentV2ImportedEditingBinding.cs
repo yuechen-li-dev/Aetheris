@@ -302,6 +302,30 @@ public static partial class FirmamentV2Parser
         return FirmamentSyntaxFields.Object(obj.Type is null ? obj with { Type = new ReferenceSyntax(new(type, obj.Span), obj.Span) } : obj, null, diagnostics);
     }
 
+    private static ImportedPrismEdit? BindImportedPrism(FirmamentSyntaxFields fields, List<string> diagnostics, FirmamentV2SolidBinding solid)
+    {
+        var d = fields.Declaration;
+        var boss = d.Type.Name.Text == "ResizeBoss";
+        if (d.Modifiers.Count != 0 || d.Name is null || d.Type.Arguments.Count != 0 ||
+            fields.Take("On") is not CallSyntax { Target: MemberSyntax { Target: ReferenceSyntax owner, Member.Text: "Face" or "face" },
+                Arguments: [{ Name: null, Default: null } selector] } || owner.Name.Text != solid.Name ||
+            StringValue(selector.Value) is not { } entity || !solid.InlineStep!.TopologyMap.TryResolveFaceEntity(entity, out _) ||
+            solid.InlineStep.SourceHashPin is null)
+        {
+            diagnostics.Add("firmament-imported-profile: Pin the STEP and select the pocket floor or boss top by its original face.");
+            return null;
+        }
+        double? Length(string field)
+        {
+            if (fields.Take(field) is not { } expression) return null;
+            if (FirmamentSyntaxValues.TryMeasure(expression, "mm", out var value) && double.IsFinite(value)) return value;
+            diagnostics.Add($"firmament-imported-profile: Specify {field} in millimetres.");
+            return null;
+        }
+        return new(d.Name.Text, entity, boss, Length(boss ? "Height" : "Depth"), Length("CenterX"), Length("CenterY"),
+            Length("Width"), Length("Length"), Length("CornerRadius"), Length("Diameter"), fields.Number("Clearance", "mm", .1), d.Span);
+    }
+
     private static ImportedFaceOffset? BindImportedOffset(FirmamentSyntaxFields fields, List<string> diagnostics, FirmamentV2SolidBinding solid)
     {
         var d = fields.Declaration;

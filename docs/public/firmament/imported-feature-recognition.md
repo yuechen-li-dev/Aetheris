@@ -444,3 +444,57 @@ safe section even if the requested volume looks plausible. Pick another
 face or revise the nearby feature first. Resolve source and authored PMI
 separately before resizing. The compiler refuses to carry those dimensions
 silently onto a resized part.
+
+## Resize a pocket or a boss
+
+Select the floor of an isolated pocket or the top of a raised boss on a
+pinned STEP. The feature recognizer follows the vertical walls to a single
+closed loop on the support face. It measures the outline there, including
+circular corners. A chamfer around the outside of the stock can stay in place.
+
+For example, use the [machined block](../../../fixtures/Canonical/Learn/03-machined-block.firmament)
+as a STEP input. The following changes apply to a file where the pocket
+floor is `#119` and the pad top is `#290`. Read the actual IDs from your
+file in Helios before editing.
+
+```firmament
+Modify part {
+  ResizePocket Relief {
+    on: part.Face("#119")
+    depth: 6mm
+    width: 22mm
+    length: 17mm
+    cornerRadius: 3mm
+    centerX: 8mm
+    centerY: 1mm
+    clearance: 1mm
+  }
+  ResizeBoss Pad {
+    on: part.Face("#290")
+    height: 9mm
+    width: 16mm
+    length: 18mm
+    centerX: -18mm
+    centerY: -2mm
+    clearance: 1mm
+  }
+}
+```
+
+All dimensions are absolute. Omitted values keep the current measurement.
+Depth and height start at the supporting surface. Width follows X, length
+follows Y, and center coordinates are in the model frame. Use `diameter`
+for a round boss. A slot keeps semicircular ends. Only a rounded rectangle
+accepts `cornerRadius`. An isolated straight through bore follows its boss,
+retaining its diameter and offset from the boss center.
+
+The edit requires a qualified single solid, a +Z feature with vertical
+walls, a rectangular deck boundary and a flat rectangular underside.
+It checks the wall around bores, remaining floor, perimeter and nearby
+features. Clearance defaults to 0.1 mm and must cover twice the import
+tolerance. Conservative bounds may reject a close fit. Profile changes
+that remove a rail, rotate a slot, join cuts or open a side are unsupported.
+
+Source annotations can become incorrect. For a geometry-only revision
+explicitly set `geometryOnly: true` on the pinned import, keep the original
+STEP and review each requirement separately.

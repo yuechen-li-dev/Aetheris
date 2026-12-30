@@ -50,6 +50,8 @@ public sealed record ImportedFeatureRemovalPlan(string Source, string Candidate,
 /// admission belongs exclusively to the existing production kernel/compiler.</summary>
 public static class FirmamentImportedFeatures
 {
+    public static IReadOnlyList<StepPrism> EditableSections(BrepBody body) => Cnc.StepPlateRecovery.EditableSections(body);
+
     public const double AuthoringIncrementMillimetres = .1;
 
     static double Nominal(double value)

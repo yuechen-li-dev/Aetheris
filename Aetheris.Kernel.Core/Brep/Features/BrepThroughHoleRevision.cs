@@ -165,7 +165,7 @@ public static partial class BrepThroughHoleRevision
     static void RequireQualified(BrepBody body, double tolerance) =>
         BrepLocalEditValidation.RequireQualified(body, tolerance);
 
-    static Region Recognize(BrepBody body, FaceId seed, Dictionary<EdgeId, FaceId[]>? knownIncidence = null)
+    static Region Recognize(BrepBody body, FaceId seed, Dictionary<EdgeId, FaceId[]>? knownIncidence = null, bool allowAxialBands = false)
     {
         var cylinder = Surface(body, seed).Cylinder ?? throw new ArgumentException("Seed must be cylindrical.");
         var axis = PrincipalAxis(cylinder);
@@ -202,7 +202,11 @@ public static partial class BrepThroughHoleRevision
         foreach (var id in walls)
         {
             var arcs = Edges(body, body.Topology.GetFace(id)).Where(e => Curve(body, e).Circle3 is not null).ToArray();
-            if (arcs.Length != 2 || arcs.Select(e => Coordinate(Curve(body, e).Circle3!.Value.Center, axis)).Order().Zip(stations).Any(p => System.Math.Abs(p.First - p.Second) > Tol))
+            var ends = arcs.Select(e => Coordinate(Curve(body, e).Circle3!.Value.Center, axis)).Order().ToArray();
+            // A boss can carry a continuous coaxial bore split at the stock levels.
+            // Hole replacement still requires each patch to span the full depth.
+            if (ends.Length != 2 || ends[0] < stations[0]-Tol || ends[1] > stations[1]+Tol ||
+                ends[1]-ends[0] <= Tol || !allowAxialBands && (ends[0]>stations[0]+Tol || ends[1]<stations[1]-Tol))
                 throw new ArgumentException("Wall patches must span the full same depth.");
         }
         foreach (var edge in wallEdges)

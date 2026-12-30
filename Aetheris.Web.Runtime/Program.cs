@@ -1192,6 +1192,7 @@ internal static class WebMeshBuilder
             }).ToArray(),
             characteristicPlan,
             importedAsset = importedAsset is null ? null : new { path = importedAsset.SourcePath, sha256 = importedAsset.ContentHash,
+                sections = FirmamentImportedFeatures.EditableSections(body),
                 offsets = BrepThroughHoleRevision.OffsetChoices(body, importedAsset.ImportToleranceMillimetres ?? .001, bores),
                 holes = ImportedHoles(importedAsset, body, generated, bores), importTolerance = importedAsset.ImportToleranceMillimetres ?? .001,
                 evidence = importedAsset.CanonicalEvidence, originatingSystem = header?.OriginatingSystem,

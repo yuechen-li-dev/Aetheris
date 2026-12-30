@@ -12,9 +12,9 @@ public sealed record StepSectionEvidence(string Feature, string Kind, double Fro
 // the deck. Never extrapolate a cut from a bounding box or consume an adjacent side cut.
 internal static partial class StepPlateRecovery
 {
-    private sealed record Section(StepSectionEvidence Proof, LineArcProfileCurve2D[] Curves);
+    private sealed record Section(StepSectionEvidence Proof, LineArcProfileCurve2D[] Curves, FaceId Deck);
 
-    private static Section[] Sections(BrepBody body,double bottom)
+    private static Section[] Sections(BrepBody body,double bottom, bool local = false)
     {
         var topology=body.Topology;
         var faces=topology.Faces.ToArray();
@@ -45,6 +45,18 @@ internal static partial class StepPlateRecovery
         EdgeId[] Edges(LoopId loop)=>body.GetCoedgeIds(loop).Select(body.GetCoedgeEdgeId).ToArray();
         var used=new HashSet<FaceId>();
         var sections=new List<Section>();
+        // Direct editing only needs the cap and its complete opposite rim.
+        // The outside stock can have a chamfer that CAM cannot yet reproduce.
+        if (local)
+        {
+            foreach (var (id,z) in horizontal)
+            {
+                used.Clear();
+                try { Read(topology.GetFace(id),z,false); }
+                catch (InvalidDataException) { /* Not a closed extrusion on this deck. */ }
+            }
+            return sections.ToArray();
+        }
         var deck=Read(underside,bottom,true);
         foreach(var (id,z) in horizontal.OrderBy(p=>p.Key.Value))
         {
@@ -144,7 +156,7 @@ internal static partial class StepPlateRecovery
                 sides.Select(i=>i.Value).Order().ToArray(),
                 sides.Append(cap.Id).Select(i=>body.Bindings.GetFaceBinding(i).SourceStepEntityId).OfType<int>().Order().ToArray(),
                 round?.Radius ?? (arcs.Length>0 && arcs.All(a=>Near(a.Radius,arcs[0].Radius)) ? arcs[0].Radius : null));
-            sections.Add(new(proof,curves.ToArray()));
+            sections.Add(new(proof,curves.ToArray(),target));
             return target;
         }
     }

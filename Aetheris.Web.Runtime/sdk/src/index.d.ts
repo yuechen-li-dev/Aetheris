@@ -192,7 +192,14 @@ export interface StepOffsetGuide {
   readonly through: number; readonly recesses: number; readonly blind: number; readonly limit: string; readonly anchor: readonly number[];
 }
 export interface StepOffsetChoice { readonly face: number; readonly entity: number; readonly guide?: StepOffsetGuide | null; readonly reason?: string | null }
+export interface StepPrism {
+  readonly entity: number; readonly cap: number; readonly walls: readonly number[]; readonly deck: number;
+  readonly boss: boolean; readonly level: number; readonly bottom: number; readonly size: number; readonly bores: number;
+  readonly profile: { readonly kind: 'Rect' | 'RoundedRect' | 'Circle' | 'Slot'; readonly x: number; readonly y: number;
+    readonly width: number; readonly length: number; readonly radius: number };
+}
 export interface StepAsset {
+  readonly sections?: readonly StepPrism[];
   readonly offsets?: readonly StepOffsetChoice[];
   readonly holes?: readonly StepHole[]; readonly importTolerance?: number;
   readonly path: string; readonly sha256: string; readonly evidence: string;

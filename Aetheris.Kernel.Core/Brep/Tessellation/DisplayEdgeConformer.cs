@@ -115,7 +115,8 @@ internal static class DisplayEdgeConformer
         IReadOnlyDictionary<EdgeId, Polyline> polylines, double tolerance)
     {
         var faceEdges = body.GetLoopIds(patch.FaceId).SelectMany(body.GetCoedgeIds)
-            .Select(id => body.Topology.GetCoedge(id).EdgeId).Distinct().Where(polylines.ContainsKey).ToArray();
+            .Select(id => body.Topology.GetCoedge(id).EdgeId).Distinct().Where(polylines.ContainsKey)
+            .Select(id => (Id: id, Line: polylines[id])).ToArray();
         var matches = new List<(Segment, EdgeId)>();
         // A triangle side belongs to a single trim. Nearby edges, especially those meeting at a shallow
         // angle, can all be inside the chord tolerance even when one matches the side exactly.
@@ -133,12 +134,12 @@ internal static class DisplayEdgeConformer
             EdgeId? bestEdge = null;
             var best = double.PositiveInfinity;
             var tied = false;
-            foreach (var edge in faceEdges)
+            foreach (var (edge, line) in faceEdges)
             {
-                var line = polylines[edge];
                 var da = line.Distance(a);
+                if (da > tolerance) continue;
                 var db = line.Distance(b);
-                if (da > tolerance || db > tolerance) continue;
+                if (db > tolerance) continue;
                 var dm = line.Distance(mid);
                 if (dm > tolerance) continue;
                 var score = da + db + dm;
@@ -157,22 +158,25 @@ internal static class DisplayEdgeConformer
 
     private static List<Segment> Boundary(DisplayFaceMeshPatch patch)
     {
-        var count = new Dictionary<(int, int), int>();
         var indices = patch.TriangleIndices;
+        // Remember the first side and retire it on its second use. A third use
+        // must not turn a non-manifold side back into a boundary.
+        var first = new Dictionary<(int, int), int>(indices.Count / 2);
+        var exterior = new bool[indices.Count];
         for (var t = 0; t < indices.Count; t += 3)
             for (var s = 0; s < 3; s++)
             {
-                var (a, b) = (indices[t + s], indices[t + ((s + 1) % 3)]);
-                var key = a < b ? (a, b) : (b, a);
-                count[key] = count.GetValueOrDefault(key) + 1;
+                var a = indices[t + s];
+                var b = indices[t + ((s + 1) % 3)];
+                ref int slot = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(
+                    first, a < b ? (a, b) : (b, a), out var found);
+                if (!found) slot = t + s;
+                exterior[slot] = !found;
             }
+        // Keep the original triangle and side order for deterministic welds.
         var result = new List<Segment>();
-        for (var t = 0; t < indices.Count; t += 3)
-            for (var s = 0; s < 3; s++)
-            {
-                var (a, b) = (indices[t + s], indices[t + ((s + 1) % 3)]);
-                if (count[a < b ? (a, b) : (b, a)] == 1) result.Add(new Segment(a, b, t / 3, s));
-            }
+        for (var i = 0; i < exterior.Length; i++)
+            if (exterior[i]) result.Add(new Segment(indices[i], indices[i % 3 == 2 ? i - 2 : i + 1], i / 3, i % 3));
         return result;
     }
 
@@ -186,9 +190,13 @@ internal static class DisplayEdgeConformer
         var triangles = patch.TriangleIndices.Count / 3;
         for (var t = 0; t < triangles; t++)
         {
+            if (!inserts.ContainsKey((t, 0)) && !inserts.ContainsKey((t, 1)) && !inserts.ContainsKey((t, 2)))
+            {
+                for (var i = 0; i < 3; i++) indices.Add(patch.TriangleIndices[3 * t + i]);
+                continue;
+            }
             int[] corner = [patch.TriangleIndices[3 * t], patch.TriangleIndices[(3 * t) + 1], patch.TriangleIndices[(3 * t) + 2]];
             var slots = Enumerable.Range(0, 3).Where(s => inserts.ContainsKey((t, s))).ToArray();
-            if (slots.Length == 0) { indices.AddRange(corner); continue; }
             // The triangle's outline with the inserted points, in winding order.
             var ring = new List<int>();
             for (var s = 0; s < 3; s++)
@@ -217,10 +225,9 @@ internal static class DisplayEdgeConformer
         public double Distance(Point3D p)
         {
             // The distance to the bounding box is a lower bound: far points never walk the segments.
-            var (dx, dy, dz) = (double.Max(0, double.Max(box.Min.X - p.X, p.X - box.Max.X)), double.Max(0, double.Max(box.Min.Y - p.Y, p.Y - box.Max.Y)),
-                double.Max(0, double.Max(box.Min.Z - p.Z, p.Z - box.Max.Z)));
-            var outside = double.Sqrt((dx * dx) + (dy * dy) + (dz * dz));
-            if (outside > Cutoff) return outside;
+            if (box.Min.X - p.X > Cutoff || p.X - box.Max.X > Cutoff ||
+                box.Min.Y - p.Y > Cutoff || p.Y - box.Max.Y > Cutoff ||
+                box.Min.Z - p.Z > Cutoff || p.Z - box.Max.Z > Cutoff) return double.PositiveInfinity;
             var best = double.MaxValue;
             for (var i = 0; i + 1 < Points.Count; i++) best = double.Min(best, SegmentDistance(p, Points[i], Points[i + 1]));
             return best;

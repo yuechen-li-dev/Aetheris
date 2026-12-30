@@ -68,6 +68,7 @@ public static partial class BrepDisplayTessellator
     internal static DisplayTessellationResult ComputeFaceBatch(BrepBody body,
         DisplayTessellationOptions effectiveOptions, FaceId[] faces, TimeSpan timeout)
     {
+        using var phase = BuildPerfTrace.Phase("preview.patches");
         var executionBudget = new DisplayTessellationExecutionBudget(timeout);
         var facePatches = new List<DisplayFaceMeshPatch>();
         var faceDiagnostics = new List<DisplayFaceMaterializationDiagnostic>();
@@ -152,21 +153,22 @@ public static partial class BrepDisplayTessellator
         IReadOnlyList<DisplayFaceMeshPatch> facePatches, IReadOnlyList<DisplayFaceMaterializationDiagnostic> faceDiagnostics)
     {
         var edgePolylines = new List<DisplayEdgePolyline>();
-        foreach (var edge in body.Topology.Edges.OrderBy(e => e.Id.Value))
-        {
-            try
+        using (BuildPerfTrace.Phase("preview.edges"))
+            foreach (var edge in body.Topology.Edges.OrderBy(e => e.Id.Value))
             {
-                var edgeResult = TessellateEdge(body, edge.Id, effectiveOptions);
-                if (edgeResult.IsSuccess)
+                try
                 {
-                    edgePolylines.Add(edgeResult.Value);
+                    var edgeResult = TessellateEdge(body, edge.Id, effectiveOptions);
+                    if (edgeResult.IsSuccess)
+                    {
+                        edgePolylines.Add(edgeResult.Value);
+                    }
+                }
+                catch (DisplayTessellationTimeoutException)
+                {
+                    break;
                 }
             }
-            catch (DisplayTessellationTimeoutException)
-            {
-                break;
-            }
-        }
 
         return new DisplayTessellationResult(FinishFaces(body, facePatches, edgePolylines, effectiveOptions), edgePolylines, faceDiagnostics);
     }
@@ -256,10 +258,13 @@ public static partial class BrepDisplayTessellator
         IReadOnlyList<DisplayEdgePolyline> edges, DisplayTessellationOptions options)
     {
         if (!options.Presentation) return patches;
-        patches = patches.Select(patch => body.TryGetFaceSurfaceGeometry(patch.FaceId, out var surface) && surface?.Plane is null
-            ? UprightEars.Remove(patch) : patch).ToArray();
-        patches = DisplayEdgeConformer.Conform(body, patches, edges, ConformTolerance(options), options.ChordTolerance);
-        return FlatFaceCellSettings.For(options.FlatFaces) is { } cells ? FlatFaceCells.Apply(body, patches, cells) : patches;
+        using (BuildPerfTrace.Phase("preview.upright-ears"))
+            patches = patches.Select(patch => body.TryGetFaceSurfaceGeometry(patch.FaceId, out var surface) && surface?.Plane is null
+                ? UprightEars.Remove(patch) : patch).ToArray();
+        using (BuildPerfTrace.Phase("preview.conform"))
+            patches = DisplayEdgeConformer.Conform(body, patches, edges, ConformTolerance(options), options.ChordTolerance);
+        using (BuildPerfTrace.Phase("preview.flat-cells"))
+            return FlatFaceCellSettings.For(options.FlatFaces) is { } cells ? FlatFaceCells.Apply(body, patches, cells) : patches;
     }
 
     /// <summary>How far a neighbour's boundary vertex may sit from a face's boundary chord and still be on the same

@@ -356,6 +356,7 @@ public static class BrepPcurveRecovery
                 var candidate = new SurfaceParameterPoint(
                     System.Math.Clamp(best.U - (deltaU * damping), startU, endU),
                     System.Math.Clamp(best.V - (deltaV * damping), startV, endV));
+                if (candidate == best) continue;
                 var candidateResidual = spline.Evaluate(candidate.U, candidate.V) - target;
                 var candidateDistance = candidateResidual.LengthSquared;
                 if (candidateDistance >= distanceSquared) continue;
@@ -380,6 +381,7 @@ public static class BrepPcurveRecovery
                     var candidate = new SurfaceParameterPoint(
                         System.Math.Clamp(best.U + (offsetU * stepU), startU, endU),
                         System.Math.Clamp(best.V + (offsetV * stepV), startV, endV));
+                    if (candidate == best) continue;
                     var distance = (spline.Evaluate(candidate.U, candidate.V) - target).LengthSquared;
                     if (distance >= distanceSquared) continue;
                     best = candidate; distanceSquared = distance; improved = true;
@@ -397,8 +399,12 @@ public static class BrepPcurveRecovery
         // surface and scanned per target. Same samples, same order, same strict comparison: the
         // result is identical to evaluating them for every target (which was ~9300 surface
         // evaluations per seed and dominated spline-tube imports).
+        // The first grid sample wins every tie. An exact hit cannot be
+        // improved, and many trims start at the lower parameter corner.
+        var corner = new SurfaceParameterPoint(spline.DomainStartU, spline.DomainStartV);
+        if (spline.Evaluate(corner.U, corner.V) == target) return corner;
         var samples = SeedSamples.GetValue(spline, BuildSeedSamples);
-        var best = new SurfaceParameterPoint(spline.DomainStartU, spline.DomainStartV);
+        var best = corner;
         var distance = double.PositiveInfinity;
         for (var i = 0; i < samples.Length; i++)
         {
@@ -416,7 +422,8 @@ public static class BrepPcurveRecovery
         // Trim endpoints commonly lie on a support-domain boundary. A narrow patch can
         // be missed by a two-dimensional grid even when its boundary is easy to sample.
         const int boundaryDivisions = 2048;
-        var samples = new List<(SurfaceParameterPoint, Point3D)>(((divisions + 1) * (divisions + 1)) + (4 * (boundaryDivisions + 1)));
+        var samples = new (SurfaceParameterPoint, Point3D)[((divisions + 1) * (divisions + 1)) + (4 * (boundaryDivisions + 1))];
+        var next = 0;
         for (var i = 0; i <= divisions; i++) for (var j = 0; j <= divisions; j++)
         {
             var u = spline.DomainStartU + ((spline.DomainEndU - spline.DomainStartU) * i / divisions);
@@ -432,9 +439,9 @@ public static class BrepPcurveRecovery
             Add(spline.DomainStartU, v);
             Add(spline.DomainEndU, v);
         }
-        return samples.ToArray();
+        return samples;
 
-        void Add(double u, double v) => samples.Add((new SurfaceParameterPoint(u, v), spline.Evaluate(u, v)));
+        void Add(double u, double v) => samples[next++] = (new SurfaceParameterPoint(u, v), spline.Evaluate(u, v));
     }
 
     private static Point3D EvaluateCurve(CurveGeometry curve, double parameter) => curve.Kind switch

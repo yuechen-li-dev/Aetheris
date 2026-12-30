@@ -92,6 +92,30 @@ public sealed class BrepBoundaryVolumeTests
     }
 
     [Fact]
+    public void RepeatedQuadraturePanelsPreserveTheVolumeAndMomentsOfAMultiSpanBox()
+    {
+        var box = Traced(BrepPrimitives.CreateBox(4, 6, 9));
+        var geometry = new BrepGeometryStore();
+        foreach (var (id, value) in box.Geometry.Curves) geometry.AddCurve(id, value);
+        // Retain the planar UV traces. Replace each support with the same
+        // mapping over several nonuniform spans, traversed in both directions.
+        double[] knots = [-16, -3, -1, 0, 1, 3, 16];
+        int[] multiplicities = [2, 1, 1, 1, 1, 1, 2];
+        foreach (var (id, value) in box.Geometry.Surfaces)
+        {
+            var plane = value.Plane!.Value;
+            var net = knots.Select(u => (IReadOnlyList<Point3D>)knots.Select(v => plane.Evaluate(u, v)).ToArray()).ToArray();
+            geometry.AddSurface(id, SurfaceGeometry.FromBSplineSurfaceWithKnots(new(1, 1, net, "UNSPECIFIED",
+                false, false, false, multiplicities, multiplicities, knots, knots, "UNSPECIFIED")));
+        }
+        var spline = Measure(new(box.Topology, geometry, box.Bindings));
+        var analytic = Measure(box);
+        Near(analytic.Volume, spline.Volume);
+        Near(analytic.Area, spline.Area);
+        Assert.InRange((spline.Centroid - analytic.Centroid).Length, 0, 1e-10);
+    }
+
+    [Fact]
     public void RevolvedSplineDirectrixIntegratesAClosedCylinder()
     {
         var original = Traced(BrepPrimitives.CreateCylinder(3, 7));

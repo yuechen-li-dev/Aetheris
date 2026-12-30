@@ -2,6 +2,7 @@
 #:property PublishAot=false
 #:property JsonSerializerIsReflectionEnabledByDefault=true
 using System.Diagnostics;
+using Aetheris.Kernel.Core.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -23,9 +24,11 @@ int.TryParse(Environment.GetEnvironmentVariable("STEP_FACE_LANES"), out var lane
 var parts = index.Parts
     .Where(p => p.Root.HasValue && (args.Length == 2 || p.Name.Contains(args[2], StringComparison.OrdinalIgnoreCase)))
     .OrderByDescending(p => p.Faces);
+bool profile = Environment.GetEnvironmentVariable("STEP_FACE_PROFILE") == "1";
 foreach (var part in parts)
 {
     var packet = index.Packet(part.Id);
+    if (profile) BuildPerfTrace.Start();
     var clock = Stopwatch.StartNew();
     var body = packet.Materialize().Value;
     double importMs = clock.Elapsed.TotalMilliseconds;
@@ -48,6 +51,11 @@ foreach (var part in parts)
     }
     else mesh = AssemblyDisplayMeshExporter.PreparePartialStepPreview(part.Id, body, TimeSpan.FromMinutes(5));
     double meshMs = clock.Elapsed.TotalMilliseconds;
+    var phases = profile ? BuildPerfTrace.Snapshot().Phases
+        .Where(p => p.Name.StartsWith("step.") || p.Name.StartsWith("preview."))
+        .GroupBy(p => p.Name).ToDictionary(g => g.Key,
+            g => new { ms = g.Sum(p => p.InclusiveMilliseconds), bytes = g.Sum(p => p.AllocatedBytes) }) : null;
+    if (profile) BuildPerfTrace.Stop();
     // Include every display position, triangle, normal, face range and edge. Avoid
     // unstable timings or diagnostics in the geometry fingerprint.
     using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -59,7 +67,7 @@ foreach (var part in parts)
     var digest = Convert.ToHexString(hash.GetHashAndReset());
     Console.WriteLine(JsonSerializer.Serialize(new
     {
-        part.Id, part.Name, part.Root, part.Faces, eligible, importMs, meshMs, lanes, bytes,
+        part.Id, part.Name, part.Root, part.Faces, eligible, importMs, meshMs, lanes, bytes, phases,
         triangles = mesh.Indices.Length / 3, missing = mesh.Ranges!.Count(r => r.TriangleCount == 0), digest
     }));
 }

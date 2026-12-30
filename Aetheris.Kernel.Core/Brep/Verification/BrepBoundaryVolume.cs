@@ -775,6 +775,12 @@ public static class BrepBoundaryVolume
                 else for (var k = last; k >= first; k--) yield return knots[k];
             }
 
+            // Adjacent trim samples integrate from the same reference across
+            // many identical knot intervals. Cache the quadrature basis only,
+            // never an evaluated point or a derivative of the moving iso-curve.
+            private readonly record struct Panel(int Span, double[] Values, double[] Derivatives);
+            private Dictionary<(bool AlongU, double From, double To, int Nodes), Panel[]>? _panels;
+
             /// <summary>The integrands along one parameter, the other fixed: the iso-curve and the derivative across it
             /// are collapsed from the net once, then Gauss–Legendre runs on each knot span along it.</summary>
             public Sample Inner(double to, double from, double fixedValue, bool alongU, int nodes)
@@ -813,11 +819,32 @@ public static class BrepBoundaryVolume
                 foreach (var b in Interior(alongU ? UniqueU : UniqueV, from, to).Append(to))
                 {
                     var half = 0.5d * (b - a); var mid = 0.5d * (a + b);
+                    // Only cache intervals ending at an interior knot. The
+                    // final partial interval can be different for every sample.
+                    Panel[]? panel = null;
+                    if (b != to)
+                    {
+                        _panels ??= [];
+                        var key = (alongU, a, b, nodes);
+                        if (!_panels.TryGetValue(key, out panel) && _panels.Count < 256)
+                            _panels[key] = panel = new Panel[gaussNodes.Length];
+                    }
                     for (var g = 0; g < gaussNodes.Length; g++)
                     {
-                        var t = double.Clamp(mid + half * gaussNodes[g], low, high);
-                        var vs = Span(varyKnots, varyDegree, t);
-                        Basis(varyKnots, varyDegree, vs, t, nb, db);
+                        int vs;
+                        if (panel is not null && panel[g].Values is not null)
+                        {
+                            vs = panel[g].Span;
+                            panel[g].Values.CopyTo(nb);
+                            panel[g].Derivatives.CopyTo(db);
+                        }
+                        else
+                        {
+                            var t = double.Clamp(mid + half * gaussNodes[g], low, high);
+                            vs = Span(varyKnots, varyDegree, t);
+                            Basis(varyKnots, varyDegree, vs, t, nb, db);
+                            if (panel is not null) panel[g] = new(vs, nb.ToArray(), db.ToArray());
+                        }
                         h.Clear();
                         for (var j = 0; j <= varyDegree; j++)
                         {

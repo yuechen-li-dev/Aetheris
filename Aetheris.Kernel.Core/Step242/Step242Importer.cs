@@ -755,18 +755,20 @@ public static class Step242Importer
         // Edge and surface allocation is complete. Solve each face-local trace
         // against immutable geometry, then publish bindings in STEP order.
         var traceTolerance = double.Max(1e-6d, document.SourceDistanceAccuracyMillimetres ?? 0d);
-        var recovered = Execution.KernelParallel.Map(traces, trace =>
-        {
-            var (kept, surface, edgeId) = trace;
-            var edge = bindings.GetEdgeBinding(edgeId);
-            // STEP cone v starts at its placement circle, ours at the apex.
-            if (surface.Cone is { } cone && cone.StepVOffset != 0d)
-                kept = kept with { Pcurve = kept.Pcurve.Translated(0d, cone.StepVOffset) };
-            if (edge.TrimInterval is { } trim && geometry.TryGetCurve(edge.CurveGeometryId, out var curve)
-                && curve is not null && TrySameParameterTrace(kept, surface, curve, trim, traceTolerance, out var corrected))
-                return (Binding: corrected, Changed: true);
-            return (Binding: kept, Changed: false);
-        }, estimatedWork: traces.Count >= 128 ? TimeSpan.FromMilliseconds(3) : TimeSpan.Zero);
+        (CoedgePcurveBinding Binding, bool Changed)[] recovered;
+        using (BuildPerfTrace.Phase("step.source-traces"))
+            recovered = Execution.KernelParallel.Map(traces, trace =>
+            {
+                var (kept, surface, edgeId) = trace;
+                var edge = bindings.GetEdgeBinding(edgeId);
+                // STEP cone v starts at its placement circle, ours at the apex.
+                if (surface.Cone is { } cone && cone.StepVOffset != 0d)
+                    kept = kept with { Pcurve = kept.Pcurve.Translated(0d, cone.StepVOffset) };
+                if (edge.TrimInterval is { } trim && geometry.TryGetCurve(edge.CurveGeometryId, out var curve)
+                    && curve is not null && TrySameParameterTrace(kept, surface, curve, trim, traceTolerance, out var corrected))
+                    return (Binding: corrected, Changed: true);
+                return (Binding: kept, Changed: false);
+            }, estimatedWork: traces.Count >= 128 ? TimeSpan.FromMilliseconds(3) : TimeSpan.Zero);
         foreach (var trace in recovered)
         {
             bindings.AddPcurveBinding(trace.Binding);
@@ -876,10 +878,12 @@ public static class Step242Importer
             using var recoveryPhase = BuildPerfTrace.Phase("step.pcurve-recovery-and-qualification");
             // Tolerant edges: accept a measured curve-surface gap up to the file's declared accuracy, or 10 µm
             // when it declares none. Beyond that the source is wrong and the edge stays unqualified.
-            var recovery = BrepPcurveRecovery.Populate(
-                body.Topology, body.Geometry, body.Bindings,
-                tolerance: document.PcurveQualificationToleranceMillimetres,
-                sourceTolerance: double.Max(document.SourceDistanceAccuracyMillimetres ?? 0d, BrepPcurveRecovery.TolerantGapFloorMillimetres));
+            BrepPcurveRecoveryResult recovery;
+            using (BuildPerfTrace.Phase("step.reconstruct"))
+                recovery = BrepPcurveRecovery.Populate(
+                    body.Topology, body.Geometry, body.Bindings,
+                    tolerance: document.PcurveQualificationToleranceMillimetres,
+                    sourceTolerance: double.Max(document.SourceDistanceAccuracyMillimetres ?? 0d, BrepPcurveRecovery.TolerantGapFloorMillimetres));
             // Vertices only need to lie within the source's declared distance accuracy of their curves.
             var sourceVertexTolerance = document.SourceDistanceAccuracyMillimetres is > 0d and var accuracy
                 ? new BrepPcurveTopologyEvidence(body.Topology.Vertices.ToDictionary(v => v.Id, _ => accuracy), new HashSet<(CoedgeId, CoedgeId)>())
@@ -1590,6 +1594,7 @@ public static class Step242Importer
         int nextSurfaceGeometryId,
         int faceEntityId)
     {
+        using var phase = BuildPerfTrace.Phase("step.surface");
         var normalizedName = surfaceName.ToUpperInvariant();
         var surfaceToDecodeResult = surfaceEntity is null
             ? BuildInlineSurfaceEntity(faceEntityId, normalizedName, inlineSurfaceArguments)
@@ -3942,7 +3947,7 @@ public static class Step242Importer
                 return double.Sqrt(radial * radial + axial * axial);
             }
             if (curveDomain is not { } domain) return null;
-            return NearestDistance(t => BrepPcurveValidator.Evaluate(curve, t)!.Value, domain, point, (a, b) => (a - b).Length, ref edgeSamples);
+            return NearestDistance(t => BrepPcurveValidator.Evaluate(curve, t)!.Value, domain, point, (a, b) => (a - b).Length, ref edgeSamples, tolerance);
         }
         const int dense = 513;
 
@@ -3976,7 +3981,7 @@ public static class Step242Importer
     }
 
     /// <summary>The distance from <paramref name="target"/> to a curve over <paramref name="domain"/>: a dense scan, then ternary refinement.</summary>
-    private static double NearestDistance<T>(Func<double, T> evaluate, ParameterInterval domain, T target, Func<T, T, double> distance, ref T[]? samples)
+    private static double NearestDistance<T>(Func<double, T> evaluate, ParameterInterval domain, T target, Func<T, T, double> distance, ref T[]? samples, double sufficient = -1d)
     {
         const int dense = 513;
         var step = (domain.End - domain.Start) / (dense - 1d);
@@ -3989,6 +3994,9 @@ public static class Step242Importer
         for (var i = 0; i < dense; i++)
         {
             var d = distance(samples[i], target);
+            // OffCurve asks only whether a witness lies within tolerance.
+            // UV shift ranking still needs the actual minimum.
+            if (d <= sufficient) return d;
             if (d < bestDistance) { bestDistance = d; best = i; }
         }
         var lo = domain.Start + step * double.Max(0, best - 1); var hi = domain.Start + step * double.Min(dense - 1, best + 1);

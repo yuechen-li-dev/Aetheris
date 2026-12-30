@@ -165,13 +165,15 @@ public sealed record PcurveGeometry
     private static SurfaceParameterPoint EvaluateRational(BSpline3Curve curve, IReadOnlyList<double> weights, double parameter)
     {
         var u = System.Math.Clamp(parameter, curve.DomainStart, curve.DomainEnd);
-        var basis = new double[curve.ControlPoints.Count];
+        // Each recurrence reads only the current and next slot. Updating
+        // left-to-right preserves both operands, including at repeated knots.
+        int count = curve.ControlPoints.Count;
+        Span<double> basis = count <= 128 ? stackalloc double[count] : new double[count];
         for (var i = 0; i < basis.Length; i++)
             basis[i] = (u >= curve.FullKnots[i] && u < curve.FullKnots[i + 1])
                 || (u == curve.DomainEnd && i == basis.Length - 1) ? 1d : 0d;
         for (var degree = 1; degree <= curve.Degree; degree++)
         {
-            var next = new double[basis.Length];
             for (var i = 0; i < basis.Length; i++)
             {
                 var leftDenominator = curve.FullKnots[i + degree] - curve.FullKnots[i];
@@ -180,9 +182,8 @@ public sealed record PcurveGeometry
                 var left = leftDenominator == 0d ? 0d : (u - curve.FullKnots[i]) / leftDenominator * basis[i];
                 var right = i + 1 >= basis.Length || rightDenominator == 0d
                     ? 0d : (curve.FullKnots[i + degree + 1] - u) / rightDenominator * basis[i + 1];
-                next[i] = left + right;
+                basis[i] = left + right;
             }
-            basis = next;
         }
         var sumU = 0d;
         var sumV = 0d;

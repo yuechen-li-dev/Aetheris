@@ -114,8 +114,16 @@ public static class BrepImportQualification
 
     /// <summary>Projects actual display evidence; it never repairs or adds geometry.</summary>
     public static BrepImportQualificationReport WithDisplay(BrepBody body, DisplayTessellationResult mesh)
+        => WithDisplay(body, mesh, null);
+
+    /// <summary>Keep the verified successor's STEP evidence separate from viewport
+    /// face IDs. A reimport can renumber faces, so measure coverage on the live body.</summary>
+    public static BrepImportQualificationReport WithDisplay(BrepBody body, DisplayTessellationResult mesh,
+        BrepImportQualificationReport? verifiedRevision)
     {
-        var report = body.ImportQualification ?? Evaluate(body, body.Topology.Faces.Count(), null, 1e-3);
+        var report = verifiedRevision ?? body.ImportQualification ?? Evaluate(body, body.Topology.Faces.Count(), null, 1e-3);
+        if (verifiedRevision is not null && report.BoundFaces != body.Topology.Faces.Count())
+            throw new ArgumentException("The verified STEP face count does not match the revised body.", nameof(verifiedRevision));
         var displayed = mesh.FacePatches.Where(p => p.TriangleIndices.Count > 0).Select(p => p.FaceId).ToHashSet();
         var reasons = new List<ImportQualificationReason>();
         foreach (var face in body.Topology.Faces.Where(f => !displayed.Contains(f.Id)))

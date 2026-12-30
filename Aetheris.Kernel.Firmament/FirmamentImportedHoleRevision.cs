@@ -35,7 +35,8 @@ public static partial class FirmamentBuildAndExport
                 KernelDiagnosticSeverity.Error,
                 "firmament-inline-step-revision-required: Use bounded hole replacements, removals or through drills on one pinned STEP solid. No imported geometry was emitted.", "FirmamentV2.InlineStep")
                 { SourceSpan = solid.SourceSpan is { } span ? new(span.Start, span.Length) : null }]);
-        if (blocks.Count > 0 || (document.Replacements?.Count ?? 0) + document.Removals.Count > 1)
+        if (blocks.Count > 0 || (document.Replacements?.Count ?? 0) + document.Removals.Count > 1 ||
+            document.Removals.Any(r => document.RecognizedRegions!.Any(x => x.RegionName == r.RecognizedRegionName && x.Kind == "Bore")))
             return ExportImportedHoleBatch(document, solid);
         return document.Removals.Count == 1 ? ExportImportedHoleRemoval(document, solid, document.Removals[0])
             : ExportImportedHoleRevision(document, solid, document.Replacements![0]);
@@ -121,6 +122,7 @@ public static partial class FirmamentBuildAndExport
             RetainedPmi = carried.Value.Items,
             DocumentName = document.ModelName,
             RuntimeStepPmi = pmi,
+            RevisedStepQualification = reimport.Value.ImportQualification,
             RuntimeBody = revised.Body,
             RuntimeBodySourceName = solid.Name,
             RuntimeAdmissionDocument = bound,

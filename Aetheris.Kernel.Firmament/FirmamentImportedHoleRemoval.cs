@@ -65,6 +65,7 @@ public static partial class FirmamentBuildAndExport
         return KernelResult<FirmamentStepExportResult>.Success(new(exported.Value, solid.Name, 0, "inline-step-removal", "through-hole-suppression", InlineStepMigration: migration)
         {
             DocumentName = document.ModelName,
+            RevisedStepQualification = roundtrip.Value.ImportQualification,
             RuntimeBody = revised.Body,
             RuntimeBodySourceName = solid.Name,
             RuntimeAdmissionDocument = bound,

@@ -144,13 +144,22 @@ internal static class PmiDrafting
     public static string SizePrefix(Aetheris.Kernel.Core.Step242.Step242SemanticPmiInspectionItem item) =>
         item.Kind == "Diameter" ? "Ø" : item.DimensionKind?.ToLowerInvariant() switch
         {
-            "diameter" or "holediameter" or "counterbore diameter" => "Ø", "counterbore depth" => "↧", "radius" => "R", "spherical diameter" => "SØ", "spherical radius" => "SR",
+            "diameter" or "holediameter" or "counterbore diameter" or "countersink diameter" => "Ø",
+            "counterbore depth" or "countersink depth" => "↧", "radius" => "R", "spherical diameter" => "SØ", "spherical radius" => "SR",
             "toroidal minor diameter" or "toroidal major diameter" => "Ø", "toroidal minor radius" or "toroidal major radius" => "R", _ => ""
         };
 
     /// <summary>One-line text block, optionally boxed (a basic dimension).</summary>
     public static PmiBlock TextBlock(string text, double h, bool boxed = false)
     {
+        // Imported recess depths can stand alone, outside a grouped hole callout.
+        // Use the same vector symbol instead of relying on a font's U+21A7 glyph.
+        if (text.Contains('↧'))
+        {
+            var line = CalloutLine(text.Replace("↧", "{DEPTH}"), h);
+            if (boxed) line.Canvas.Rect(0, 0, line.Width, line.Height);
+            return line;
+        }
         var c = new PmiCanvas();
         var pad = .35 * h; var height = 1.7 * h;
         var width = PmiCanvas.TextWidth(text, h) + 2 * pad;

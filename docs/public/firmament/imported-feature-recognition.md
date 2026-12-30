@@ -1,15 +1,17 @@
-# Imported through-hole revisions
+# Editing holes in imported STEP parts
 
 For chamfers and fillets, see [edge finishes on imported STEP](#edge-finishes-on-imported-step).
 
 On one pinned STEP solid you can move, resize, fill or drill isolated round
-through holes. The imported body remains the source of the stock and trims.
+through holes, counterbores, countersinks and flat-bottom blind holes. The imported body remains the source of the stock and trims.
 Each edit changes only its local openings and walls.
 
-In Helios, open **Graph** and click a bore wall or choose a measured diameter
+In Helios, open **Graph** and click a bore wall, shoulder, taper or flat floor, or choose a measured diameter
 and center from the imported part. Drag the ring or enter the center in model
 coordinates. Change the diameter to resize, or choose **Remove hole** to fill
-both openings. **Add through hole** starts with a click on a flat face.
+the entire opening. To drill a new hole, choose a tool, then click a flat face.
+Set **Hole type** and **End** before applying. Blind depth is measured from
+that face to the flat floor and includes the depth of any recess.
 The preview checks the edited body before **Apply** commits one undoable change.
 Wall distance measures the nearest other trim across the two openings when
 their curves are supported. It does not measure internal walls or establish
@@ -35,6 +37,43 @@ clear the trimmed face boundaries. An ambiguous exit, an intervening surface
 or an unproved clearance blocks the operation. The clearance is a local guard
 in millimetres and must exceed the import uncertainty.
 
+
+## Counterbores, countersinks and blind ends
+
+Use `Hole<Counterbore>` with `counterboreDiameter` and `counterboreDepth`,
+or `Hole<Countersink>` with `countersinkDiameter` and the full included
+`countersinkAngle` in degrees. All three hole types accept `end: ThroughAll`
+or `end: Blind(7mm)` with `termination: Flat`. For example, this is an
+alternative to the previous drill on Plate A.
+
+```firmament
+Modify part {
+    Hole<Counterbore> Seat {
+        on: part.Face("#88")
+        center: Point3(-18mm, -10mm, 9mm)
+        diameter: 6mm
+        counterboreDiameter: 10mm
+        counterboreDepth: 3mm
+        end: Blind(7mm)
+        termination: Flat
+    }
+}
+```
+
+This leaves 4 mm of straight shaft and 4 mm of stock under the floor.
+The compiler checks the whole stock column at the widest diameter. A nearby
+feature below the floor can therefore block an otherwise feasible shallow cut.
+
+To revise an existing compound opening, Helios emits `Recognize` with a
+`Region` of `kind: Bore` listing all its original `stepFaceEntities`,
+then a bounded `Remove`, then a new `Modify` in the same transaction.
+Filling the cavity omits the new cut. The kernel checks the entire connected
+chain again at removal. Partial groups, including a shaft without its shoulder,
+are refused. Source annotations that would lose their target can block removal.
+Recess measurements are exported as diameter and axial depth. The angle
+remains in the conical geometry and Firmament source.
+
+## Moving an existing plain through hole
 
 The executable golden source is
 [`ctc01-hole-move.firmament`](../../../fixtures/Regression/InlineStep/production/ctc01-hole-move.firmament).
@@ -247,11 +286,11 @@ vendor's original dimensions, datums or GD&T.
 
 ## Admission and reports
 
-The current family is isolated principal-axis (X, Y or Z) through holes between
-parallel planar supports in one qualified closed oriented body. Existing hole
-edits retain the support planes and depth. Blind, intersecting, breakout,
-threaded, blended-entry, counterbore, countersink, slot and oblique-axis
-revisions are outside this workflow. Keep imported edge finishes separate.
+Drilling requires one qualified closed oriented body, an isolated principal-axis
+(X, Y or Z) hole and parallel planar stock supports. A plain `Replace` retains
+the support planes and depth. Drill points, intersecting holes, breakouts,
+threads, blended entries, slots, oblique axes and multiple stacked recesses
+are outside this workflow. Keep imported edge finishes separate.
 An unedited pinned body can still be re-exported.
 
 The operation suppresses the old wall/openings, materializes fresh analytic hole

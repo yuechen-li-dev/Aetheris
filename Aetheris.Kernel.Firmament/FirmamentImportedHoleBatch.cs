@@ -27,6 +27,7 @@ public static partial class FirmamentBuildAndExport
         var faces = body.Topology.Faces.ToDictionary(f => f.Id, f => f.Id);
         var edited = new HashSet<FaceId>();
         var generated = new List<Step242SemanticPmiHole>();
+        var recessSizes = new List<Step242SemanticPmiDimension>();
         var names = new HashSet<string>(StringComparer.Ordinal);
         FaceId? Original(string entity) => imported.TopologyMap.TryResolveFaceEntity(entity, out var id) &&
             int.TryParse(id.AsSpan("face-".Length), out var number) ? new(number) : null;
@@ -40,13 +41,22 @@ public static partial class FirmamentBuildAndExport
             {
                 if (!names.Add(drill.Name) || Original(drill.Entry) is not { } support || !faces.TryGetValue(support, out var entry))
                     return Fail("Choose an existing planar face and a unique hole name.");
-                var cut = BrepThroughHoleRevision.DrillThrough(body, entry, drill.Center, drill.Diameter, tolerance, drill.Clearance);
+                var cut = BrepThroughHoleRevision.DrillThrough(body, entry, drill.Center, drill.Diameter, tolerance, drill.Clearance, drill.Profile);
                 if (!cut.IsSuccess) return Fail($"{drill.Name}: {cut.Diagnostics[0].Message} Move the center farther from edges and openings or reduce the diameter.");
                 body = cut.Value.Body;
-                var exit = body.GetFaceSurface(cut.Value.Region.Exit).Plane!.Value;
-                var depth = Math.Abs((drill.Center - exit.Origin).Dot(exit.Normal.ToVector()));
-                generated.Add(new(solid.Name + "." + drill.Name, drill.Diameter, depth, "Shaft", null, null)
+                var key = solid.Name + "." + drill.Name;
+                var family = drill.Profile.Family;
+                generated.Add(new(key, drill.Diameter, cut.Value.Depth, family, null, null)
                     { Name = drill.Name, GeometricFaceIds = [cut.Value.Wall.Value] });
+                if (cut.Value.Recess is { } recess)
+                {
+                    var prefix = family.ToLowerInvariant();
+                    var size = family + "Diameter";
+                    recessSizes.Add(new(key + "." + size, drill.Name + "." + size, prefix + " diameter", recess.Diameter, null, null)
+                        { StandardKind = "diameter", GeometricFaceIds = [recess.Wall.Value] });
+                    recessSizes.Add(new(key + "." + family + "Depth", drill.Name + "." + family + "Depth", prefix + " depth", recess.Depth, null, null)
+                        { GeometricFaceIds = [recess.DepthTarget.Value] });
+                }
                 continue;
             }
 
@@ -56,7 +66,22 @@ public static partial class FirmamentBuildAndExport
             var region = document.RecognizedRegions!.Single(r => r.BodyName == solid.Name && r.RegionName == name);
             var ids = region.FaceRefs.Select(Original).OfType<FaceId>().ToArray();
             if (ids.Length == 0 || ids.Length != region.FaceRefs.Count || !names.Add(move?.ReplacementFeatureName ?? name)
-                || ids.Any(id => !edited.Add(id)) || original.GetFaceSurface(ids[0]).Cylinder is not { } cylinder
+                || ids.Any(id => !edited.Add(id)))
+                return Fail("Select each original hole only once.");
+            if (region.Kind == "Bore" && remove is not null)
+            {
+                if (document.Pmi is { Count: > 0 } || document.PmiBlock?.Records.Count > 0)
+                    return Fail("Rebind authored annotations before removing a hole.");
+                var bore = BrepThroughHoleRevision.DiscoverBores(body, tolerance)
+                    .SingleOrDefault(candidate => candidate.Faces.Length == ids.Length && candidate.Faces.All(ids.Contains));
+                if (bore is null) return Fail("Select the complete original shaft, recess and floor. Partial edits are unsafe.");
+                try { body = BrepThroughHoleRevision.FillBore(body, bore, remove.Within, tolerance); }
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException or NotSupportedException or KeyNotFoundException)
+                { return Fail(e.Message); }
+                foreach (var id in ids) faces.Remove(id);
+                continue;
+            }
+            if (original.GetFaceSurface(ids[0]).Cylinder is not { } cylinder
                 || !ImportedHoleEvidenceAgrees(region, original, ids, 2 * cylinder.Radius))
                 return Fail("Select a distinct, complete original bore for each operation. Edit an earlier change in place.");
             if (move is null)
@@ -95,6 +120,7 @@ public static partial class FirmamentBuildAndExport
         if (!admission.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(admission.Diagnostics);
         var pmi = BuildV2SemanticPmi(bound, [], solid.Name, body: body).ToList();
         pmi.AddRange(generated);
+        pmi.AddRange(recessSizes);
         var targets = ValidateImportedPmiTargets(pmi, body);
         if (!targets.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(targets.Diagnostics);
         var step = Step242Exporter.ExportBody(body, pmi, new Step242ExportOptions
@@ -110,8 +136,9 @@ public static partial class FirmamentBuildAndExport
         return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, solid.Name, 0, "inline-step", "through-hole-batch",
             InlineStepMigration: InlineStepMigrationReportBuilder.Build(bound, solid, emissionStrategy: "through-hole-batch", residualSurgery: true))
         {
+            RevisedStepQualification = reopened.Value.ImportQualification,
             RuntimeBody = body, RuntimeBodySourceName = solid.Name, RuntimeAdmissionDocument = bound, DocumentName = document.ModelName,
-            RuntimeStepPmi = pmi, GeneratedSemanticPmi = generated, RetainedPmi = carried.Value.Items,
+            RuntimeStepPmi = pmi, GeneratedSemanticPmi = [.. generated, .. recessSizes], RetainedPmi = carried.Value.Items,
             MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "Hole", generated.Select(g => g.Name!).ToArray())
         }, [.. step.Diagnostics, .. SourcePmiWarnings(carried.Value, solid.Name, solid.SourceSpan)]);
     }

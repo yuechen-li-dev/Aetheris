@@ -67,7 +67,7 @@ public static partial class FirmamentV2Parser
                 var fields = new FirmamentSyntaxFields(region, diagnostics);
                 var kind = NormalizeRecognitionKind(fields.Reference("Kind") ?? "");
                 var confidence = fields.Reference("Confidence", "medium")!.ToLowerInvariant();
-                if (kind is not ("holeShaft" or "datumPlane" or "Planar" or "Cylindrical" or "FaceSet")) diagnostics.Add(InvalidRecognitionKind);
+                if (kind is not ("Bore" or "holeShaft" or "datumPlane" or "Planar" or "Cylindrical" or "FaceSet")) diagnostics.Add(InvalidRecognitionKind);
                 if (confidence is not ("low" or "medium" or "high" or "certain")) diagnostics.Add(InvalidRecognitionConfidence);
                 var raw = fields.Take("StepFaceEntities");
                 var friendly = fields.Take("Faces");
@@ -277,7 +277,7 @@ public static partial class FirmamentV2Parser
                 { diagnostics.Add(UnknownReplacementBody); continue; }
                 var region = regions.SingleOrDefault(r => r.BodyName == target[0] && r.RegionName == target[1]);
                 if (region is null) { diagnostics.Add(UnknownReplacementRegion); continue; }
-                if (region.Kind != "holeShaft") diagnostics.Add("firmament-imported-hole-removal-kind-unsupported: Remove currently requires a proved HoleShaft region.");
+                if (region.Kind is not ("holeShaft" or "Bore")) diagnostics.Add("firmament-imported-hole-removal-kind-unsupported: Remove requires a proved Bore or HoleShaft region.");
                 if (solid.InlineStep.SourceHashPin is null) diagnostics.Add("firmament-inline-step-source-pin-required: Remove requires a pinned STEP source.");
                 var fields = new FirmamentSyntaxFields(declaration,diagnostics,bind: new ImportedHoleMeasurements(solid,region,diagnostics).Expression);
                 if (fields.Take("Within") is ObjectSyntax obj)
@@ -308,19 +308,35 @@ public static partial class FirmamentV2Parser
         var center = Point(fields.Take("Center"));
         var diameter = fields.Number("Diameter", "mm");
         var clearance = fields.Number("Clearance", "mm", .1);
-        var end = fields.Reference("End");
-        if (d.Modifiers.Count != 0 || d.Name is null ||
-            d.Type.Arguments is not [{ Name: null, Default: null } argument] ||
-            FirmamentSyntaxValues.Reference(argument.Value) != "Shaft" || end is not ("ThroughAll" or "throughAll") ||
+        var end = fields.Take("End");
+        double? blind = null;
+        if (end is CallSyntax { Target: ReferenceSyntax { Name.Text: "Blind" }, Arguments: [{ Name: null, Default: null } depth] }
+            && FirmamentSyntaxValues.TryMeasure(depth.Value, "mm", out var mm) && mm > 0)
+        {
+            blind = mm;
+            if (fields.Reference("Termination") != "Flat")
+                diagnostics.Add("firmament-imported-drill: Select Termination: Flat. A drill-point floor is not supported on imported parts.");
+        }
+        else if (end is not ReferenceSyntax { Name.Text: "ThroughAll" or "throughAll" })
+            diagnostics.Add("firmament-imported-drill: Use ThroughAll or Blind with a positive depth.");
+        var family = d.Type.Arguments is [{ Name: null, Default: null } argument] ? FirmamentSyntaxValues.Reference(argument.Value) : null;
+        BoreProfile profile = family switch
+        {
+            "Counterbore" => new(blind, fields.Number("CounterboreDiameter", "mm"), fields.Number("CounterboreDepth", "mm")),
+            "Countersink" => new(blind, fields.Number("CountersinkDiameter", "mm"), IncludedAngle:
+                FirmamentSyntaxValues.TryMeasure(fields.Take("CountersinkAngle"), "deg", out var angle) ? angle : double.NaN),
+            _ => new(blind)
+        };
+        if (d.Modifiers.Count != 0 || d.Name is null || family is not ("Shaft" or "Counterbore" or "Countersink") ||
             on is not CallSyntax { Target: MemberSyntax { Target: ReferenceSyntax owner, Member.Text: "Face" or "face" },
                 Arguments: [{ Name: null, Default: null } selector] } || owner.Name.Text != solid.Name ||
             StringValue(selector.Value) is not { } entity || !solid.InlineStep!.TopologyMap.TryResolveFaceEntity(entity, out _) ||
             center is null || !double.IsFinite(diameter) || diameter <= 0 || solid.InlineStep.SourceHashPin is null)
         {
-            diagnostics.Add("firmament-imported-drill: Pin the STEP and use Hole<Shaft> with a STEP face, Point3 center, positive diameter and ThroughAll.");
+            diagnostics.Add("firmament-imported-drill: Pin the STEP and select a face, a Point3 center and a positive hole diameter.");
             return null;
         }
-        return new(d.Name.Text, entity, center.Value, diameter, clearance, d.Span);
+        return new(d.Name.Text, entity, center.Value, diameter, clearance, d.Span, profile);
     }
 
     private static FirmamentV2EdgeFinishDecl? BindImportedFinish(FirmamentSyntaxFields fields,

@@ -260,7 +260,7 @@ public static partial class FirmamentBuildAndExport
         var counterbores = Regex.Matches(source, @"\bHole<Counterbore>\s+(?<name>[A-Za-z_]\w*)").Select(m => m.Groups["name"].Value).ToHashSet(StringComparer.Ordinal);
         var calloutExtras = 2 * (document.BoundPmi?.Dimensions ?? []).Count(b => b.Callout && b.Targets.Any(counterbores.Contains));
         var expectedDiameters = pmi.Count(record => record.Kind is FirmamentV2PmiKind.HoleDiameter or FirmamentV2PmiKind.Dimension or FirmamentV2PmiKind.Location or FirmamentV2PmiKind.Distance or FirmamentV2PmiKind.Reference)
-            + calloutExtras + export.GeneratedSemanticPmi.OfType<Step242SemanticPmiHole>().Count();
+            + calloutExtras + export.GeneratedSemanticPmi.Count(record => record is Step242SemanticPmiHole or Step242SemanticPmiDimension);
         var expectedControls = pmi.Count(record => Step242GeometricToleranceKinds.Find(record.Kind.ToString()) is not null)
             + export.GeneratedSemanticPmi.OfType<Step242SemanticPmiGeometricTolerance>().Count();
         foreach (var imported in document.Solids.Select(s => s.InlineStep).OfType<FirmamentV2InlineStepRecord>().Where(s => !s.GeometryOnly))
@@ -3421,12 +3421,18 @@ public static partial class FirmamentBuildAndExport
                 return KernelResult<bool>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
                     $"firmament-v2-imported-pmi-distance-faces: '{distance.Name}' measures between two parallel planar faces; choose two such faces.", "FirmamentV2.Pmi")]);
             }
-            SurfaceGeometryKind[] allowed = item is Step242SemanticPmiDatum ? [SurfaceGeometryKind.Plane, SurfaceGeometryKind.Cylinder] : [SurfaceGeometryKind.Cylinder];
+            SurfaceGeometryKind[] allowed = item switch
+            {
+                Step242SemanticPmiDatum => [SurfaceGeometryKind.Plane, SurfaceGeometryKind.Cylinder],
+                Step242SemanticPmiDimension { DimensionKind: "countersink diameter" or "countersink depth" } => [SurfaceGeometryKind.Cone],
+                Step242SemanticPmiDimension { DimensionKind: "counterbore depth" } => [SurfaceGeometryKind.Plane],
+                _ => [SurfaceGeometryKind.Cylinder]
+            };
             if (item.GeometricFaceIds.Count == 0 || item.GeometricFaceIds.Any(id =>
                 !body.TryGetFaceSurface(new FaceId(id), out var surface) || surface is null || !allowed.Contains(surface.Kind))
                 || item is Step242SemanticPmiDatum && item.GeometricFaceIds.Select(id => body.TryGetFaceSurface(new FaceId(id), out var surface) ? surface?.Kind : null).Distinct().Count() > 1)
                 return KernelResult<bool>.Failure([new(KernelDiagnosticCode.ValidationFailed,
-                    KernelDiagnosticSeverity.Error, $"firmament-v2-imported-pmi-target-kind: '{item.FeatureId}' requires a resolved {(item is Step242SemanticPmiDatum ? "Plane or Cylinder" : "Cylinder")} face. Choose a compatible admitted face.", "FirmamentV2.Pmi")]);
+                    KernelDiagnosticSeverity.Error, $"firmament-v2-imported-pmi-target-kind: '{item.FeatureId}' requires a resolved {string.Join(" or ", allowed)} face. Choose a compatible admitted face.", "FirmamentV2.Pmi")]);
         }
         return KernelResult<bool>.Success(true);
     }

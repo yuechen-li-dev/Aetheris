@@ -176,7 +176,12 @@ export interface AssemblyToolCheck {
   } | null;
 }
 export interface StepFinding { readonly code: string; readonly message: string }
+export interface StepBoreProfile {
+  readonly family: 'Shaft' | 'Counterbore' | 'Countersink'; readonly blindDepth?: number | null;
+  readonly mouthDiameter?: number | null; readonly counterboreDepth?: number | null; readonly includedAngle?: number | null;
+}
 export interface StepHole {
+  readonly profile?: StepBoreProfile; readonly sign?: number;
   readonly feature?: string | null; readonly faces: readonly number[];
   readonly openingWall?: number | null; readonly recessed: boolean;
   readonly id: string; readonly walls: readonly number[]; readonly entry: number;
@@ -186,6 +191,7 @@ export interface StepAsset {
   readonly holes?: readonly StepHole[]; readonly importTolerance?: number;
   readonly path: string; readonly sha256: string; readonly evidence: string;
   readonly originatingSystem?: string | null; readonly exporter?: string | null; readonly organization?: string | null;
+  readonly originalQualification?: StepAsset['qualification'];
   readonly qualification: {
     readonly status: string; readonly geometryStatus: string;
     readonly displayStatus?: string; readonly boundFaces?: number; readonly displayedFaces?: number | null;

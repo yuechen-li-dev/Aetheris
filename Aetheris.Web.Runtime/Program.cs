@@ -800,6 +800,7 @@ public static partial class Program
                 build.Value.RuntimeCorrespondence, boxSource, Revision + 1, featureSources, fieldDisplay == "mesh" ? null : build.Value.Cir, Aetheris.Kernel.Firmament.Visualization.ConceptDisplayProjection.Project(build.Value),
                 importedAsset is not null ? parsed.Document!.Solids.Single().Name : null, annotations,
                 importedAsset, forceFieldTexture: fieldDisplay == "deferred-texture", generated: build.Value.GeneratedSemanticPmi,
+                revisedStep: build.Value.RevisedStepQualification,
                 characteristicPlan: Aetheris.Kernel.Firmament.Cnc.CharacteristicPlan.From(build.Value));
             meshPhase.Dispose();
             var meshMs = watch.Elapsed.TotalMilliseconds;
@@ -1047,9 +1048,25 @@ internal static class WebMeshBuilder
     {
         var discovery = Aetheris.Kernel.Core.Brep.Features.BrepThroughHoleRevision.Discover(source, asset.ImportToleranceMillimetres ?? .001, measureOpenings: true);
         var result = new List<object>();
+        var compound = new HashSet<int>();
+        foreach (var bore in Aetheris.Kernel.Core.Brep.Features.BrepThroughHoleRevision.DiscoverBores(source, asset.ImportToleranceMillimetres ?? .001))
+        {
+            if (source.Bindings.GetFaceBinding(bore.Entry).SourceStepEntityId is not { } entity) continue;
+            var faces = bore.Faces.Select(id => id.Value).ToArray();
+            var walls = bore.Faces.Select(id => source.Bindings.GetFaceBinding(id).SourceStepEntityId).OfType<int>().Order().ToArray();
+            var feature = generated?.OfType<Step242SemanticPmiHole>().FirstOrDefault(h =>
+                h.GeometricFaceIds.Count > 0 && h.GeometricFaceIds.All(faces.Contains))?.Name;
+            if (feature is null && walls.Length != faces.Length) continue;
+            compound.UnionWith(faces);
+            var c = bore.Center;
+            result.Add(new { id = "bore:" + string.Join('+', faces), walls, faces, feature, entry = entity,
+                openingWall = bore.OpeningWall, recessed = bore.Profile.MouthDiameter.HasValue,
+                profile = bore.Profile, center = new[] { c.X, c.Y, c.Z }, axis = bore.Axis, sign = bore.Sign,
+                diameter = bore.Diameter, depth = bore.Depth });
+        }
         foreach (var hole in discovery.Candidates)
         {
-            if (!hole.Recognized || hole.Center is not { } c || hole.EntryFace is not { } entry ||
+            if (hole.WallFaces.Any(compound.Contains) || !hole.Recognized || hole.Center is not { } c || hole.EntryFace is not { } entry ||
                 source.Bindings.GetFaceBinding(new(entry)).SourceStepEntityId is not { } entity) continue;
             var feature = generated?.OfType<Step242SemanticPmiHole>().FirstOrDefault(h =>
                 h.GeometricFaceIds.Count == hole.WallFaces.Count && h.GeometricFaceIds.All(hole.WallFaces.Contains))?.Name;
@@ -1082,7 +1099,8 @@ internal static class WebMeshBuilder
         string? importedBodyName = null, IReadOnlyList<Aetheris.Kernel.Firmament.Visualization.PmiDisplayAnnotation>? annotations = null,
         FirmamentV2InlineStepRecord? importedAsset = null, bool forceFieldTexture = false,
         Aetheris.Kernel.Firmament.Cnc.CharacteristicPlan? characteristicPlan = null,
-        IReadOnlyList<Step242SemanticPmi>? generated = null)
+        IReadOnlyList<Step242SemanticPmi>? generated = null,
+        Aetheris.Kernel.Core.Import.BrepImportQualificationReport? revisedStep = null)
     {
         // Browser WASM has no blocking monitor wait. Use the existing synchronous
         // tessellator authority; the Worker transport supplies UI responsiveness.
@@ -1099,7 +1117,7 @@ internal static class WebMeshBuilder
             proxy = new(() =>
             {
                 var mesh = Build(name, definitionId, entityId, body, out var export, out _, false,
-                    correspondence, source, buildRevision, featureSources, cir, concepts, importedBodyName, annotations, importedAsset, characteristicPlan: characteristicPlan, generated: generated);
+                    correspondence, source, buildRevision, featureSources, cir, concepts, importedBodyName, annotations, importedAsset, characteristicPlan: characteristicPlan, generated: generated, revisedStep: revisedStep);
                 return new(mesh, export!);
             });
             BuildPerfTrace.Count("display.deferred-fields", 1);
@@ -1175,7 +1193,8 @@ internal static class WebMeshBuilder
                 holes = ImportedHoles(importedAsset, body, generated), importTolerance = importedAsset.ImportToleranceMillimetres ?? .001,
                 evidence = importedAsset.CanonicalEvidence, originatingSystem = header?.OriginatingSystem,
                 exporter = header?.PreprocessorVersion, organization = header?.Organization,
-                qualification = Aetheris.Kernel.Core.Import.BrepImportQualification.WithDisplay(body, display) },
+                originalQualification = revisedStep is null ? null : importedAsset.RuntimeBody?.ImportQualification,
+                qualification = Aetheris.Kernel.Core.Import.BrepImportQualification.WithDisplay(body, display, revisedStep) },
             definitions = new[] { new { id = definitionId, identity = entityId, positions = positionArray, normals = normalArray, indices = indexArray, ranges,
                 cir, shader, deferredMesh = proxy is not null, geometryRevision = definitionId, displayPath = shader.Artifact is not null ? "cir" : "mesh", fallbackReason = shader.Reason,
                 concepts = concepts ?? [],

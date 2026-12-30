@@ -12,6 +12,36 @@ namespace Aetheris.Kernel.Core.Tests.Brep.Features;
 public sealed class BrepThroughHoleInsertionTests
 {
     [Theory]
+    [InlineData(1, 0, 0)]
+    [InlineData(-1, 1, 0)]
+    [InlineData(1, 2, 0)]
+    [InlineData(-1, 0, 12)]
+    [InlineData(1, 1, 12)]
+    [InlineData(-1, 2, 12)]
+    public void ProfiledDrillReopensFromEitherSide(int sign, int style, int blind)
+    {
+        var blank = Reopen(BrepPrimitives.CreateBox(20, 20, 20).Value);
+        var entry = blank.Topology.Faces.Single(f => blank.GetFaceSurface(f.Id).Plane is { } p &&
+            System.Math.Abs(p.Normal.ToVector().Z) > .99 && p.Origin.Z * sign > 0);
+        var profile = new BoreProfile(blind == 0 ? null : blind, style == 0 ? null : 10, style == 1 ? 3 : null, style == 2 ? 90 : null);
+        var cut = BrepThroughHoleRevision.DrillThrough(blank, entry.Id, new(0, 0, sign * 10), 6, .001, .1, profile);
+        Assert.True(cut.IsSuccess, string.Join(" | ", cut.Diagnostics.Select(d => d.Message)));
+        var opened = Reopen(cut.Value.Body);
+        if (style != 0 || blind != 0)
+        {
+            var found = Assert.Single(BrepThroughHoleRevision.DiscoverBores(opened, .001));
+            Assert.Equal(sign, found.Sign);
+            Assert.Equal(profile.Family, found.Profile.Family);
+            Assert.Equal(blind == 0 ? 20 : blind, found.Depth, 7);
+            var low = sign > 0 ? 10 - found.Depth : -10;
+            var restored = BrepThroughHoleRevision.FillBore(opened, found,
+                new(new(-6,-6,low), new(6,6,low + found.Depth)), .001);
+            Assert.Equal(6, Reopen(restored).Topology.Faces.Count());
+        }
+        Assert.Equal(7 + (style == 0 ? 0 : style == 1 ? 2 : 1) + (blind == 0 ? 0 : 1), opened.Topology.Faces.Count());
+    }
+
+    [Theory]
     [InlineData(0, 1)]
     [InlineData(1, -1)]
     [InlineData(2, 1)]
@@ -163,7 +193,7 @@ public sealed class BrepThroughHoleInsertionTests
         var inserted = BrepThroughHoleRevision.TryInsert(source, entry, exit, new(-8, 2, 4), 6);
         Assert.True(inserted.IsSuccess, string.Join(" | ", inserted.Diagnostics.Select(item => item.Message)));
 
-        var (body, region, wall) = inserted.Value;
+        var (body, region, wall, _, _) = inserted.Value;
         Assert.InRange((region.Bounds.Min - new Point3D(-11.1, -1.1, -4)).Length, 0, 1e-9);
         Assert.InRange((region.Bounds.Max - new Point3D(-4.9, 5.1, 4)).Length, 0, 1e-9);
         Assert.Equal(3.1, region.ClearanceRadius, 10);

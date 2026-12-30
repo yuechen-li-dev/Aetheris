@@ -41,6 +41,9 @@ public sealed record FirmamentStepExportResult(
     public FirmamentImportedHoleRemovalReport? ImportedHoleRemoval { get; init; }
     public FirmamentNativeRemovalReport? NativeRemoval { get; init; }
     public FirmamentNativeReplacementReport? NativeReplacement { get; init; }
+    // The edited runtime body keeps source IDs for selection. Only the exported
+    // STEP has the orientation evidence derived by the round-trip importer.
+    [JsonIgnore] public Aetheris.Kernel.Core.Import.BrepImportQualificationReport? RevisedStepQualification { get; init; }
     // Lowerer-owned receipts distinguish generated feature PMI from authored projections.
     [JsonIgnore] public IReadOnlyList<Aetheris.Kernel.Core.Step242.Step242SemanticPmi> GeneratedSemanticPmi { get; init; } = [];
     public IReadOnlyList<Assembly.ToleranceStackupResultIr> ToleranceStackups { get; init; } = [];

@@ -10,15 +10,43 @@ using Aetheris.Kernel.Core.Topology;
 
 namespace Aetheris.Kernel.Core.Brep.Features;
 
+/// <summary>Dimensions measured into the material from the selected planar face. Blind depths include the recess.</summary>
+public sealed record BoreProfile(double? BlindDepth = null, double? MouthDiameter = null,
+    double? CounterboreDepth = null, double? IncludedAngle = null)
+{
+    public string Family => IncludedAngle.HasValue ? "Countersink" : CounterboreDepth.HasValue ? "Counterbore" : "Shaft";
+
+    public double Check(double diameter, double thickness, double clearance)
+    {
+        var depth = BlindDepth ?? thickness;
+        if (!double.IsFinite(depth) || depth <= clearance || BlindDepth.HasValue && depth + clearance >= thickness)
+            throw new ArgumentException($"Blind depth must leave more than {clearance:G5} mm of floor in {thickness:G6} mm of stock. Reduce depth or choose Through all.");
+        if (MouthDiameter is not { } mouth)
+        {
+            if (CounterboreDepth.HasValue || IncludedAngle.HasValue) throw new ArgumentException("Set the recess diameter.");
+            return 0;
+        }
+        if (!double.IsFinite(mouth) || mouth <= diameter + 2 * clearance)
+            throw new ArgumentException("Increase the recess diameter to leave a positive shoulder around the shaft.");
+        if (IncludedAngle.HasValue == CounterboreDepth.HasValue || IncludedAngle is <= 0 or >= 180)
+            throw new ArgumentException("Specify a counterbore depth or an included countersink angle between 0 and 180 degrees.");
+        var recess = CounterboreDepth ?? (mouth - diameter) / (2 * double.Tan(IncludedAngle!.Value * double.Pi / 360));
+        if (!double.IsFinite(recess) || recess <= clearance || depth - recess <= clearance)
+            throw new ArgumentException($"The recess must leave more than {clearance:G5} mm of straight shaft. Reduce recess depth or diameter, or increase the included angle.");
+        return recess;
+    }
+}
+
 internal sealed record ThroughHoleInsertionRegion(FaceId Entry, FaceId Exit, ThroughHoleEditBounds Bounds, double ClearanceRadius);
-internal sealed record ThroughHoleInsertionWitness(BrepBody Body, ThroughHoleInsertionRegion Region, FaceId Wall);
+internal sealed record BoreRecessWitness(FaceId Wall, FaceId DepthTarget, double Diameter, double Depth);
+internal sealed record ThroughHoleInsertionWitness(BrepBody Body, ThroughHoleInsertionRegion Region, FaceId Wall, BoreRecessWitness? Recess, double Depth);
 
 public static partial class BrepThroughHoleRevision
 {
     // Only the first opposite material boundary along the selected normal can
     // terminate a bore. A second solid interval behind it is not a through hole.
     internal static KernelResult<ThroughHoleInsertionWitness> DrillThrough(
-        BrepBody source, FaceId entry, Point3D center, double diameter, double tolerance, double clearance)
+        BrepBody source, FaceId entry, Point3D center, double diameter, double tolerance, double clearance, BoreProfile? profile = null)
     {
         KernelResult<ThroughHoleInsertionWitness> Refuse(string message) =>
             KernelResult<ThroughHoleInsertionWitness>.Failure([new(KernelDiagnosticCode.ValidationFailed,
@@ -40,13 +68,13 @@ public static partial class BrepThroughHoleRevision
                     numeric, default, out var inside) && inside)
                 exits.Add(face.Id);
         }
-        return exits.Count == 1 ? TryInsert(source, entry, exits[0], center, diameter, tolerance, clearance)
+        return exits.Count == 1 ? TryInsert(source, entry, exits[0], center, diameter, tolerance, clearance, profile)
             : Refuse("Choose solid material with one parallel exit face. Avoid openings and stacked walls.");
     }
 
     internal static KernelResult<ThroughHoleInsertionWitness> TryInsert(
         BrepBody source, FaceId entry, FaceId exit, Point3D center, double diameter,
-        double tolerance = .001, double clearance = .1)
+        double tolerance = .001, double clearance = .1, BoreProfile? profile = null)
     {
         try
         {
@@ -73,7 +101,12 @@ public static partial class BrepThroughHoleRevision
                 throw new ArgumentException("The supports must bound positive stock thickness and face outward.");
 
             var radius = diameter / 2;
-            var span = radius + clearance;
+            profile ??= new();
+            var recess = profile.Check(diameter, high - low, clearance);
+            var depth = profile.BlindDepth ?? (high - low);
+            // Conservatively authorize the entire column at the widest radius,
+            // including the stock that must remain under a blind floor.
+            var span = (profile.MouthDiameter ?? diameter) / 2 + clearance;
             var box = new Box(WithCoordinate(center - new Vector3D(span, span, span), index, low),
                 WithCoordinate(center + new Vector3D(span, span, span), index, high));
             var numeric = new ToleranceContext(tolerance, 1e-9);
@@ -90,9 +123,10 @@ public static partial class BrepThroughHoleRevision
                     !CylinderClearsRegion(source, face.Id, center, box, span, tolerance, index))
                     throw new ArgumentException($"The region may intersect unrelated face {face.Id.Value}.");
 
-            var (body, wall) = GraftBore(source, center, radius, lower, upper, low, high, tolerance, index);
+            var (body, wall, seatEvidence) = GraftBore(source, center, radius, entry, exit, depth, tolerance, index,
+                entry == upper ? 1 : -1, profile, recess);
             BrepLocalEditValidation.RequireQualified(body, tolerance, source);
-            return KernelResult<ThroughHoleInsertionWitness>.Success(new(body, new(entry, exit, new(box.Min, box.Max), span), wall));
+            return KernelResult<ThroughHoleInsertionWitness>.Success(new(body, new(entry, exit, new(box.Min, box.Max), span), wall, seatEvidence, depth));
         }
         catch (Exception error) when (IsRecognitionFailure(error))
         {
@@ -170,10 +204,12 @@ public static partial class BrepThroughHoleRevision
         return radialGap > clearanceRadius + tolerance + radialDrift;
     }
 
-    private static (BrepBody Body, FaceId Wall) GraftBore(BrepBody stock, Point3D center, double radius,
-        FaceId lower, FaceId upper, double low, double high, double tolerance, int index)
+    private static (BrepBody Body, FaceId Wall, BoreRecessWitness? Recess) GraftBore(BrepBody stock, Point3D center, double radius,
+        FaceId entry, FaceId exit, double depth, double tolerance, int index, int sign, BoreProfile profile, double recess)
     {
-        var wallId = new FaceId(stock.Topology.Faces.Max(item => item.Id.Value) + 1);
+        var faceOffset = stock.Topology.Faces.Max(item => item.Id.Value);
+        var surfaceOffset = stock.Geometry.Surfaces.Max(item => item.Key.Value);
+        var added = new List<FaceId>();
         var topology = new TopologyModel();
         foreach (var vertex in stock.Topology.Vertices) topology.AddVertex(vertex);
         foreach (var edge in stock.Topology.Edges) topology.AddEdge(edge);
@@ -187,7 +223,8 @@ public static partial class BrepThroughHoleRevision
         var geometry = stock.Geometry.Clone();
         var bindings = stock.Bindings.Clone();
         var curveOffset = stock.Geometry.Curves.Max(item => item.Key.Value);
-        var axis = Direction3D.Create(AxisVector(index));
+        var axis = Direction3D.Create(AxisVector(index) * sign);
+        Point3D At(double d) => center - axis.ToVector() * d;
         var radial = Direction3D.Create(AxisVector((index + 1) % 3));
 
         EdgeId AddEdge(VertexId from, VertexId to, CurveGeometry curve, double end)
@@ -200,9 +237,9 @@ public static partial class BrepThroughHoleRevision
             return id;
         }
 
-        (VertexId Vertex, EdgeId Rim) AddRim(double z)
+        (VertexId Vertex, EdgeId Rim) AddRim(double z, double r)
         {
-            var circle = new Circle3Curve(WithCoordinate(center, index, z), axis, radius, radial);
+            var circle = new Circle3Curve(At(z), axis, r, radial);
             var vertex = new VertexId(++vertexOffset);
             topology.AddVertex(new(vertex));
             vertices.Add(vertex, circle.Evaluate(0));
@@ -210,7 +247,7 @@ public static partial class BrepThroughHoleRevision
         }
 
         var loopOwners = new Dictionary<LoopId, FaceId>();
-        LoopId AddLoop(FaceId owner, params (EdgeId Edge, bool Reversed)[] edges)
+        LoopId AddLoop(FaceId owner, FaceBoundaryRole role, params (EdgeId Edge, bool Reversed)[] edges)
         {
             var loop = new LoopId(++loopOffset);
             var ids = edges.Select(_ => new CoedgeId(++useOffset)).ToArray();
@@ -219,34 +256,69 @@ public static partial class BrepThroughHoleRevision
                     ids[(i + ids.Length - 1) % ids.Length], edges[i].Reversed));
             topology.AddLoop(new(loop, ids));
             loopOwners.Add(loop, owner);
-            bindings.AddFaceBoundaryRoleBinding(new(owner, loop,
-                owner == wallId ? FaceBoundaryRole.Outer : FaceBoundaryRole.Inner));
+            bindings.AddFaceBoundaryRoleBinding(new(owner, loop, role));
             return loop;
         }
 
-        // Share each rim vertex with the seam. The two uses of the seam close
-        // the periodic wall and traverse it in opposite directions.
-        var top = AddRim(high);
-        var bottom = AddRim(low);
-        var seam = AddEdge(top.Vertex, bottom.Vertex, CurveGeometry.FromLine(
-            new Line3Curve(vertices[top.Vertex], Direction3D.Create(AxisVector(index) * -1))), high - low);
-        var wallLoop = AddLoop(wallId, (seam, false), (bottom.Rim, false), (seam, true), (top.Rim, true));
-        var supportLoops = new Dictionary<FaceId, LoopId>
+        FaceId Bind(SurfaceGeometry surface, ResolvedFaceOrientation sense)
         {
-            [lower] = AddLoop(lower, (bottom.Rim, true)),
-            [upper] = AddLoop(upper, (top.Rim, false))
-        };
+            var id = new FaceId(++faceOffset);
+            var support = new SurfaceGeometryId(++surfaceOffset);
+            geometry.AddSurface(support, surface);
+            bindings.AddFaceBinding(new(id, support, sense));
+            added.Add(id);
+            return id;
+        }
+
+        FaceId Wall((VertexId Vertex, EdgeId Rim) top, (VertexId Vertex, EdgeId Rim) bottom, SurfaceGeometry surface)
+        {
+            var id = Bind(surface, ResolvedFaceOrientation.Opposed);
+            var delta = vertices[bottom.Vertex] - vertices[top.Vertex];
+            var seam = AddEdge(top.Vertex, bottom.Vertex, CurveGeometry.FromLine(
+                new Line3Curve(vertices[top.Vertex], Direction3D.Create(delta))), delta.Length);
+            var loop = AddLoop(id, FaceBoundaryRole.Outer, (seam, false), (bottom.Rim, false), (seam, true), (top.Rim, true));
+            topology.AddFace(new(id, [loop]));
+            return id;
+        }
+
+        FaceId Floor(double station, EdgeId outer, EdgeId? inner = null)
+        {
+            var id = Bind(SurfaceGeometry.FromPlane(new PlaneSurface(At(station), axis, radial)), ResolvedFaceOrientation.Aligned);
+            var disk = AddLoop(id, FaceBoundaryRole.Outer, (outer, true));
+            topology.AddFace(new(id, inner is { } rim ? [disk, AddLoop(id, FaceBoundaryRole.Inner, (rim, false))] : [disk]));
+            return id;
+        }
+
+        var shaft = AddRim(recess, radius);
+        var bottom = AddRim(depth, radius);
+        var wallId = Wall(shaft, bottom, SurfaceGeometry.FromCylinder(new CylinderSurface(At(depth), axis, radius, radial)));
+        BoreRecessWitness? seatEvidence = null;
+        var mouth = shaft;
+        if (profile.MouthDiameter is { } diameter)
+        {
+            mouth = AddRim(0, diameter / 2);
+            if (profile.IncludedAngle is { } angle)
+            {
+                var cone = Wall(mouth, shaft, SurfaceGeometry.FromCone(new ConeSurface(At(recess), axis, radius, angle * double.Pi / 360, radial)));
+                seatEvidence = new(cone, cone, diameter, recess);
+            }
+            else
+            {
+                var seat = AddRim(recess, diameter / 2);
+                var barrel = Wall(mouth, seat, SurfaceGeometry.FromCylinder(new CylinderSurface(At(recess), axis, diameter / 2, radial)));
+                seatEvidence = new(barrel, Floor(recess, seat.Rim, shaft.Rim), diameter, recess);
+            }
+        }
+        var supportLoops = new Dictionary<FaceId, LoopId> { [entry] = AddLoop(entry, FaceBoundaryRole.Inner, (mouth.Rim, false)) };
+        if (profile.BlindDepth.HasValue) Floor(depth, bottom.Rim);
+        else supportLoops[exit] = AddLoop(exit, FaceBoundaryRole.Inner, (bottom.Rim, true));
         foreach (var face in stock.Topology.Faces)
             topology.AddFace(supportLoops.TryGetValue(face.Id, out var loop)
                 ? face with { LoopIds = face.LoopIds.Append(loop).ToArray() } : face);
-        topology.AddFace(new(wallId, [wallLoop]));
         foreach (var shell in stock.Topology.Shells)
-            topology.AddShell(shell with { FaceIds = shell.FaceIds.Append(wallId).ToArray() });
+            topology.AddShell(shell with { FaceIds = shell.FaceIds.Concat(added).ToArray() });
         foreach (var body in stock.Topology.Bodies) topology.AddBody(body);
 
-        var surfaceId = new SurfaceGeometryId(stock.Geometry.Surfaces.Max(item => item.Key.Value) + 1);
-        geometry.AddSurface(surfaceId, SurfaceGeometry.FromCylinder(new CylinderSurface(WithCoordinate(center, index, low), axis, radius, radial)));
-        bindings.AddFaceBinding(new(wallId, surfaceId, ResolvedFaceOrientation.Opposed));
         // Only build trims for the new uses. Retained trims can have their own
         // parameter sense and qualification, which the complete-body gate checks.
         foreach (var (loopId, owner) in loopOwners)
@@ -263,6 +335,6 @@ public static partial class BrepThroughHoleRevision
                 bindings.AddPcurveBinding(new(use.Id, owner, supportId, trim));
             }
         }
-        return (new(topology, geometry, bindings, vertices, shellRepresentation: stock.ShellRepresentation), wallId);
+        return (new(topology, geometry, bindings, vertices, shellRepresentation: stock.ShellRepresentation), wallId, seatEvidence);
     }
 }

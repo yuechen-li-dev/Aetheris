@@ -67,7 +67,9 @@ foreach (var part in parts)
     var digest = Convert.ToHexString(hash.GetHashAndReset());
     Console.WriteLine(JsonSerializer.Serialize(new
     {
-        part.Id, part.Name, part.Root, part.Faces, eligible, importMs, meshMs, lanes, bytes, phases,
+        part.Id, part.Name, part.Root, part.Faces, part.EquivalentTo, eligible,
+        shells = body.FaceOrientationReport?.Shells,
+        bits = string.Concat(body.Bindings.FaceBindings.Select(b => b.Orientation.IsAlignedWithSurface ? "1" : "0")), importMs, meshMs, lanes, bytes, phases,
         triangles = mesh.Indices.Length / 3, missing = mesh.Ranges!.Count(r => r.TriangleCount == 0), digest
     }));
 }

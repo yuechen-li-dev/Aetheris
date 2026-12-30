@@ -94,6 +94,28 @@ public sealed class Step242AssemblyProductStructureTests
     }
 
     [Fact]
+    public void InspectionReuseRequiresTheEntireOrderedGraphEvenWhenTheChordsMatch()
+    {
+        var step = Step242Exporter.ExportBody(BrepPrimitives.CreateBox(2, 3, 4).Value).Value;
+        var end = step.LastIndexOf("ENDSEC;", StringComparison.Ordinal);
+        var data = step[(step.IndexOf("DATA;", StringComparison.Ordinal) + 5)..end];
+        string Copy(int offset) => Regex.Replace(data, @"#(\d+)", m => $"#{offset + int.Parse(m.Groups[1].Value)}");
+        // Flip a face sense in a third graph. Endpoints, outlines, names and face counts stay identical.
+        var changed = new Regex(@"(ADVANCED_FACE\([^\r\n;]*,)\.([TF])\.\)").Replace(Copy(20000),
+            m => m.Groups[1].Value + (m.Groups[2].Value == "T" ? ".F.)" : ".T.)"), 1);
+        Assert.NotEqual(Copy(20000), changed);
+        var index = Step242AssemblyImporter.OpenInspection(step.Insert(end, Copy(10000) + changed)).Value;
+        var parts = index.Parts.OrderBy(p => p.Root).ToArray();
+        Assert.Equal(3, parts.Length);
+        Assert.Equal(parts[0].Lines, parts[2].Lines);
+        Assert.Null(parts[0].EquivalentTo);
+        Assert.Equal(parts[0].Id, parts[1].EquivalentTo);
+        Assert.Null(parts[2].EquivalentTo);
+        Assert.NotEqual(index.Packet(parts[0].Id).Root, index.Packet(parts[1].Id).Root);
+        Assert.True(index.Packet(parts[1].Id).Materialize().IsSuccess);
+    }
+
+    [Fact]
     public void IsolatedPacketsPreserveSourceUnitsAndStableBodyOrder()
     {
         var step = Step242Exporter.ExportBody(BrepPrimitives.CreateBox(2, 3, 4).Value).Value

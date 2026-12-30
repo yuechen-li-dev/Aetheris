@@ -38,6 +38,7 @@ export interface DisplayShaderArtifact { readonly schema: 'aetheris/display-shad
 /** Opaque, normalized geometry for another worker running this same SDK build. */
 export interface StepInspectionPacket { readonly id: string; readonly root: number; readonly entities: string; readonly millimetresPerUnit: number; readonly accuracyMillimetres: number | null; readonly angleScale: number }
 export interface StepInspectionPart {
+  readonly equivalentTo?: string | null;
   readonly id: string; readonly name: string; readonly root: number | null;
   readonly lines: Float64Array | readonly number[]; readonly faces: number;
 }

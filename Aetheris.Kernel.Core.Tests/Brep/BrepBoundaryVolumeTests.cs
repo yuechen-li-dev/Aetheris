@@ -116,6 +116,36 @@ public sealed class BrepBoundaryVolumeTests
     }
 
     [Fact]
+    public void LongSplineSignPassMatchesTheFullPrimitiveUnderBothOrientations()
+    {
+        var box = Traced(BrepPrimitives.CreateBox(4, 6, 9));
+        var geometry = new BrepGeometryStore();
+        foreach (var (id, curve) in box.Geometry.Curves) geometry.AddCurve(id, curve);
+        double[] u = [-16, 16];
+        double[] v = Enumerable.Range(-16, 33).Select(i => (double)i).ToArray();
+        var multiplicity = v.Select(k => double.Abs(k) == 16 ? 2 : 1).ToArray();
+        foreach (var (id, surface) in box.Geometry.Surfaces)
+        {
+            var plane = surface.Plane!.Value;
+            var net = u.Select(s => (IReadOnlyList<Point3D>)v.Select(t => plane.Evaluate(s, t)).ToArray()).ToArray();
+            geometry.AddSurface(id, SurfaceGeometry.FromBSplineSurfaceWithKnots(new(1, 1, net, "UNSPECIFIED",
+                false, false, false, [2, 2], multiplicity, u, v, "UNSPECIFIED")));
+        }
+        var body = new BrepBody(box.Topology, geometry, box.Bindings);
+        foreach (var face in body.Topology.Faces)
+        foreach (var aligned in new[] { false, true })
+        {
+            Assert.True(BrepBoundaryVolume.TryFaceTerm(body, face.Id, aligned, out var full, out _));
+            Assert.True(BrepBoundaryVolume.TryFaceTerm(body, face.Id, aligned, 1e-6, out var sign, out var reason,
+                out _, orientationSign: true), reason);
+            Near(full.Share, sign.Share);
+            Near(full.ParameterArea, sign.ParameterArea);
+            Near(full.Area, sign.Area);
+            Assert.Equal(full.AgainstLoops, sign.AgainstLoops);
+        }
+    }
+
+    [Fact]
     public void RevolvedSplineDirectrixIntegratesAClosedCylinder()
     {
         var original = Traced(BrepPrimitives.CreateCylinder(3, 7));

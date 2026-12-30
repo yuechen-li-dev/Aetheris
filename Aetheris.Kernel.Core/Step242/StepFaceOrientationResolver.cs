@@ -168,19 +168,22 @@ internal static class StepFaceOrientationResolver
         // The coarse chord scales with the part: a volume-to-area ratio is at most about half the smallest extent,
         // so a chord of a fortieth of it can still decide. When that chord is no coarser than the display mesh's,
         // the display mesh is measured directly instead of twice.
-        var signOptions = SignOptionsFor(localCandidate);
+        DisplayTessellationOptions? signOptions;
         var tessellationSucceeded = false;
         var signedVolumeByComponent = new Dictionary<int, double>();
         // Each component's volume from its exact boundary under the candidate orientation (no mesh), when every face
         // has a boundary integral and each deciding volume is clear of its quadrature's error.
         // A sign rarely needs the integral's full precision, which costs far more on spline trims.
-        if ((BoundaryVolumes(localCandidate, componentByFace, decidingComponents, 1e-6d)
-             ?? BoundaryVolumes(localCandidate, componentByFace, decidingComponents, 1e-10d)) is { } exact)
+        var exact = BoundaryVolumes(localCandidate, componentByFace, decidingComponents, 1e-6d, out var canRefine);
+        if (exact is null && canRefine)
+            exact = BoundaryVolumes(localCandidate, componentByFace, decidingComponents, BrepBoundaryVolume.FullPrecision, out _);
+        if (exact is not null)
         {
             signedVolumeByComponent = exact;
             tessellationSucceeded = true;
             signOptions = null;
         }
+        else signOptions = SignOptionsFor(localCandidate);
         // A pass decides when every deciding component's volume dwarfs what its chord can move. A coarse pass that
         // does not decide says how fine one must be: its volumes and areas give the chord at which they would (an
         // eighth of volume over area, half the bound), so one finer pass is tried before the display mesh.
@@ -370,8 +373,11 @@ internal static class StepFaceOrientationResolver
     }
 
     private static Dictionary<int, double>? BoundaryVolumes(BrepBody candidate, IReadOnlyDictionary<FaceId, int> componentByFace,
-        IReadOnlySet<int> deciding, double precision)
+        IReadOnlySet<int> deciding, double precision, out bool canRefine)
     {
+        canRefine = false;
+        using var phase = BuildPerfTrace.Phase(precision == BrepBoundaryVolume.FullPrecision
+            ? "step.orientation-precise" : "step.orientation-boundary");
         if (componentByFace.Keys.Any(face => !candidate.TryGetFaceSurfaceGeometry(face, out var surface) || surface is null
                 || !BrepBoundaryVolume.CanIntegrate(surface)))
             return null;
@@ -383,12 +389,17 @@ internal static class StepFaceOrientationResolver
         var errors = new Dictionary<int, double>();
         foreach (var (face, component) in componentByFace)
         {
-            if (!candidate.Bindings.TryGetFaceBinding(face, out var binding)
-                || !BrepBoundaryVolume.TryFaceTerm(candidate, face, binding.Orientation.IsAlignedWithSurface, precision, out var term, out _))
+            if (!candidate.Bindings.TryGetFaceBinding(face, out var binding)) return null;
+            if (!BrepBoundaryVolume.TryFaceTerm(candidate, face, binding.Orientation.IsAlignedWithSurface, precision,
+                    out var term, out _, out var reachedQuadrature, orientationSign: true))
+            {
+                canRefine = reachedQuadrature;
                 return null;
+            }
             volumes[component] = volumes.GetValueOrDefault(component) + term.Share;
             errors[component] = errors.GetValueOrDefault(component) + term.ErrorEstimate;
         }
+        canRefine = true;
         foreach (var component in deciding)
             if (!volumes.TryGetValue(component, out var volume) || System.Math.Abs(volume) <= System.Math.Max(VolumeTolerance, 100d * errors[component]))
                 return null;
@@ -399,6 +410,7 @@ internal static class StepFaceOrientationResolver
         BrepBody candidate, IReadOnlyDictionary<FaceId, int> componentByFace, DisplayTessellationOptions? options,
         out Dictionary<int, double> area)
     {
+        using var phase = BuildPerfTrace.Phase("step.orientation-mesh");
         var volumes = new Dictionary<int, double>();
         area = new Dictionary<int, double>();
         var tessellation = BrepDisplayTessellator.Tessellate(candidate, options);

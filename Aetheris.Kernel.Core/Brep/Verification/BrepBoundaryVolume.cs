@@ -92,12 +92,19 @@ public static class BrepBoundaryVolume
     public static bool TryFaceTerm(BrepBody body, FaceId faceId, bool alignedWithSurface, out BrepFaceBoundaryTerm term, out string? reason)
         => TryFaceTerm(body, faceId, alignedWithSurface, FullPrecision, out term, out reason);
 
-    private const double FullPrecision = 1e-10d;
+    internal const double FullPrecision = 1e-10d;
 
     /// <summary>The same, with panels refined until they agree to <paramref name="precision"/>: a caller that needs
     /// only a sign asks for less. The error estimate reports what was reached.</summary>
-    internal static bool TryFaceTerm(BrepBody body, FaceId faceId, bool alignedWithSurface, double precision, out BrepFaceBoundaryTerm term, out string? reason)
+    internal static bool TryFaceTerm(BrepBody body, FaceId faceId, bool alignedWithSurface, double precision,
+        out BrepFaceBoundaryTerm term, out string? reason)
+        => TryFaceTerm(body, faceId, alignedWithSurface, precision, out term, out reason, out _, orientationSign: false);
+
+    internal static bool TryFaceTerm(BrepBody body, FaceId faceId, bool alignedWithSurface, double precision,
+        out BrepFaceBoundaryTerm term, out string? reason, out bool reachedQuadrature, bool orientationSign)
     {
+        // Setup and loop closure failures cannot change with the integration tolerance.
+        reachedQuadrature = false;
         term = default;
         reason = null;
         if (!body.TryGetFaceSurfaceGeometry(faceId, out var surface) || surface is null) { reason = "no surface"; return false; }
@@ -176,9 +183,16 @@ public static class BrepBoundaryVolume
             loops[l] = unwrapped;
         }
 
-        // Integrate along u (∮ G dv) only where some loop winds round v; else along v (−∮ H du), where a winding round
+        // For periodic surfaces use u (∮ G dv) when a loop winds round v, otherwise v (−∮ H du), where a winding round
         // u is closed by du = 0 on the seam.
         var alongU = windings.Any(w => w.V != 0d);
+        // Both Green primitives are valid on a nonperiodic spline patch. On a thread
+        // the V direction can cross hundreds of knot spans at every trim sample.
+        // Put that dimension outside for the cheap sign pass. Keep the standard
+        // primitive for the independent precision retry and published mass properties.
+        if (orientationSign && precision > FullPrecision && surface.BSplineSurfaceWithKnots is { UClosed: false, VClosed: false }
+            && field.KnotsU is { } u && field.KnotsV is { } v && v.Count - 1 > 4 * (u.Count - 1))
+            alongU = true;
         if (alongU && windings.Any(w => w.U != 0d)) { reason = "loops wind round both directions"; return false; }
         var open = alongU ? windings.Sum(w => w.V) : windings.Sum(w => w.U);
         double reference;
@@ -196,6 +210,7 @@ public static class BrepBoundaryVolume
             reference = alongU ? p.U : p.V;
         }
 
+        reachedQuadrature = true;
         // The face's scale: what a share of ∮ x·n dA can be, against which a near-empty panel is converged.
         var scale = 1d;
         foreach (var piece in loops.SelectMany(l => l))

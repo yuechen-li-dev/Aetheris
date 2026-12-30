@@ -4,7 +4,12 @@ using Aetheris.Kernel.Core.Results;
 
 namespace Aetheris.Kernel.Core.Step242;
 
-public sealed record StepInspectionPart(string Id, string Name, int? Root, double[] Lines, int Faces);
+public sealed record StepInspectionPart(string Id, string Name, int? Root, double[] Lines, int Faces)
+{
+    /// <summary>Earlier definition with the same complete ordered entity graph in this file.
+    /// A display hint only. Each definition still owns its own source root and placements.</summary>
+    public string? EquivalentTo { get; init; }
+}
 
 /// <summary>Read-only index of placed solids. Lines are endpoint chords for navigation,
 /// never bounds for engineering use. A missing root identifies an unsupported leaf.</summary>
@@ -31,7 +36,31 @@ public sealed class StepInspection
             }
             else parts.Add(new(def.StableId, def.Name, null, [], 0));
         }
+        // Chords are a cheap candidate filter only. Compare the entire transitive
+        // packet with local reference numbers, including sharing, cycles and trim senses.
+        // Hold comparison strings only for the current group; never share across files.
+        foreach (var group in Enumerable.Range(0, parts.Count).Where(i => parts[i].Root.HasValue)
+                     .GroupBy(i => OutlineHash(parts[i])))
+        {
+            if (group.Count() < 2) continue;
+            var known = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var i in group)
+            {
+                var part = parts[i];
+                var key = Entities(part.Root!.Value, canonical: true, out var complete);
+                if (complete && !known.TryAdd(key, part.Id))
+                    parts[i] = part with { EquivalentTo = known[key] };
+            }
+        }
         Parts = parts;
+
+        static int OutlineHash(StepInspectionPart part)
+        {
+            var hash = new HashCode();
+            hash.Add(part.Faces);
+            foreach (var coordinate in part.Lines) hash.Add(coordinate);
+            return hash.ToHashCode();
+        }
     }
 
     public KernelResult<BrepBody> Materialize(string id) => Step242Importer.ImportExactBrepCore(document, roots[id]);
@@ -41,13 +70,20 @@ public sealed class StepInspection
     public StepInspectionPacket Packet(string id)
     {
         var root = roots[id];
+        return new(id, root, Entities(root, canonical: false, out _), document.SourceMillimetresPerUnit,
+            document.SourceDistanceAccuracyMillimetres, document.PlaneAngleToRadiansScale);
+    }
+
+    private string Entities(int root, bool canonical, out bool complete)
+    {
+        complete = true;
         var text = new StringBuilder("ISO-10303-21;HEADER;FILE_SCHEMA(('AP242'));ENDSEC;DATA;");
         var pending = new Stack<int>();
-        var seen = new HashSet<int>();
+        var numbers = new Dictionary<int, int>();
         string Reference(int target)
         {
-            if (seen.Add(target)) pending.Push(target);
-            return $"#{target}";
+            if (numbers.TryAdd(target, canonical ? numbers.Count + 1 : target)) pending.Push(target);
+            return $"#{numbers[target]}";
         }
         string Format(Step242EntityConstructor c) =>
             c.Name + "(" + string.Join(",", c.Arguments.Select(arg => Step242TextWriter.Serialize(arg, Reference))) + ")";
@@ -56,8 +92,12 @@ public sealed class StepInspection
         while (pending.TryPop(out var next))
         {
             // Leave broken references broken. The same importer will diagnose them on demand.
-            if (document.TryGetEntity(next) is not { IsSuccess: true, Value: var entity }) continue;
-            text.Append('#').Append(next).Append('=');
+            if (document.TryGetEntity(next) is not { IsSuccess: true, Value: var entity })
+            {
+                complete = false;
+                continue;
+            }
+            text.Append('#').Append(numbers[next]).Append('=');
             if (entity.Instance is Step242ComplexEntityInstance complex)
             {
                 text.Append('(');
@@ -67,8 +107,7 @@ public sealed class StepInspection
             else text.Append(Format(entity.Instance.PrimaryConstructor));
             text.Append(';');
         }
-        return new(id, root, text.Append("ENDSEC;END-ISO-10303-21;").ToString(), document.SourceMillimetresPerUnit,
-            document.SourceDistanceAccuracyMillimetres, document.PlaneAngleToRadiansScale);
+        return text.Append("ENDSEC;END-ISO-10303-21;").ToString();
     }
 
     private StepInspectionPart Outline(string id, string name, int root)

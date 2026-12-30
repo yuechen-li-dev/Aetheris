@@ -1,3 +1,9 @@
+MARA VENN
+(c) 2026 Yuechen Li. Licensed under Creative Commons Attribution 4.0 International.
+https://creativecommons.org/licenses/by/4.0/
+The software that draws and builds her is AGPL-3.0: https://github.com/yuechen-li-dev/Aetheris
+Parts made by others keep their own licences, below.
+
 Mara Venn live
 
 Momentum Human Rig (MHR) v1.2.2, Copyright (c) Meta Platforms, Inc. and affiliates. Modified: reshaped, cut open at the eyes and mouth, reduced to one head.

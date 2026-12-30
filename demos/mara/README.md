@@ -17,6 +17,10 @@ python3 pipeline/serve.py
 
 Open the address it prints in a browser with WebGPU. The page loads `three` from a CDN for vector math.
 
+## Download her
+
+Rigged models for other engines are on the [release page](https://github.com/yuechen-li-dev/Aetheris/releases/tag/mara-1.0): standard glTF in metres, 127 joints, 21 face shapes, long hair or crop. `python3 pipeline/release.py <folder>` rebuilds them from `web/data`. They leave out what only the page can do: moving hair strands, light bleeding through skin, and the shape corrections for the eight poses. Joints named `_proc` share out arm and leg twist and need a constraint in your engine.
+
 ## Change her
 
 Python 3 with `numpy scipy opencv-python-headless embreex mediapipe playwright`, plus .NET 10 for the hair. Set `PY` if `python3` is not the right interpreter. Two third-party inputs are not checked in:
@@ -71,7 +75,7 @@ Centimetres in head scale, Y up, facing +Z, floor at y = 23.2. She is 148.7 tall
 
 ## Sources and licences
 
-Repository terms apply to the code and to her as a character asset, except for the parts below, which keep their own licences. Full texts are in `web/notices.txt`.
+She is CC BY 4.0 and the code is AGPL-3.0; see [LICENSE.md](LICENSE.md). The parts below keep their own licences. Full texts are in `web/notices.txt`.
 
 - Body and head topology, skeleton, expressions: Momentum Human Rig, Meta, Apache 2.0. Reshaped and cut.
 - Hands and feet: Antonia Polygon 1.2 by Olaf Delgado-Friedrichs, with phantom3D, MikeJ and others, CC BY 3.0. Refitted to her

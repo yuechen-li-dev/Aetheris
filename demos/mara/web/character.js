@@ -11,7 +11,12 @@ async function bytes(u, onBytes) {
   const out = new Uint8Array(n); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; } return out.buffer;
 }
 /** Data files start with a 16-byte text label. */
-const data = async (u, add) => (await bytes(u, add)).slice(16);
+async function data(u, add) {
+  if (!("packed" in document.documentElement.dataset)) return (await bytes(u, add)).slice(16);
+  // Some hosts will not serve .bin files to everyone, so `pipeline/pack.py` can store them as compressed text instead.
+  const text = new TextDecoder().decode(await bytes(u.replace(/\.bin$/, ".txt"), add)), raw = Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+  return (await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()).slice(16);
+}
 const TYPES = { int16: Int16Array, uint8: Uint8Array, uint16: Uint16Array, uint32: Uint32Array };
 export const TOTAL_BYTES = 18_000_000;
 

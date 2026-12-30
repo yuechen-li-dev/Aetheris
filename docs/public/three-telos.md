@@ -1,5 +1,8 @@
 # Three Telos display
 
+Three Telos draws models in Cadmata and Helios with WebGPU, on top of Three.js scene data. It is
+MIT licensed, so you can use it in any application, including a closed one.
+
 ## Concept Struct wireframes
 
 The **Concepts** button in Helios and Cadmata toggles gold construction wireframes.

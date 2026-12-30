@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Yuechen Li. Part of Three Telos; licence text in Aetheris.Web.Runtime/telos/LICENSE.
 // Finite deterministic policy. Integer score buckets preserve Oct's no-NaN score law.
 // Result: policy (0 reject, 1 stable, 2 clamped, 3 edge), history weight, confidence.
 function Score(confidence: f32): u32 {

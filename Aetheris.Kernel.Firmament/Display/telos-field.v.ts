@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Yuechen Li. Part of Three Telos; licence text in Aetheris.Web.Runtime/telos/LICENSE.
 @space(clip.position) type ClipPosition = float4;
 @material @binding(0)
 record FieldFrame { tint: float4; roughness: f32; /*FieldMembers*/ }

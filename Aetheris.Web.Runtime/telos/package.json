@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "type": "module",
   "description": "Shared engineering WebGPU display substrate",
-  "license": "AGPL-3.0-only",
+  "license": "MIT",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -13,7 +13,8 @@
   "files": [
     "dist",
     "src",
-    "README.md"
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "dependencies": {
     "@types/three": "0.183.1",

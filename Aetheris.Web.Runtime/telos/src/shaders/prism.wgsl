@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Yuechen Li. Part of Three Telos; licence text in Aetheris.Web.Runtime/telos/LICENSE.
 // Adjacent columns share their vertices, except across original B-rep face boundaries.
 // xy and tangent are canonical samples chosen by the kernel for both cap and rail.
 struct Column {

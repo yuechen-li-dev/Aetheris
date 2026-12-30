@@ -4,10 +4,12 @@ Three Telos is an engineering display layer that uses Three.js where Three.js is
 
 Reuse upstream data structures. Own downstream GPU behavior.
 
+Three Telos is [MIT licensed](LICENSE), unlike the rest of Aetheris. Its only runtime dependency is `three`.
+
 Mesh and line shaders are standalone `src/shaders/*.wgsl` source files. The TypeScript loader fetches their static asset URLs before requesting a GPU device; load failures fail initialization with `telos-shader-load`. Package and native browser witness builds copy these files alongside the emitted modules. Vite rewrites the same URLs for production assets. WebGPU validates WGSL during module/pipeline creation. CIR field shaders continue through Copeland's typed VTS compiler.
 
 The optional `TelosHost.create(canvas, diagnostic, signal, { residentPrisms: true })`
-path uses the SDK's shared `prism.wgsl` on the render device. Pass the original
+path uses `src/shaders/prism.wgsl`, which the web SDK also ships, on the render device. Pass the original
 `fromDisplayMesh(model.mesh)` definitions. Use `triangleRange` for overlays
 to keep a single GPU buffer per definition. Cloning a definition by spreading
 its fields requests the ordinary CPU mesh. A pick expands a CPU proxy only

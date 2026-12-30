@@ -1,7 +1,8 @@
 # Third-party notices and data provenance
 
 Aetheris source code is licensed separately under the GNU Affero General
-Public License v3.0 (`AGPL-3.0`), with some libraries also offered under GPLv3;
+Public License v3.0 (`AGPL-3.0`), with some libraries also offered under GPLv3
+and Three Telos under MIT;
 see [LICENSING.md](LICENSING.md). The assets below retain their respective
 licenses, terms, and provenance and are not relicensed as Aetheris source code.
 

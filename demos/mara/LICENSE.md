@@ -6,8 +6,8 @@
 That covers her model files (`mara-venn-*.glb`), everything in `web/data/`, and the images and data files in `pipeline/`, as far as the
 rights in them are ours to give.
 
-**The software** stays under this repository's AGPL-3.0: the code in `web/` and `pipeline/`, Aetheris and Telos. Using a model file
-does not put your project under the AGPL.
+**The software** stays under this repository's AGPL-3.0: the code in `web/` and `pipeline/`, and Aetheris. Three Telos,
+which draws her, is MIT. Using a model file does not put your project under the AGPL.
 
 ## Credit
 

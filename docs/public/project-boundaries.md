@@ -27,7 +27,7 @@ responsibility; Fields emits VTS source without depending on a shader compiler.
 [LICENSING.md](https://github.com/yuechen-li-dev/Aetheris/blob/master/LICENSING.md) is
 the authority. Core, Modules, Fields, Humanoid and Cloth3D are offered under GPLv3 or
 AGPLv3, so a GPLv3 application can use them without the AGPL's network clause. They
-depend only on each other. Every other component is AGPL-3.0-only.
+depend only on each other. Three Telos is MIT. Every other component is AGPL-3.0-only.
 
 Copeland packages retain their own GPL grants. [GPLv3 section 13](https://www.gnu.org/licenses/gpl-3.0.html#section13)
 and [AGPLv3 section 13](https://www.gnu.org/licenses/agpl-3.0.html#section13) allow

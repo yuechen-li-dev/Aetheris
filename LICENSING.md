@@ -1,9 +1,17 @@
 # Aetheris licensing
 
 Aetheris is licensed under the GNU Affero General Public License, version 3 only
-([LICENSE](LICENSE)). Five libraries are also offered under the GNU General Public
-License, and files that Aetheris exports are yours. Commercial licences are available
-on request.
+([LICENSE](LICENSE)). Three Telos, the display layer, is MIT. Five libraries are also
+offered under the GNU General Public License, and files that Aetheris exports are yours.
+Commercial licences are available on request.
+
+## Three Telos is MIT
+
+The display layer in [Aetheris.Web.Runtime/telos](Aetheris.Web.Runtime/telos) is under the
+[MIT License](Aetheris.Web.Runtime/telos/LICENSE), including its shaders. So are two
+Visual TypeScript shader sources kept elsewhere:
+`Aetheris.Kernel.Firmament/Display/telos-field.v.ts`, which defines how a field shader plugs
+into Telos, and `fixtures/three-telos/temporal-policy.v.ts`.
 
 ## Libraries also available under GPLv3
 
@@ -26,7 +34,7 @@ licence stated in their metadata.
 
 Everything else is AGPL-3.0-only unless its own directory says otherwise. That includes
 Firmament, Forge, Continuum, the analysis and manufacturing libraries, the command line,
-Cadmata, and the Telos viewer and web SDK. A program that combines a GPLv3 library with
+Cadmata, and the web SDK. A program that combines a GPLv3 library with
 one of these is allowed by section 13 of both licences; the AGPL's network clause then
 applies to the combination.
 
@@ -45,8 +53,8 @@ The permission does not cover:
 
 - Aetheris programs and libraries themselves, or source files copied from this repository
   by hand;
-- the Telos viewer and web SDK files that accompany an exported web page, which keep their
-  own licence;
+- the web SDK and Three Telos files that accompany an exported web page, which keep their
+  own licences;
 - your input, or third-party models, data and code, which keep their own terms.
 
 ## Other parts

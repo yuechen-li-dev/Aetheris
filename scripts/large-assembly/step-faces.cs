@@ -1,0 +1,49 @@
+#:project ../../Aetheris.Kernel.Firmament/Aetheris.Kernel.Firmament.csproj
+#:property PublishAot=false
+#:property JsonSerializerIsReflectionEnabledByDefault=true
+using System.Diagnostics;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+using Aetheris.Kernel.Core.Brep.Tessellation;
+using Aetheris.Kernel.Core.Execution;
+using Aetheris.Kernel.Core.Step242;
+using Aetheris.Kernel.Firmament.Assembly;
+
+// Match the inspection path, using the same packet in every run.
+// Long budget for comparing results independently of workstation load.
+if (args.Length < 2) throw new ArgumentException("step-faces.cs <assembly.step> <threads> [name substring]");
+KernelParallel.MaxDegree = int.Parse(args[1]);
+var index = Step242AssemblyImporter.OpenInspection(File.ReadAllText(args[0])).Value;
+// Probe the real internal planner without publishing a new kernel API for a benchmark.
+var plan = typeof(BrepDisplayTessellator).GetMethod("PlanPrism", BindingFlags.Static | BindingFlags.NonPublic)!;
+var options = new DisplayTessellationOptions(double.Pi / 16, .3, 6, 64)
+    { Presentation = true, FlatFaces = FlatFaceMeshing.Display };
+var parts = index.Parts
+    .Where(p => p.Root.HasValue && (args.Length == 2 || p.Name.Contains(args[2], StringComparison.OrdinalIgnoreCase)))
+    .OrderByDescending(p => p.Faces);
+foreach (var part in parts)
+{
+    var packet = index.Packet(part.Id);
+    var clock = Stopwatch.StartNew();
+    var body = packet.Materialize().Value;
+    double importMs = clock.Elapsed.TotalMilliseconds;
+    var eligible = plan.Invoke(null, [body, options]) != null;
+    clock.Restart();
+    var mesh = AssemblyDisplayMeshExporter.PreparePartialStepPreview(part.Id, body, TimeSpan.FromMinutes(5));
+    double meshMs = clock.Elapsed.TotalMilliseconds;
+    // Include every display position, triangle, normal, face range and edge. Avoid
+    // unstable timings or diagnostics in the geometry fingerprint.
+    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+    hash.AppendData(System.Runtime.InteropServices.MemoryMarshal.AsBytes(mesh.Positions.AsSpan()));
+    hash.AppendData(System.Runtime.InteropServices.MemoryMarshal.AsBytes(mesh.Normals.AsSpan()));
+    hash.AppendData(System.Runtime.InteropServices.MemoryMarshal.AsBytes(mesh.Indices.AsSpan()));
+    hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(mesh.Ranges));
+    hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(mesh.Edges));
+    var digest = Convert.ToHexString(hash.GetHashAndReset());
+    Console.WriteLine(JsonSerializer.Serialize(new
+    {
+        part.Id, part.Name, part.Root, part.Faces, eligible, importMs, meshMs,
+        triangles = mesh.Indices.Length / 3, missing = mesh.Ranges!.Count(r => r.TriangleCount == 0), digest
+    }));
+}

@@ -62,43 +62,79 @@ public static partial class BrepDisplayTessellator
         var facePatches = new List<DisplayFaceMeshPatch>();
         var faceDiagnostics = new List<DisplayFaceMaterializationDiagnostic>();
 
-        foreach (var face in body.Topology.Faces.OrderBy(f => f.Id.Value))
+        var faces = body.Topology.Faces.OrderBy(f => f.Id.Value).Select(f => f.Id).ToArray();
+        var slots = new KernelResult<DisplayFaceMeshPatch>?[faces.Length];
+        var timeouts = new DisplayTessellationTimeoutException?[faces.Length];
+
+        void Compute(int i)
         {
-            var surfaceKind = TryGetSurfaceKind(body, face.Id);
+            var id = faces[i];
+            var kind = TryGetSurfaceKind(body, id);
             try
             {
-                executionBudget.ThrowIfExpired("FaceDispatch", face.Id, surfaceKind);
-                var faceResult = ExecuteWithinOptionalBudget(
-                    () => TessellateFace(body, face.Id, effectiveOptions, executionBudget),
-                    executionBudget,
-                    "FaceTessellation",
-                    face.Id,
-                    surfaceKind,
+                executionBudget.ThrowIfExpired("FaceDispatch", id, kind);
+                var result = ExecuteWithinOptionalBudget(
+                    () => TessellateFace(body, id, effectiveOptions, executionBudget),
+                    executionBudget, "FaceTessellation", id, kind,
                     executionBudget.Remaining + TimeSpan.FromMilliseconds(250));
+                slots[i] = result;
+            }
+            catch (DisplayTessellationTimeoutException ex) { timeouts[i] = ex; }
+        }
 
-                foreach (var diagnostic in faceResult.Diagnostics)
-                {
-                    faceDiagnostics.Add(new DisplayFaceMaterializationDiagnostic(
-                        face.Id,
-                        surfaceKind?.ToString(),
-                        ExtractPhase(diagnostic.Message),
-                        diagnostic.Source ?? diagnostic.Code.ToString(),
-                        diagnostic.Message));
-                }
-                // A successful partial result can be an empty patch with a trim
-                // rejection warning. Keep that warning alongside the retained mesh.
-                if (faceResult.IsSuccess)
-                    facePatches.Add(faceResult.Value);
-            }
-            catch (DisplayTessellationTimeoutException ex)
+        if (!OperatingSystem.IsBrowser() && faces.Length >= 64 && Execution.KernelParallel.MaxDegree > 1)
+        {
+            // One bounded wait for the whole batch. Each worker is already inside
+            // that wait, so inner phases only read the shared deadline. No pool
+            // worker blocks waiting for a second task per face.
+            var published = new bool[faces.Length];
+            try
             {
-                faceDiagnostics.Add(new DisplayFaceMaterializationDiagnostic(
-                    ex.FaceId ?? face.Id,
-                    ex.SurfaceKind?.ToString() ?? surfaceKind?.ToString(),
-                    ex.Phase,
-                    "Viewer.Tessellation.Timeout",
-                    ex.Message));
+                ExecuteWithinBudget(() =>
+                {
+                    Execution.KernelParallel.Map(Enumerable.Range(0, faces.Length).ToArray(), i =>
+                    {
+                        var previous = insideBudgetedFace;
+                        insideBudgetedFace = true;
+                        try { Compute(i); }
+                        finally { insideBudgetedFace = previous; }
+                        Volatile.Write(ref published[i], true);
+                        return true;
+                    }, TimeSpan.FromMilliseconds(3));
+                    return KernelResult<bool>.Success(true);
+                }, executionBudget, "FaceBatch", timeoutOverride: executionBudget.Remaining + TimeSpan.FromMilliseconds(250));
             }
+            catch (DisplayTessellationTimeoutException)
+            {
+                // A non-cooperative face can outlive the wait. Never read its slot.
+            }
+            for (var i = 0; i < faces.Length; i++)
+            {
+                if (Volatile.Read(ref published[i])) Collect(i);
+                else Timeout(faces[i], new DisplayTessellationTimeoutException("FaceBatch", executionBudget.Elapsed,
+                    faces[i], TryGetSurfaceKind(body, faces[i])));
+            }
+        }
+        else
+        {
+            for (var i = 0; i < faces.Length; i++) { Compute(i); Collect(i); }
+        }
+
+        // Only the coordinator commits patches and diagnostics. All siblings
+        // share the same edge polylines and the single FinishFaces seam pass.
+        void Timeout(FaceId id, DisplayTessellationTimeoutException ex) =>
+            faceDiagnostics.Add(new(ex.FaceId ?? id, ex.SurfaceKind?.ToString() ?? TryGetSurfaceKind(body, id)?.ToString(),
+                ex.Phase, "Viewer.Tessellation.Timeout", ex.Message));
+
+        void Collect(int i)
+        {
+            var id = faces[i];
+            if (timeouts[i] is { } timeout) { Timeout(id, timeout); return; }
+            if (slots[i] is not { } result) throw new InvalidOperationException("Missing face result.");
+            foreach (var diagnostic in result.Diagnostics)
+                faceDiagnostics.Add(new(id, TryGetSurfaceKind(body, id)?.ToString(),
+                    ExtractPhase(diagnostic.Message), diagnostic.Source ?? diagnostic.Code.ToString(), diagnostic.Message));
+            if (result.IsSuccess) facePatches.Add(result.Value);
         }
 
         var edgePolylines = new List<DisplayEdgePolyline>();

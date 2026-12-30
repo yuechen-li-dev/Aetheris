@@ -64,3 +64,12 @@ fn physical(base: vec3<f32>, roughness: f32, metallic: f32, n: vec3<f32>, v: vec
   let linear = select(state.color.rgb * diffuse + vec3<f32>(specular), state.color.rgb, state.parameters.z > 0.5);
   return vec4(pow(max(linear, vec3<f32>(0)), vec3<f32>(1.0 / 2.2)), state.color.a);
 }
+
+// Screen-space bounds at the nearest candidate depth. The query pass never
+// writes color or depth, so waiting components cannot occlude each other.
+@vertex fn visibilityProxy(@builtin(vertex_index) i: u32,
+    @location(0) rect: vec4<f32>, @location(1) depth: f32) -> @builtin(position) vec4<f32> {
+  let x = select(rect.x, rect.z, (i & 1u) != 0u);
+  let y = select(rect.y, rect.w, (i & 2u) != 0u);
+  return vec4<f32>(x, y, depth, 1.0);
+}

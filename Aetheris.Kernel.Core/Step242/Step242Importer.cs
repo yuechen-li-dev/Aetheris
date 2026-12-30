@@ -222,6 +222,7 @@ public static class Step242Importer
         var shellRoleDiagnostics = new List<KernelDiagnostic>();
         var importRepairs = new List<Aetheris.Kernel.Core.Import.ImportQualificationReason>();
         var reparameterizedPcurves = 0;
+        var traces = new List<(CoedgePcurveBinding Binding, SurfaceGeometry Surface, EdgeId Edge)>();
         // Surface binding reports what it did with each spline face (recovered as a primitive, or retained); those
         // findings are the record of how faithfully the file was read, so they travel with the imported body.
         var surfaceBindingDiagnostics = new List<KernelDiagnostic>();
@@ -709,19 +710,8 @@ public static class Step242Importer
                 if (!pcurveBindings.IsSuccess) return KernelResult<BrepBody>.Failure(pcurveBindings.Diagnostics);
                 foreach (var pcurve in pcurveBindings.Value)
                 {
-                    var edgeBinding = bindings.GetEdgeBinding(loop.Coedges.First(c => c.Id == pcurve.CoedgeId).EdgeId);
-                    var kept = pcurve;
-                    // A STEP cone's v starts at its placement circle; ours starts at the apex.
-                    if (surfaceGeometry.Cone is { } cone && cone.StepVOffset != 0d)
-                        kept = kept with { Pcurve = kept.Pcurve.Translated(0d, cone.StepVOffset) };
-                    if (edgeBinding.TrimInterval is { } trim && geometry.TryGetCurve(edgeBinding.CurveGeometryId, out var edgeCurve) && edgeCurve is not null
-                        && TrySameParameterTrace(kept, surfaceGeometry, edgeCurve, trim,
-                            double.Max(1e-6d, document.SourceDistanceAccuracyMillimetres ?? 0d), out var reparameterized))
-                    {
-                        kept = reparameterized;
-                        reparameterizedPcurves++;
-                    }
-                    bindings.AddPcurveBinding(kept);
+                    var edgeId = loop.Coedges.First(c => c.Id == pcurve.CoedgeId).EdgeId;
+                    traces.Add((pcurve, surfaceGeometry, edgeId));
                 }
             }
             var hasDeclaredOuter = classifyResult.Value.Any(loop => loop.IsDeclaredOuter)
@@ -760,6 +750,27 @@ public static class Step242Importer
                 faceSameSenseResult.Value != reversedVoidFaces.Contains(faceEntity.Id));
             supportAlignedBoundary[faceId] = loopOrientation.FaceAligned;
             foreach (var pair in loopOrientation.Loops) supportAlignedLoopBoundary[pair.Key] = pair.Value;
+        }
+
+        // Edge and surface allocation is complete. Solve each face-local trace
+        // against immutable geometry, then publish bindings in STEP order.
+        var traceTolerance = double.Max(1e-6d, document.SourceDistanceAccuracyMillimetres ?? 0d);
+        var recovered = Execution.KernelParallel.Map(traces, trace =>
+        {
+            var (kept, surface, edgeId) = trace;
+            var edge = bindings.GetEdgeBinding(edgeId);
+            // STEP cone v starts at its placement circle, ours at the apex.
+            if (surface.Cone is { } cone && cone.StepVOffset != 0d)
+                kept = kept with { Pcurve = kept.Pcurve.Translated(0d, cone.StepVOffset) };
+            if (edge.TrimInterval is { } trim && geometry.TryGetCurve(edge.CurveGeometryId, out var curve)
+                && curve is not null && TrySameParameterTrace(kept, surface, curve, trim, traceTolerance, out var corrected))
+                return (Binding: corrected, Changed: true);
+            return (Binding: kept, Changed: false);
+        }, estimatedWork: traces.Count >= 128 ? TimeSpan.FromMilliseconds(3) : TimeSpan.Zero);
+        foreach (var trace in recovered)
+        {
+            bindings.AddPcurveBinding(trace.Binding);
+            if (trace.Changed) reparameterizedPcurves++;
         }
 
         foreach (var coedge in coedges)
@@ -3913,6 +3924,9 @@ public static class Step242Importer
             CurveGeometryKind.Ellipse3 => new ParameterInterval(0d, double.Tau),
             _ => null
         };
+        // All targets on this trace search the same 513 parameter values.
+        // Reuse only the dense scan. Each minimum still gets its own refinement.
+        Point3D[]? edgeSamples = null;
         double? OffCurve(Point3D point)
         {
             if (curve.Line3 is { } line)
@@ -3928,19 +3942,20 @@ public static class Step242Importer
                 return double.Sqrt(radial * radial + axial * axial);
             }
             if (curveDomain is not { } domain) return null;
-            return NearestDistance(t => BrepPcurveValidator.Evaluate(curve, t)!.Value, domain, point, (a, b) => (a - b).Length);
+            return NearestDistance(t => BrepPcurveValidator.Evaluate(curve, t)!.Value, domain, point, (a, b) => (a - b).Length, ref edgeSamples);
         }
         const int dense = 513;
-        var traced = new SurfaceParameterPoint[dense];
+
         for (var i = 0; i < dense; i++)
         {
-            traced[i] = source.Evaluate(source.Domain.Start + (source.Domain.End - source.Domain.Start) * i / (dense - 1d));
-            if (Lift(traced[i]) is not { } lifted || OffCurve(lifted) is not { } off || off > tolerance) return false;
+            var uv = source.Evaluate(source.Domain.Start + (source.Domain.End - source.Domain.Start) * i / (dense - 1d));
+            if (Lift(uv) is not { } lifted || OffCurve(lifted) is not { } off || off > tolerance) return false;
         }
 
         var built = BrepPcurveRecovery.TryBuildAtEdgeParameter(surface, curve, trim, tolerance);
         if (built is null) return false;
-        double Nearest(SurfaceParameterPoint target) => NearestDistance(source.Evaluate, source.Domain, target, RawUvDistance);
+        SurfaceParameterPoint[]? uvSamples = null;
+        double Nearest(SurfaceParameterPoint target) => NearestDistance(source.Evaluate, source.Domain, target, RawUvDistance, ref uvSamples);
 
         // ... on the same turn of a periodic support ...
         var periodicU = surface.Kind is SurfaceGeometryKind.Cylinder or SurfaceGeometryKind.Cone or SurfaceGeometryKind.Sphere or SurfaceGeometryKind.Torus;
@@ -3961,14 +3976,19 @@ public static class Step242Importer
     }
 
     /// <summary>The distance from <paramref name="target"/> to a curve over <paramref name="domain"/>: a dense scan, then ternary refinement.</summary>
-    private static double NearestDistance<T>(Func<double, T> evaluate, ParameterInterval domain, T target, Func<T, T, double> distance)
+    private static double NearestDistance<T>(Func<double, T> evaluate, ParameterInterval domain, T target, Func<T, T, double> distance, ref T[]? samples)
     {
         const int dense = 513;
         var step = (domain.End - domain.Start) / (dense - 1d);
+        if (samples is null)
+        {
+            samples = new T[dense];
+            for (var i = 0; i < dense; i++) samples[i] = evaluate(domain.Start + step * i);
+        }
         var best = 0; var bestDistance = double.PositiveInfinity;
         for (var i = 0; i < dense; i++)
         {
-            var d = distance(evaluate(domain.Start + step * i), target);
+            var d = distance(samples[i], target);
             if (d < bestDistance) { bestDistance = d; best = i; }
         }
         var lo = domain.Start + step * double.Max(0, best - 1); var hi = domain.Start + step * double.Min(dense - 1, best + 1);

@@ -1,3 +1,4 @@
+import { recordVisibility } from "./visibility.js";
 import { Matrix4, Vector3, Box3 } from "three";
 import { fieldRect } from "./fieldRect.js";
 import { TelosCamera } from "./camera.js";
@@ -158,6 +159,20 @@ export class TelosHost {
   private fieldView: number[] = [];
   private fieldRects = new WeakMap<Draw<TelosField>, ReturnType<typeof fieldRect>>();
   private leaderItems: readonly TelosLine[] = [];
+  private pendingVisibility?: {
+    bounds: Float32Array<ArrayBuffer>;
+    resolve: (visible?: boolean[]) => void;
+  };
+  /** Test [minX,minY,maxX,maxY,nearestZ] NDC proxies against opaque depth.
+   * Call from beforeFrame. An unavailable result means load conservatively. */
+  queryVisibility(bounds: Float32Array<ArrayBuffer>): Promise<boolean[] | undefined> {
+    if (this.disposed || this.pendingVisibility || this.temporalActive || !bounds.length ||
+        bounds.length % 5 || bounds.length > 4096 * 5) return Promise.resolve(undefined);
+    return new Promise(resolve => {
+      this.pendingVisibility = { bounds, resolve };
+      this.invalidate();
+    });
+  }
   private frameListeners = new Set<() => void>();
   /** Called with current camera matrices before drawing. No separate projection loop. */
   beforeFrame(listener: () => void) {
@@ -984,6 +999,9 @@ export class TelosHost {
     };
     stage("MeshOpaque", surface, (pass) => this.surfaces.drawOpaque(pass));
     passes("opaque", surface);
+    const visibility = this.pendingVisibility;
+    this.pendingVisibility = undefined;
+    const readVisibility = visibility && recordVisibility(this.frame, visibility.bounds);
     // A hover or selection changes neither the rays nor the field materials.
     const view = [...this.renderProjection.elements, this.frame.width, this.frame.height];
     const refresh = view.some((v, i) => this.fieldView[i] !== v);
@@ -1011,6 +1029,8 @@ export class TelosHost {
     stage("Overlay", overlay, (pass) => this.surfaces.drawOverlay(pass) + this.highlights.drawOverlay(pass) + this.accents.draw(pass) + this.annotations.draw(pass) + this.leaders.draw(pass));
     passes("overlay", overlay);
     this.frame.end();
+    if (visibility && readVisibility)
+      void readVisibility().then(visibility.resolve, () => visibility.resolve());
     this.lastFrame = now;
     this.metrics.frames++;
     if (this.displayStale || this.programs !== this.owner.resources.pipelines.size) {
@@ -1069,6 +1089,8 @@ export class TelosHost {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.pendingVisibility?.resolve();
+    this.pendingVisibility = undefined;
     cancelAnimationFrame(this.raf);
     this.raf = 0;
     this.observer?.disconnect();

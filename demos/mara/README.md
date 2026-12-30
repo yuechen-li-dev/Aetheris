@@ -19,7 +19,7 @@ Open the address it prints in a browser with WebGPU. The page loads `three` from
 
 ## Download her
 
-Rigged models for other engines are on the [release page](https://github.com/yuechen-li-dev/Aetheris/releases/tag/mara-1.0): standard glTF in metres, 127 joints, 21 face shapes, long hair or crop. `python3 pipeline/release.py <folder>` rebuilds them from `web/data`. They leave out what only the page can do: moving hair strands, light bleeding through skin, and the shape corrections for the eight poses. Joints named `_proc` share out arm and leg twist and need a constraint in your engine.
+Rigged models for other engines are on the [`mara-1.0` branch](https://github.com/yuechen-li-dev/Aetheris/tree/mara-1.0): [long hair](https://github.com/yuechen-li-dev/Aetheris/raw/mara-1.0/mara-venn-long-hair.glb) or [crop](https://github.com/yuechen-li-dev/Aetheris/raw/mara-1.0/mara-venn-crop.glb). Standard glTF in metres, 127 joints, 21 face shapes. `python3 pipeline/release.py <folder>` rebuilds them from `web/data`. They leave out what only the page can do: moving hair strands, light bleeding through skin, and the shape corrections for the eight poses. Joints named `_proc` share out arm and leg twist and need a constraint in your engine.
 
 ## Change her
 

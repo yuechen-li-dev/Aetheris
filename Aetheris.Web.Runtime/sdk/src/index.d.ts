@@ -198,7 +198,11 @@ export interface StepPrism {
   readonly profile: { readonly kind: 'Rect' | 'RoundedRect' | 'Circle' | 'Slot'; readonly x: number; readonly y: number;
     readonly width: number; readonly length: number; readonly radius: number };
 }
+export interface StepFinish {
+  readonly entity: number; readonly faces: readonly number[]; readonly kind: 'Fillet' | 'Chamfer'; readonly size: number; readonly rim: boolean;
+}
 export interface StepAsset {
+  readonly finishes?: readonly StepFinish[];
   readonly sections?: readonly StepPrism[];
   readonly offsets?: readonly StepOffsetChoice[];
   readonly holes?: readonly StepHole[]; readonly importTolerance?: number;

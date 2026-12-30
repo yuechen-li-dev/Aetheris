@@ -170,6 +170,66 @@ public sealed class ImportedPrismTests
         }
     }
 
+    [Theory]
+    [InlineData("Learn/03-machined-block.firmament")]
+    [InlineData("PMI/showcase-bearing-mount.firmament")]
+    public void FinishTemplatesWorkOnNeutralFilesAndOnTheirReplacements(string file)
+    {
+        var (text,pin,profiles) = Fixture(file);
+        var inspection = FirmamentImportedFeatures.Inspect(text).Value;
+        var rim = Assert.Single(inspection.Finishes);
+        Assert.Equal("Chamfer", rim.Kind);
+        Assert.Equal(1, rim.Size, 7);
+        Assert.True(rim.Rim);
+        Assert.Equal(4, rim.Faces.Length);
+        var templates = Assert.Single(inspection.FinishTemplates);
+        var round = templates.Replace.Replace("1mm", "2mm");
+        var (filleted,hash,after) = Neutral(Revise(text,pin,round));
+        Assert.Equal(profiles.Count,after.Count);
+        var reloaded = FirmamentImportedFeatures.Inspect(filleted).Value;
+        var fillet = Assert.Single(reloaded.Finishes);
+        Assert.Equal("Fillet", fillet.Kind);
+        Assert.Equal(2, fillet.Size, 7);
+        Assert.True(fillet.Rim);
+        var next = Assert.Single(reloaded.FinishTemplates);
+        var square = Neutral(Revise(filleted,hash,next.Remove));
+        Assert.Empty(FirmamentImportedFeatures.Inspect(square.Text).Value.Finishes);
+        var replaced = Neutral(Revise(filleted,hash,next.Replace));
+        Assert.Equal("Chamfer", Assert.Single(FirmamentImportedFeatures.Inspect(replaced.Text).Value.Finishes).Kind);
+        var batch = Neutral(Revise(text,pin,round + "\n" + templates.Remove));
+        Assert.Empty(FirmamentImportedFeatures.Inspect(batch.Text).Value.Finishes);
+        Assert.False(Revise(text,pin,round.Replace("2mm","20mm")).IsSuccess);
+        Assert.False(Revise(text,pin,round.Replace("radius","distance")).IsSuccess);
+        Assert.False(Revise(text,pin,templates.Remove.Replace("#" + rim.Entity,"#" + profiles[0].Entity)).IsSuccess);
+        Assert.False(Revise(text,pin,templates.Remove + "\n" + round).IsSuccess);
+        if (profiles.Count == 3) Assert.False(Revise(text,pin,round,false).IsSuccess);
+    }
+
+    [Theory]
+    [InlineData("Chamfer","distance")]
+    [InlineData("Fillet","radius")]
+    public void IsolatedFinishOnDrilledStockLeavesTheOtherRimAlone(string kind, string field)
+    {
+        var (text,pin,_) = Fixture("Learn/03-machined-block.firmament");
+        var imported = Step242Importer.ImportBody(text).Value;
+        var edge = imported.Topology.Edges.First(e =>
+            imported.TryGetVertexPoint(e.StartVertexId,out var a) && imported.TryGetVertexPoint(e.EndVertexId,out var b) &&
+            Math.Abs(a.Z) < 1e-7 && Math.Abs(b.Z) < 1e-7 && Math.Abs(a.X + 35) < 1e-7 && Math.Abs(b.X + 35) < 1e-7);
+        var entity = imported.Bindings.GetEdgeBinding(edge.Id).SourceStepEntityId;
+        var added = Neutral(Revise(text,pin,$$"""
+            EdgeFinish<{{kind}}> Trim { on: part.Edge("#{{entity}}") target: SingleEdge {{field}}: 1mm }
+            """));
+        var inspection = FirmamentImportedFeatures.Inspect(added.Text).Value;
+        Assert.Equal(2,inspection.Finishes.Count);
+        var single = Assert.Single(inspection.Finishes, f=>!f.Rim);
+        Assert.Equal(kind,single.Kind);
+        var choices = inspection.FinishTemplates.Single(f=>f.Entity==single.Entity);
+        var removed = Neutral(Revise(added.Text,added.Pin,choices.Remove));
+        Assert.True(Assert.Single(FirmamentImportedFeatures.Inspect(removed.Text).Value.Finishes).Rim);
+        var replaced = Neutral(Revise(added.Text,added.Pin,choices.Replace));
+        Assert.NotEqual(kind,Assert.Single(FirmamentImportedFeatures.Inspect(replaced.Text).Value.Finishes,f=>!f.Rim).Kind);
+    }
+
     [Fact]
     public void GuardFeatureAndStockClearance()
     {

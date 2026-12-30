@@ -18,7 +18,8 @@ public static partial class FirmamentBuildAndExport
     {
         KernelResult<FirmamentStepExportResult> Fail(string reason) => KernelResult<FirmamentStepExportResult>.Failure([
             new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
-                "firmament-imported-holes: " + reason, "FirmamentV2.ImportedHoles")]);
+                (document.ModifyBlocks?.Any(m => m.ImportedFinishEdits.Count > 0) == true
+                ? "firmament-imported-finish: " : "firmament-imported-holes: ") + reason, "FirmamentV2.ImportedHoles")]);
         var imported = solid.InlineStep!;
         if (imported.RuntimeBody is not { ImportQualification.GeometryStatus: ImportQualificationStatus.Qualified } original)
             return Fail("Use a qualified, pinned single STEP solid.");
@@ -34,16 +35,32 @@ public static partial class FirmamentBuildAndExport
 
         var offsets = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedOffsets).ToArray();
         var profiles = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedPrisms).ToArray();
-        bool editsSupportFaces = offsets.Length + profiles.Length > 0;
+        var finishEdits = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedFinishEdits).ToArray();
+        bool editsSupportFaces = offsets.Length + profiles.Length + finishEdits.Length > 0;
         if (editsSupportFaces && (document.Pmi is { Count: > 0 } || document.PmiBlock?.Records.Count > 0))
             return Fail("Edit profiles and faces before adding annotations. Existing dimensions or datum references need review.");
         var operations = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedDrills).Select(d => (d.Span.Start, Edit: (object)d))
+            .Concat(finishEdits.Select(o => (o.Span.Start, (object)o)))
             .Concat(profiles.Select(o => (o.Span.Start, (object)o)))
             .Concat(offsets.Select(o => (o.Span.Start, (object)o)))
             .Concat((document.Replacements ?? []).Select(r => (r.SourceSpan!.Start, (object)r)))
             .Concat(document.Removals.Select(r => (r.SourceSpan.Start, (object)r))).OrderBy(p => p.Item1);
         foreach (var (_, operation) in operations)
         {
+            if (operation is ImportedFinishEdit finish)
+            {
+                if (!names.Add(finish.Name)) return Fail("Choose a unique finish edit name.");
+                try
+                {
+                    var revised = BrepImportedEdgeFinish.Revise(body, finish.Entity, finish.Kind, finish.Size, finish.Clearance, tolerance);
+                    foreach (var face in revised.Removed)
+                        if (faces.Remove(face)) edited.Add(face);
+                    body = revised.Body;
+                }
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException or NotSupportedException)
+                { return Fail($"{finish.Name}: {e.Message}"); }
+                continue;
+            }
             if (operation is ImportedPrismEdit edit)
             {
                 if (!names.Add(edit.Name) || Original(edit.Entry) is not { } origin || !faces.TryGetValue(origin, out var profileCap) ||
@@ -173,7 +190,7 @@ public static partial class FirmamentBuildAndExport
         var carried = CarrySourcePmi(document, imported, original, body, faces, edited, solid.SourceSpan);
         if (!carried.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(carried.Diagnostics);
         if (editsSupportFaces && carried.Value.Items.Count > 0)
-            return Fail("The input has semantic annotations. Review and explicitly exclude the source PMI before editing the profile or face, then reapply the requirements.");
+            return Fail("The input has semantic annotations. Review and explicitly exclude the source PMI before changing the geometry, then reapply the requirements.");
         if (carried.Value.Transfer?.Consequences.Any(c => c.Kind == "DIMENSIONAL_SIZE") == true)
             return Fail("A source size governs an edited hole. Keep this edit in a separate revision to verify its size.");
         var map = imported.TopologyMap.FaceEntityToFaceId.Keys.Where(k => Original(k) is { } id && faces.ContainsKey(id))
@@ -197,7 +214,7 @@ public static partial class FirmamentBuildAndExport
         var reopened = Step242Importer.ImportBody(step.Value, new ImportPolicy(PcurveQualificationToleranceMillimetres: tolerance));
         if (!reopened.IsSuccess || reopened.Value.ImportQualification?.GeometryStatus != ImportQualificationStatus.Qualified)
             return Fail("The revised solid failed qualified STEP reimport.");
-        var strategy = profiles.Length > 0 ? "prismatic-feature-edit" : offsets.Length > 0 ? "planar-face-offset" : "through-hole-batch";
+        var strategy = finishEdits.Length > 0 ? "finish-revision" : profiles.Length > 0 ? "prismatic-feature-edit" : offsets.Length > 0 ? "planar-face-offset" : "through-hole-batch";
         return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, solid.Name, 0, "inline-step", strategy,
             InlineStepMigration: InlineStepMigrationReportBuilder.Build(bound, solid, emissionStrategy: strategy, residualSurgery: true))
         {
@@ -205,6 +222,7 @@ public static partial class FirmamentBuildAndExport
             RuntimeBody = body, RuntimeBodySourceName = solid.Name, RuntimeAdmissionDocument = bound, DocumentName = document.ModelName,
             RuntimeStepPmi = pmi, GeneratedSemanticPmi = [.. generated, .. recessSizes], RetainedPmi = carried.Value.Items,
             MaterializedFeatures = [.. FirmamentFeatureAccounting.Receipts(solid.Name, "Hole", generated.Select(g => g.Name!).ToArray()),
+                .. finishEdits.SelectMany(e => FirmamentFeatureAccounting.Receipts(solid.Name, e.Kind is null ? "RemoveFinish" : "ReplaceFinish", [e.Name])),
                 .. profiles.SelectMany(p => FirmamentFeatureAccounting.Receipts(solid.Name, p.Operation, [p.Name])),
                 .. FirmamentFeatureAccounting.Receipts(solid.Name, "OffsetFace", offsets.Select(o => o.Name).ToArray())]
         }, [.. step.Diagnostics, .. SourcePmiWarnings(carried.Value, solid.Name, solid.SourceSpan)]);

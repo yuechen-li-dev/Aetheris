@@ -8,8 +8,8 @@ namespace Aetheris.Kernel.Core.Brep.Surgery;
 /// <summary>Copies the retained boundary and rebinds only the edges changed by a proved local edit.</summary>
 internal static class BrepLocalBoundaryRewrite
 {
-    internal sealed record SharpEdgeEdit(IReadOnlySet<EdgeId> RemovedArcs, IReadOnlySet<EdgeId> MergedRails,
-        Edge Sharp, IReadOnlyDictionary<VertexId, VertexId> Corners, IReadOnlyDictionary<VertexId, Point3D> Points);
+    internal sealed record SharpEdgeEdit(IReadOnlySet<EdgeId> RemovedEnds, IReadOnlyDictionary<EdgeId, Edge> RailReplacements,
+        IReadOnlyDictionary<VertexId, VertexId> Corners, IReadOnlyDictionary<VertexId, Point3D> Points);
 
     internal static BrepBody Apply(BrepBody source, IReadOnlySet<FaceId> removedFaces, IReadOnlySet<LoopId> removedLoops,
         SharpEdgeEdit? sharpen = null)
@@ -30,11 +30,12 @@ internal static class BrepLocalBoundaryRewrite
             topology.AddVertex(new(id));
         }
 
-        Edge RetainEdge(EdgeId id)
+        Edge RetainEdge(EdgeId sourceId)
         {
+            var original = sharpen?.RailReplacements.GetValueOrDefault(sourceId) ?? source.Topology.GetEdge(sourceId);
+            var id = original.Id;
             if (topology.TryGetEdge(id, out var existing)) return existing!;
-            var sharp = sharpen is not null && id == sharpen.Sharp.Id;
-            var original = sharp ? sharpen!.Sharp : source.Topology.GetEdge(id);
+            var sharp = sourceId != id;
             var edge = original with { StartVertexId = Vertex(original.StartVertexId), EndVertexId = Vertex(original.EndVertexId) };
             RetainVertex(edge.StartVertexId);
             RetainVertex(edge.EndVertexId);
@@ -83,12 +84,12 @@ internal static class BrepLocalBoundaryRewrite
                     bindings.AddVertexLoopParameterBinding(parameter);
                 }
                 var uses = loop.CoedgeIds.Select(source.Topology.GetCoedge)
-                    .Where(use => sharpen?.RemovedArcs.Contains(use.EdgeId) != true).ToArray();
+                    .Where(use => sharpen?.RemovedEnds.Contains(use.EdgeId) != true).ToArray();
                 for (var i = 0; i < uses.Length; i++)
                 {
                     var use = uses[i];
-                    var edgeId = sharpen?.MergedRails.Contains(use.EdgeId) == true ? sharpen.Sharp.Id : use.EdgeId;
-                    var edge = RetainEdge(edgeId);
+                    var edge = RetainEdge(use.EdgeId);
+                    var edgeId = edge.Id;
                     var directed = DirectedEdgeUse.Resolve(source.Topology.GetEdge(use.EdgeId), use.IsReversed);
                     var from = Vertex(directed.StartVertexId);
                     var to = Vertex(directed.EndVertexId);

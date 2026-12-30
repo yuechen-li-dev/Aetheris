@@ -127,7 +127,7 @@ public static class BrepAnalyticFaceRemoval
         }
         var endsOfSharp = corners.Keys.ToArray();
         var sharp = new Edge(new(source.Topology.Edges.Max(edge => edge.Id.Value) + 1), endsOfSharp[0], endsOfSharp[1]);
-        var edit = new BrepLocalBoundaryRewrite.SharpEdgeEdit(arcs.ToHashSet(), rails.ToHashSet(), sharp, remapped, corners);
+        var edit = new BrepLocalBoundaryRewrite.SharpEdgeEdit(arcs.ToHashSet(), rails.ToDictionary(id => id, _ => sharp), remapped, corners);
         return BrepLocalBoundaryRewrite.Apply(source, new HashSet<FaceId> { round }, new HashSet<LoopId>(), edit);
     });
 

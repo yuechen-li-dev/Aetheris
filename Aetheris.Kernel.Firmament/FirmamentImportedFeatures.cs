@@ -15,6 +15,8 @@ using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 
 namespace Aetheris.Kernel.Firmament;
 
+public sealed record FinishEditTemplates(int Entity, string Remove, string Replace);
+
 public sealed class ImportedFeatureInspection
 {
     internal ImportedFeatureInspection(string text, BrepBody body, double tolerance)
@@ -23,6 +25,7 @@ public sealed class ImportedFeatureInspection
         SourceHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n')))).ToLowerInvariant();
         Discovery = BrepThroughHoleRevision.Discover(body, tolerance);
+        Finishes = FirmamentImportedFeatures.EditableFinishes(body, tolerance);
     }
     internal string SourceText { get; }
     internal BrepBody Body { get; }
@@ -30,6 +33,14 @@ public sealed class ImportedFeatureInspection
     public string SourceHashKind => "sha256-utf8-lf";
     public double? SourceDistanceAccuracyMillimetres => Body.ImportQualification?.SourceDistanceAccuracyMillimetres;
     public BrepBoundaryEvidence? BoundaryEvidence => Body.BoundaryEvidence;
+    public IReadOnlyList<StepFinish> Finishes { get; }
+    public IEnumerable<FinishEditTemplates> FinishTemplates => Finishes.Select(f => new FinishEditTemplates(
+        f.Entity,
+        $"RemoveFinish Restore {{ on: part.Face(\"#{f.Entity}\") }}",
+        f.Kind == "Chamfer"
+            ? FormattableString.Invariant($"ReplaceFinish<Fillet> Round {{ on: part.Face(\"#{f.Entity}\") radius: {f.Size:G12}mm }}")
+            : FormattableString.Invariant($"ReplaceFinish<Chamfer> Break {{ on: part.Face(\"#{f.Entity}\") distance: {f.Size:G12}mm }}")
+    ));
     public ThroughHoleDiscovery Discovery { get; }
     public IReadOnlyList<FaceBlendRecognition> RecognizeBlends() => BlendRecognition.Recognize(Body);
 }
@@ -50,6 +61,9 @@ public sealed record ImportedFeatureRemovalPlan(string Source, string Candidate,
 /// admission belongs exclusively to the existing production kernel/compiler.</summary>
 public static class FirmamentImportedFeatures
 {
+    public static IReadOnlyList<StepFinish> EditableFinishes(BrepBody body, double tolerance = .001) =>
+        BrepImportedEdgeFinish.Discover(body, tolerance);
+
     public static IReadOnlyList<StepPrism> EditableSections(BrepBody body) => Cnc.StepPlateRecovery.EditableSections(body);
 
     public const double AuthoringIncrementMillimetres = .1;

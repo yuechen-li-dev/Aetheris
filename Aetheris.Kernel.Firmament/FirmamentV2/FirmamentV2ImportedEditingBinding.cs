@@ -302,6 +302,29 @@ public static partial class FirmamentV2Parser
         return FirmamentSyntaxFields.Object(obj.Type is null ? obj with { Type = new ReferenceSyntax(new(type, obj.Span), obj.Span) } : obj, null, diagnostics);
     }
 
+    private static ImportedFinishEdit? BindImportedFinishEdit(FirmamentSyntaxFields fields, List<string> diagnostics, FirmamentV2SolidBinding solid)
+    {
+        var d = fields.Declaration;
+        var remove = d.Type.Name.Text == "RemoveFinish";
+        var kind = d.Type.Arguments is [{ Name: null, Default: null } arg] ? FirmamentSyntaxValues.Reference(arg.Value) : null;
+        if (d.Modifiers.Count != 0 || d.Name is null || (remove ? d.Type.Arguments.Count != 0 : kind is not ("Fillet" or "Chamfer")) ||
+            fields.Take("On") is not CallSyntax { Target: MemberSyntax { Target: ReferenceSyntax owner, Member.Text: "Face" or "face" },
+                Arguments: [{ Name: null, Default: null } selector] } || owner.Name.Text != solid.Name ||
+            StringValue(selector.Value) is not { } face || !solid.InlineStep!.TopologyMap.TryResolveFaceEntity(face, out _) ||
+            !int.TryParse(face.TrimStart('#'), out var entity) || solid.InlineStep.SourceHashPin is null)
+        {
+            diagnostics.Add("firmament-imported-finish: Pin the STEP and select a finish face for RemoveFinish, ReplaceFinish<Fillet> or ReplaceFinish<Chamfer>.");
+            return null;
+        }
+        if (remove) return new(d.Name.Text, entity, null, 0, 0, d.Span);
+        var field = kind == "Fillet" ? "Radius" : "Distance";
+        var size = fields.Number(field, "mm", 0);
+        var clearance = fields.Number("Clearance", "mm", .1);
+        if (!double.IsFinite(size) || size <= 0 || !double.IsFinite(clearance) || clearance <= 0)
+            diagnostics.Add($"firmament-imported-finish: Specify positive {field} and clearance in millimetres.");
+        return new(d.Name.Text, entity, kind, size, clearance, d.Span);
+    }
+
     private static ImportedPrismEdit? BindImportedPrism(FirmamentSyntaxFields fields, List<string> diagnostics, FirmamentV2SolidBinding solid)
     {
         var d = fields.Declaration;

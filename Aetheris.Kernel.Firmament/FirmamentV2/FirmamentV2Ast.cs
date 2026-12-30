@@ -240,11 +240,13 @@ public sealed record FirmamentV2ModifyBlock(
     IReadOnlyList<FirmamentV2EdgeFinishDecl>? EdgeFinishes = null,
     IReadOnlyList<FirmamentV2PerforationDecl>? Perforations = null)
 {
+    internal IReadOnlyList<ImportedFinishEdit> ImportedFinishEdits { get; init; } = [];
     internal IReadOnlyList<ImportedPrismEdit> ImportedPrisms { get; init; } = [];
     internal IReadOnlyList<ImportedFaceOffset> ImportedOffsets { get; init; } = [];
     internal IReadOnlyList<ImportedDrill> ImportedDrills { get; init; } = [];
     public FirmamentV2ModifyBlock(string TargetSolid, IReadOnlyList<FirmamentV2RegionDecl> Regions) : this(TargetSolid, Regions, []) { }
 }
+internal sealed record ImportedFinishEdit(string Name, int Entity, string? Kind, double Size, double Clearance, FirmamentV2SourceSpan Span);
 internal sealed record ImportedPrismEdit(string Name, string Entry, bool Boss, double? Size, double? X, double? Y,
     double? Width, double? Length, double? Radius, double? Diameter, double Clearance, FirmamentV2SourceSpan Span)
 {

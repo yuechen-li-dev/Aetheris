@@ -258,6 +258,7 @@ public static partial class FirmamentV2Parser
             if (modify.Body is { Statements.Count: 0 }) continue;
             var holes = new List<FirmamentV2SemanticHoleDecl>(); var finishes = new List<FirmamentV2EdgeFinishDecl>(); var perforations = new List<FirmamentV2PerforationDecl>();
             var offsets = new List<ImportedFaceOffset>();
+            var finishEdits = new List<ImportedFinishEdit>();
             var prisms = new List<ImportedPrismEdit>();
             var drills = new List<ImportedDrill>();
             foreach (var statement in modify.Body?.Statements ?? [])
@@ -267,6 +268,9 @@ public static partial class FirmamentV2Parser
                 var diagnosticStart = diagnostics.Count;
                 switch (feature.Type.Name.Text)
                 {
+                    case "RemoveFinish" or "ReplaceFinish" when solid.InlineStep is not null:
+                        if (BindImportedFinishEdit(fields, diagnostics, solid) is { } revision) finishEdits.Add(revision);
+                        break;
                     case "ResizePocket" or "ResizeBoss" or "RemovePocket" or "RemoveBoss" when solid.InlineStep is not null:
                         if (BindImportedPrism(fields, diagnostics, solid) is { } prism) prisms.Add(prism);
                         break;
@@ -307,7 +311,7 @@ public static partial class FirmamentV2Parser
                 (solid.Cylinder is null || holes.Count > 0 || finishes.Count > 0 || perforations.Count != 1 ||
                  perforations.Any(p => p.SupportFace != "OuterWall" || p.Layout is not ("CylindricalGrid" or "CylindricalStaggered"))))
                 diagnostics.Add("firmament-v2-hollow-modify-unsupported");
-            modifies.Add(new(solid.Name, [], holes, finishes, perforations) { ImportedDrills = drills, ImportedOffsets = offsets, ImportedPrisms = prisms });
+            modifies.Add(new(solid.Name, [], holes, finishes, perforations) { ImportedDrills = drills, ImportedOffsets = offsets, ImportedPrisms = prisms, ImportedFinishEdits = finishEdits });
         }
         foreach (var group in modifies.GroupBy(m => m.TargetSolid))
         {

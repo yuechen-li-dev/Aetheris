@@ -525,3 +525,43 @@ bores are supported on a boss. Remove the boss before adding new holes on
 that face. To refer to the rebuilt bore in another hole edit, export and
 reimport the revised STEP. The original bore wall selectors expire with
 the removed feature. Review and explicitly exclude source PMI as above.
+
+### Change an existing chamfer or fillet
+
+Run `aetheris imported-features inspect part.step --json`. Read
+`inspection.finishes` for the measured kind, size in mm, group scope and
+representative STEP entity. `inspection.finishTemplates` contains matching
+`remove` and `replace` declarations for a body named `part`. Always use
+`entity` for the STEP selector. `faces` lists runtime face IDs for picking.
+
+For example, to turn the Machined block’s outer chamfer into a round,
+place the following block after the pinned `InlineStep part` declaration.
+Substitute the selector returned for your file. Use `inspection.sourceHash`
+as `textSha256` if pinning the normalized source text.
+
+```firmament
+Modify part {
+  ReplaceFinish<Fillet> Round { on: part.Face("#581") radius: 2mm }
+}
+```
+
+To change the same group again in the same revision, keep that selector.
+For a bevel use `ReplaceFinish<Chamfer> Break { on: part.Face("#581") distance: 1.5mm }`.
+To restore the intersection of the support planes use
+`RemoveFinish Square { on: part.Face("#581") }`. Removal retires the selector.
+After exporting and reopening a STEP file, inspect it again for new selectors.
+
+- A single straight convex edge needs perpendicular planar supports and flat
+  ends. A uniform convex polygon rim changes as a group, including its
+  mitres. Pick the finish strip, not the adjoining top face. Recognition
+  describes the geometry and cannot establish the original author's intent.
+- Fillets have constant radius. Chamfers have equal legs. Optional `clearance`
+  on replacement defaults to 0.1 mm. Both dimensions must exceed the import
+  tolerance. The compiler rechecks the restored sharp edge and replacement
+  against nearby boundaries. Reduce the requested size if it reaches a hole.
+- A rounded pocket profile uses `ResizePocket` and `cornerRadius`. Circular
+  edge breaks, partial chains, unequal setbacks, variable blends, freeform
+  corners and interrupted rails are outside this edit. Inspection is a
+  proposal. Only a successful build verifies the result and its STEP reimport.
+- For a part with source PMI, review the requirements and explicitly exclude
+  the original annotations with `geometryOnly: true` before changing the finish.

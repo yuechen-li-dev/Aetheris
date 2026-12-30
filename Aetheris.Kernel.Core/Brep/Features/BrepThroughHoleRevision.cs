@@ -33,7 +33,7 @@ public sealed record ThroughHoleRemovalResult(BrepBody Body, string FeatureId, I
     FaceId EntryFace, FaceId ExitFace, double Diameter, double Depth, ThroughHoleEditBounds Within,
     IReadOnlyDictionary<FaceId, FaceId> FaceCorrespondence, int PreservedFaces, int PreservedEdges);
 
-/// <summary>Atomic, same-size through-hole replacement in a certified constant-stock
+/// <summary>Atomic through-hole replacement or resizing in a certified constant-stock
 /// prism. It retains the residual BRep and constructs new analytic hole geometry.
 /// The admitted family is principal-axis, isolated, round and through two planar supports.</summary>
 public static partial class BrepThroughHoleRevision
@@ -63,14 +63,14 @@ public static partial class BrepThroughHoleRevision
                 throw new ArgumentException("The selected faces do not equal the complete connected cylindrical wall group.");
             if (region.Openings.SingleOrDefault(o => o.Face.Id == request.EntryFace).Face is not { } entry)
                 throw new ArgumentException("The entry face must be one of the proved planar supports.");
-            if (!double.IsFinite(request.Diameter) || request.Diameter <= 0 || System.Math.Abs(request.Diameter / 2 - region.Cylinder.Radius) > Tol)
-                throw new ArgumentException("This revision admits unchanged diameter only; resizing is unsupported.");
+            if (!double.IsFinite(request.Diameter) || request.Diameter <= 2 * request.ImportToleranceMillimetres)
+                throw new ArgumentException("Choose a diameter greater than twice the import uncertainty.");
             if (!Finite(request.Center) || System.Math.Abs(Coordinate(request.Center, region.Axis) - Coordinate(Surface(source, entry.Id).Plane!.Value.Origin, region.Axis)) > Tol)
                 throw new ArgumentException("The world-space center must lie on the selected entry plane.");
             var sourceBox = new Box(request.Within.Min, request.Within.Max);
             var destination = request.DestinationWithin ?? request.Within;
             var destinationBox = new Box(destination.Min, destination.Max);
-            Authorize(source, region, [(sourceBox, region.Cylinder.Origin), (destinationBox, request.Center)], request.ImportToleranceMillimetres);
+            Authorize(source, region, [(sourceBox, region.Cylinder.Origin, region.Cylinder.Radius), (destinationBox, request.Center, request.Diameter / 2)], request.ImportToleranceMillimetres);
             if (request.DestinationWithin is not null)
                 foreach (var opening in region.Openings)
                 {
@@ -117,7 +117,7 @@ public static partial class BrepThroughHoleRevision
                 throw new ArgumentException("Select the complete distinct cylindrical wall set.");
             var region = Recognize(source, request.WallFaces[0]);
             if (!region.Walls.SetEquals(request.WallFaces)) throw new ArgumentException("The selected faces do not equal the complete connected cylindrical wall group.");
-            Authorize(source, region, [(new(request.Within.Min, request.Within.Max), region.Cylinder.Origin)], request.ImportToleranceMillimetres);
+            Authorize(source, region, [(new(request.Within.Min, request.Within.Max), region.Cylinder.Origin, region.Cylinder.Radius)], request.ImportToleranceMillimetres);
             var body = Suppress(source, region);
             BrepLocalEditValidation.RequireQualified(body, request.ImportToleranceMillimetres, source);
             var map = body.Topology.Faces.ToDictionary(f => f.Id, f => f.Id);
@@ -144,15 +144,15 @@ public static partial class BrepThroughHoleRevision
     static double Coordinate(Point3D p, int axis) => axis switch { 0 => p.X, 1 => p.Y, _ => p.Z };
     static Point3D WithCoordinate(Point3D p, int axis, double value) => axis switch { 0 => new(value,p.Y,p.Z), 1 => new(p.X,value,p.Z), _ => new(p.X,p.Y,value) };
     static Vector3D Radial(Vector3D v, int axis) => v - AxisVector(axis) * v.Dot(AxisVector(axis));
-    static void Authorize(BrepBody source, Region region, (Box Bounds, Point3D Center)[] edits, double tolerance)
+    static void Authorize(BrepBody source, Region region, (Box Bounds, Point3D Center, double Radius)[] edits, double tolerance)
     {
-        foreach (var (box, center) in edits)
+        foreach (var (box, center, radius) in edits)
         {
             if (!Finite(box.Min) || !Finite(box.Max) || box.Min.X >= box.Max.X || box.Min.Y >= box.Max.Y || box.Min.Z >= box.Max.Z
                 || System.Math.Abs(Coordinate(box.Min, region.Axis) - region.Low) > Tol || System.Math.Abs(Coordinate(box.Max, region.Axis) - region.High) > Tol)
                 throw new ArgumentException("Each edit region must be finite and span exactly the two support planes.");
-            for (var i = 0; i < 3; i++) if (i != region.Axis && (Coordinate(center,i) - region.Cylinder.Radius <= Coordinate(box.Min,i) + Tol
-                || Coordinate(center,i) + region.Cylinder.Radius >= Coordinate(box.Max,i) - Tol))
+            for (var i = 0; i < 3; i++) if (i != region.Axis && (Coordinate(center,i) - radius <= Coordinate(box.Min,i) + tolerance
+                || Coordinate(center,i) + radius >= Coordinate(box.Max,i) - tolerance))
                 throw new ArgumentException("The source/destination region must contain its complete hole with positive clearance.");
         }
         var authorized = region.Walls.Concat(region.Openings.Select(o => o.Face.Id)).ToHashSet();
@@ -165,16 +165,16 @@ public static partial class BrepThroughHoleRevision
     static void RequireQualified(BrepBody body, double tolerance) =>
         BrepLocalEditValidation.RequireQualified(body, tolerance);
 
-    static Region Recognize(BrepBody body, FaceId seed)
+    static Region Recognize(BrepBody body, FaceId seed, Dictionary<EdgeId, FaceId[]>? knownIncidence = null)
     {
         var cylinder = Surface(body, seed).Cylinder ?? throw new ArgumentException("Seed must be cylindrical.");
         var axis = PrincipalAxis(cylinder);
-        var incidence = Incidence(body);
+        var incidence = knownIncidence ?? Incidence(body);
         var walls = ConnectedWalls(body, seed, cylinder, incidence);
         if (walls.Any(id => body.Bindings.GetFaceBinding(id).Orientation.IsAlignedWithSurface)) throw new ArgumentException("Not an inward cylindrical void wall.");
         var wallEdges = walls.SelectMany(id => Edges(body, body.Topology.GetFace(id))).ToHashSet();
         var openings = new List<(Face Face, Loop Loop)>();
-        foreach (var face in body.Topology.Faces.Where(f => !walls.Contains(f.Id)))
+        foreach (var face in wallEdges.SelectMany(edge => incidence[edge]).Distinct().Where(id => !walls.Contains(id)).Select(body.Topology.GetFace))
             foreach (var loop in face.LoopIds.Select(body.Topology.GetLoop))
             {
                 var edges = loop.CoedgeIds.Select(id => body.Topology.GetCoedge(id).EdgeId).ToArray();

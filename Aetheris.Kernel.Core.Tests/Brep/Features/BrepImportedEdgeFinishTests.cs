@@ -75,7 +75,7 @@ public sealed class BrepImportedEdgeFinishTests
         var blank = Reopen(BrepPrimitives.CreateBox(40, 30, 8).Value);
         var entry = FaceAt(4);
         var exit = FaceAt(-4);
-        var drilled = BrepThroughHoleRevision.TryInsertZ(blank, entry, exit, new(15, 0, 4), 4);
+        var drilled = BrepThroughHoleRevision.TryInsert(blank, entry, exit, new(15, 0, 4), 4);
         Assert.True(drilled.IsSuccess, string.Join(" | ", drilled.Diagnostics.Select(item => item.Message)));
         var source = Reopen(drilled.Value.Body);
         var selected = EdgeAt(source, new(20, -15, 4), new(20, 15, 4));
@@ -118,7 +118,7 @@ public sealed class BrepImportedEdgeFinishTests
         Assert.Equal(rotated.Topology.Faces.Count() + 5, Reopen(rotatedRim.Value.Body).Topology.Faces.Count());
 
         var blank = Reopen(BrepPrimitives.CreateBox(40, 30, 8).Value);
-        var drilled = BrepThroughHoleRevision.TryInsertZ(blank, Cap(blank, 4), Cap(blank, -4), new(15, 0, 4), 4);
+        var drilled = BrepThroughHoleRevision.TryInsert(blank, Cap(blank, 4), Cap(blank, -4), new(15, 0, 4), 4);
         Assert.True(drilled.IsSuccess, string.Join(" | ", drilled.Diagnostics.Select(item => item.Message)));
         var source = Reopen(drilled.Value.Body);
         var top = Cap(source, 4);

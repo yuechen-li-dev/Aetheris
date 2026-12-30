@@ -2,10 +2,39 @@
 
 For chamfers and fillets, see [edge finishes on imported STEP](#edge-finishes-on-imported-step).
 
-Firmament can move or remove one isolated round through-hole in a pinned imported STEP
-body, retaining the actual residual BRep. A move retains the
-hole diameter and depth; removal fills its proved material column. It does not reverse-engineer the
-whole part or reconstruct stock from a guessed HostSize.
+On one pinned STEP solid you can move, resize, fill or drill isolated round
+through holes. The imported body remains the source of the stock and trims.
+Each edit changes only its local openings and walls.
+
+In Helios, open **Graph** and click a bore wall or choose a measured diameter
+and center from the imported part. Drag the ring or enter the center in model
+coordinates. Change the diameter to resize, or choose **Remove hole** to fill
+both openings. **Add through hole** starts with a click on a flat face.
+The preview checks the edited body before **Apply** commits one undoable change.
+Wall distance measures the nearest other trim across the two openings when
+their curves are supported. It does not measure internal walls or establish
+a minimum machining thickness.
+
+For example, this declaration drills from face #88 of the pinned Plate A
+example, with the STEP bound as `part`. Face numbers belong to that file.
+
+```firmament
+Modify part {
+    Hole<Shaft> Bore1 {
+        on: part.Face("#88")
+        center: Point3(-18mm, -10mm, 9mm)
+        diameter: 6mm
+        end: ThroughAll
+        clearance: 0.1mm
+    }
+}
+```
+
+The compiler looks inward for a unique parallel exit. Both opening disks must
+clear the trimmed face boundaries. An ambiguous exit, an intervening surface
+or an unproved clearance blocks the operation. The clearance is a local guard
+in millimetres and must exceed the import uncertainty.
+
 
 The executable golden source is
 [`ctc01-hole-move.firmament`](../../../fixtures/Regression/InlineStep/production/ctc01-hole-move.firmament).
@@ -131,7 +160,10 @@ arbitrary Static/Concept expressions cannot yet consume them. Unknown facts reje
 
 The numerical `importTolerance` keeps its own precision. It is distinct from
 manufacturing tolerance; the authoring grid creates no `tol` requirement and does
-not round retained STEP geometry. A requested resize or off-plane move rejects.
+not round retained STEP geometry. An off-plane move rejects. For a resize, keep the evidence
+at the original diameter and set the new `diameter` on the replacement.
+The destination envelope must contain the entire new radius plus clearance.
+A retained source size blocks resizing.
 
 The CTC-01 generator retains its named `Concept Struct` Point3; destination bounds reference
 its `.X` and `.Y` components. Editing that one point moves the requested hole and
@@ -215,15 +247,12 @@ vendor's original dimensions, datums or GD&T.
 
 ## Admission and reports
 
-The current family is one isolated round principal-axis (X, Y or Z) through-hole, unchanged diameter
-and depth, between two parallel planar supports in one qualified closed oriented
-body. Imported through-hole authoring starts with an existing recognized hole
-that can be moved or removed. Blind, intersecting, breakout, threaded, blended-entry, counterbore,
-countersink, slot and oblique-axis revisions reject. Unknown fields and placements reject.
-No arbitrary-body Boolean fallback or general healing is performed. An unedited
-pinned body can be re-exported through the qualified import owner; a pin does not
-imply a replacement operation. Additional Modify operations still reject rather
-than bypassing revision admission.
+The current family is isolated principal-axis (X, Y or Z) through holes between
+parallel planar supports in one qualified closed oriented body. Existing hole
+edits retain the support planes and depth. Blind, intersecting, breakout,
+threaded, blended-entry, counterbore, countersink, slot and oblique-axis
+revisions are outside this workflow. Keep imported edge finishes separate.
+An unedited pinned body can still be re-exported.
 
 The operation suppresses the old wall/openings, materializes fresh analytic hole
 geometry and reinserts it with fresh topology IDs. Unchanged topology keeps its
@@ -263,8 +292,10 @@ Remove Source.MountHole {
 
 Use the tracked [move](../../../fixtures/Regression/InlineStep/production/ftc09-round-move.firmament)
 and [removal](../../../fixtures/Regression/InlineStep/production/ftc09-round-remove.firmament)
-fixtures for complete runnable sources. Each Model admits exactly one move **or**
-removal; batching/chaining edits is not yet qualified. Removal suppresses the void
+fixtures for complete runnable sources. A model can combine distinct original hole edits and new drills in source
+order. Each cut sees the previous openings, including on shared faces.
+Revise the same declaration to change an already edited hole. Single-edit
+reports below refer to an individual move or removal. Removal suppresses the void
 walls and the two support inner loops; no guessed caps or stock reconstruction
 are involved. Surviving topology retains identity. Retired faces have no successor
 mapping. Build JSON exposes `importedHoleRemoval` and `inlineStepMigration.removals`

@@ -15,9 +15,36 @@ internal sealed record ThroughHoleInsertionWitness(BrepBody Body, ThroughHoleIns
 
 public static partial class BrepThroughHoleRevision
 {
-    // Experimental native witness. The selected supports and conservative stock
-    // exclusion establish the region before any successor topology is created.
-    internal static KernelResult<ThroughHoleInsertionWitness> TryInsertZ(
+    // Only the first opposite material boundary along the selected normal can
+    // terminate a bore. A second solid interval behind it is not a through hole.
+    internal static KernelResult<ThroughHoleInsertionWitness> DrillThrough(
+        BrepBody source, FaceId entry, Point3D center, double diameter, double tolerance, double clearance)
+    {
+        KernelResult<ThroughHoleInsertionWitness> Refuse(string message) =>
+            KernelResult<ThroughHoleInsertionWitness>.Failure([new(KernelDiagnosticCode.ValidationFailed,
+                KernelDiagnosticSeverity.Error, message, "Brep.ThroughHoleInsertion")]);
+        if (Surface(source, entry).Plane is not { } a)
+            return Refuse("Pick a flat entry face.");
+        var normal = a.Normal.ToVector();
+        var inward = normal * (source.Bindings.GetFaceBinding(entry).Orientation.IsAlignedWithSurface ? -1 : 1);
+        var numeric = new ToleranceContext(tolerance, 1e-9);
+        var exits = new List<FaceId>();
+        foreach (var face in source.Topology.Faces)
+        {
+            if (face.Id == entry || Surface(source, face.Id).Plane is not { } plane ||
+                normal.Cross(plane.Normal.ToVector()).Length > Tol) continue;
+            var depth = (plane.Origin - center).Dot(inward);
+            if (depth <= tolerance || plane.Normal.ToVector().Dot(inward) *
+                (source.Bindings.GetFaceBinding(face.Id).Orientation.IsAlignedWithSurface ? 1 : -1) <= 0) continue;
+            if (AnalyticPlanarFaceDomain.TryContainsInPlanarFace(source, face.Id, center + inward * depth,
+                    numeric, default, out var inside) && inside)
+                exits.Add(face.Id);
+        }
+        return exits.Count == 1 ? TryInsert(source, entry, exits[0], center, diameter, tolerance, clearance)
+            : Refuse("Choose solid material with one parallel exit face. Avoid openings and stacked walls.");
+    }
+
+    internal static KernelResult<ThroughHoleInsertionWitness> TryInsert(
         BrepBody source, FaceId entry, FaceId exit, Point3D center, double diameter,
         double tolerance = .001, double clearance = .1)
     {
@@ -30,36 +57,40 @@ public static partial class BrepThroughHoleRevision
 
             var entryPlane = Surface(source, entry).Plane;
             var exitPlane = Surface(source, exit).Plane;
-            if (entryPlane is not { } a || exitPlane is not { } b
-                || !IsZNormal(a.Normal.ToVector()) || !IsZNormal(b.Normal.ToVector())
-                || double.Abs(center.Z - a.Origin.Z) > Tol)
-                throw new ArgumentException("Select two Z-normal planar supports and place the center on the entry plane.");
+            if (entryPlane is not { } a || exitPlane is not { } b)
+                throw new ArgumentException("Select a planar face for a through hole.");
+            var index = Array.FindIndex(new[] { 0, 1, 2 }, i => a.Normal.ToVector().Cross(AxisVector(i)).Length <= Tol);
+            if (index < 0
+                || b.Normal.ToVector().Cross(AxisVector(index)).Length > Tol
+                || double.Abs(Coordinate(center, index) - Coordinate(a.Origin, index)) > Tol)
+                throw new ArgumentException("Select two parallel X, Y or Z planar supports and place the center on the entry plane.");
 
-            var low = double.Min(a.Origin.Z, b.Origin.Z);
-            var high = double.Max(a.Origin.Z, b.Origin.Z);
-            var lower = a.Origin.Z == low ? entry : exit;
+            var low = double.Min(Coordinate(a.Origin, index), Coordinate(b.Origin, index));
+            var high = double.Max(Coordinate(a.Origin, index), Coordinate(b.Origin, index));
+            var lower = Coordinate(a.Origin, index) == low ? entry : exit;
             var upper = lower == entry ? exit : entry;
-            if (high - low <= 2 * tolerance || OutwardZ(lower) >= 0 || OutwardZ(upper) <= 0)
+            if (high - low <= 2 * tolerance || Outward(lower, index) >= 0 || Outward(upper, index) <= 0)
                 throw new ArgumentException("The supports must bound positive stock thickness and face outward.");
 
             var radius = diameter / 2;
             var span = radius + clearance;
-            var box = new Box(new(center.X - span, center.Y - span, low), new(center.X + span, center.Y + span, high));
+            var box = new Box(WithCoordinate(center - new Vector3D(span, span, span), index, low),
+                WithCoordinate(center + new Vector3D(span, span, span), index, high));
             var numeric = new ToleranceContext(tolerance, 1e-9);
             foreach (var (faceId, z) in new[] { (lower, low), (upper, high) })
             {
-                var point = new Point3D(center.X, center.Y, z);
+                var point = WithCoordinate(center, index, z);
                 if (!AnalyticPlanarFaceDomain.TryContainsInPlanarFace(source, faceId, point, numeric, default, out var inside) || !inside)
                     throw new ArgumentException("The region center must lie in the material domain of both support faces.");
-                if (Edges(source, source.Topology.GetFace(faceId)).Any(edge => BoundaryMayReachRegion(source, edge, point, box, span, tolerance)))
+                if (Edges(source, source.Topology.GetFace(faceId)).Any(edge => BoundaryMayReachRegion(source, edge, point, box, span, tolerance, index)))
                     throw new ArgumentException("The region reaches an existing support boundary or opening.");
             }
             foreach (var face in source.Topology.Faces.Where(face => face.Id != entry && face.Id != exit))
                 if (box.Overlaps(FaceBounds(source, face), tolerance) &&
-                    !CylinderClearsRegion(source, face.Id, center, box, span, tolerance))
+                    !CylinderClearsRegion(source, face.Id, center, box, span, tolerance, index))
                     throw new ArgumentException($"The region may intersect unrelated face {face.Id.Value}.");
 
-            var (body, wall) = GraftZBore(source, center, radius, lower, upper, low, high, tolerance);
+            var (body, wall) = GraftBore(source, center, radius, lower, upper, low, high, tolerance, index);
             BrepLocalEditValidation.RequireQualified(body, tolerance, source);
             return KernelResult<ThroughHoleInsertionWitness>.Success(new(body, new(entry, exit, new(box.Min, box.Max), span), wall));
         }
@@ -69,28 +100,33 @@ public static partial class BrepThroughHoleRevision
                 KernelDiagnosticSeverity.Error, error.Message, "Brep.ThroughHoleInsertion.Region")]);
         }
 
-        double OutwardZ(FaceId id) => Surface(source, id).Plane!.Value.Normal.Z
+        double Outward(FaceId id, int index) => Surface(source, id).Plane!.Value.Normal.ToVector().Dot(AxisVector(index))
             * (source.Bindings.GetFaceBinding(id).Orientation.IsAlignedWithSurface ? 1 : -1);
-        static bool IsZNormal(Vector3D normal) => normal.Cross(AxisVector(2)).Length <= Tol;
     }
 
     private static bool BoundaryMayReachRegion(BrepBody body, EdgeId edge, Point3D center, Box envelope,
-        double clearanceRadius, double tolerance)
+        double clearanceRadius, double tolerance, int index)
     {
         if (!envelope.Overlaps(Bounds(CurveHull(body, edge).ToArray()), tolerance)) return false;
 
+        return !(BoundaryDistance(body, edge, center, tolerance, index) > clearanceRadius + tolerance);
+    }
+
+    // A lower bound in the plane of the opening. Unknown trims never prove clearance.
+    private static double? BoundaryDistance(BrepBody body, EdgeId edge, Point3D center, double tolerance, int index)
+    {
         var curve = Curve(body, edge);
-        var trim = body.Bindings.GetEdgeBinding(edge).TrimInterval!.Value;
-        var limit = clearanceRadius + tolerance;
+        if (body.Bindings.GetEdgeBinding(edge).TrimInterval is not { } trim) return null;
         if (curve.Line3 is { } line)
         {
             var start = line.Evaluate(trim.Start);
             var direction = line.Evaluate(trim.End) - start;
             var offset = center - start;
-            var lengthSquared = direction.X * direction.X + direction.Y * direction.Y;
+            var projected = Radial(direction, index);
+            var lengthSquared = projected.Dot(projected);
             var fraction = lengthSquared == 0 ? 0 : double.Clamp(
-                (offset.X * direction.X + offset.Y * direction.Y) / lengthSquared, 0, 1);
-            return !(RadialDistance(center, start + direction * fraction) > limit);
+                offset.Dot(projected) / lengthSquared, 0, 1);
+            return Radial(center - (start + direction * fraction), index).Length;
         }
 
         if (curve.Circle3 is { } circle)
@@ -112,32 +148,30 @@ public static partial class BrepThroughHoleRevision
                 : double.Min((center - circle.Evaluate(start)).Length, (center - circle.Evaluate(end)).Length);
             // Bound how much of the 3D distance can be vertical. This also
             // covers imported circles whose normals carry rounding-scale tilt.
-            var verticalReach = double.Abs(offset.Z) + circle.Radius * double.Hypot(circle.XAxis.Z, circle.YAxis.Z);
-            return !(distance > double.Hypot(limit, verticalReach));
+            var verticalReach = double.Abs(offset.Dot(AxisVector(index))) + circle.Radius * circle.Normal.ToVector().Cross(AxisVector(index)).Length;
+            return double.Sqrt(double.Max(0, (distance - verticalReach) * (distance + verticalReach)));
         }
 
-        return true;
+        return null;
     }
 
     private static bool CylinderClearsRegion(BrepBody body, FaceId face, Point3D center, Box envelope,
-        double clearanceRadius, double tolerance)
+        double clearanceRadius, double tolerance, int index)
     {
         if (Surface(body, face).Cylinder is not { } cylinder) return false;
 
         var axis = cylinder.Axis;
         var radialGap = double.Abs((center - cylinder.Origin).Cross(axis.ToVector()).Length - cylinder.Radius);
-        // Varying Z moves the proposed axis by at most this much in the
+        // Varying the station moves the proposed axis by at most this much in the
         // cylinder's radial plane. The entire surface is outside the region
         // if that drift and the horizontal clearance cannot close the gap.
-        var axialReach = double.Max(double.Abs(envelope.Min.Z - center.Z), double.Abs(envelope.Max.Z - center.Z));
-        var radialDrift = (axialReach + tolerance) * double.Hypot(axis.X, axis.Y);
+        var axialReach = double.Max(double.Abs(Coordinate(envelope.Min, index) - Coordinate(center, index)), double.Abs(Coordinate(envelope.Max, index) - Coordinate(center, index)));
+        var radialDrift = (axialReach + tolerance) * axis.ToVector().Cross(AxisVector(index)).Length;
         return radialGap > clearanceRadius + tolerance + radialDrift;
     }
 
-    private static double RadialDistance(Point3D a, Point3D b) => double.Hypot(a.X - b.X, a.Y - b.Y);
-
-    private static (BrepBody Body, FaceId Wall) GraftZBore(BrepBody stock, Point3D center, double radius,
-        FaceId lower, FaceId upper, double low, double high, double tolerance)
+    private static (BrepBody Body, FaceId Wall) GraftBore(BrepBody stock, Point3D center, double radius,
+        FaceId lower, FaceId upper, double low, double high, double tolerance, int index)
     {
         var wallId = new FaceId(stock.Topology.Faces.Max(item => item.Id.Value) + 1);
         var topology = new TopologyModel();
@@ -153,8 +187,8 @@ public static partial class BrepThroughHoleRevision
         var geometry = stock.Geometry.Clone();
         var bindings = stock.Bindings.Clone();
         var curveOffset = stock.Geometry.Curves.Max(item => item.Key.Value);
-        var axis = Direction3D.Create(AxisVector(2));
-        var radial = Direction3D.Create(AxisVector(0));
+        var axis = Direction3D.Create(AxisVector(index));
+        var radial = Direction3D.Create(AxisVector((index + 1) % 3));
 
         EdgeId AddEdge(VertexId from, VertexId to, CurveGeometry curve, double end)
         {
@@ -168,7 +202,7 @@ public static partial class BrepThroughHoleRevision
 
         (VertexId Vertex, EdgeId Rim) AddRim(double z)
         {
-            var circle = new Circle3Curve(new(center.X, center.Y, z), axis, radius, radial);
+            var circle = new Circle3Curve(WithCoordinate(center, index, z), axis, radius, radial);
             var vertex = new VertexId(++vertexOffset);
             topology.AddVertex(new(vertex));
             vertices.Add(vertex, circle.Evaluate(0));
@@ -195,7 +229,7 @@ public static partial class BrepThroughHoleRevision
         var top = AddRim(high);
         var bottom = AddRim(low);
         var seam = AddEdge(top.Vertex, bottom.Vertex, CurveGeometry.FromLine(
-            new Line3Curve(vertices[top.Vertex], Direction3D.Create(new Vector3D(0, 0, -1)))), high - low);
+            new Line3Curve(vertices[top.Vertex], Direction3D.Create(AxisVector(index) * -1))), high - low);
         var wallLoop = AddLoop(wallId, (seam, false), (bottom.Rim, false), (seam, true), (top.Rim, true));
         var supportLoops = new Dictionary<FaceId, LoopId>
         {
@@ -211,7 +245,7 @@ public static partial class BrepThroughHoleRevision
         foreach (var body in stock.Topology.Bodies) topology.AddBody(body);
 
         var surfaceId = new SurfaceGeometryId(stock.Geometry.Surfaces.Max(item => item.Key.Value) + 1);
-        geometry.AddSurface(surfaceId, SurfaceGeometry.FromCylinder(new CylinderSurface(new(center.X, center.Y, low), axis, radius, radial)));
+        geometry.AddSurface(surfaceId, SurfaceGeometry.FromCylinder(new CylinderSurface(WithCoordinate(center, index, low), axis, radius, radial)));
         bindings.AddFaceBinding(new(wallId, surfaceId, ResolvedFaceOrientation.Opposed));
         // Only build trims for the new uses. Retained trims can have their own
         // parameter sense and qualification, which the complete-body gate checks.

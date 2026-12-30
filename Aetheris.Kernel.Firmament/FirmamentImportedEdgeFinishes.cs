@@ -15,7 +15,7 @@ public static partial class FirmamentBuildAndExport
         var blocks = document.ModifyBlocks!;
         var finishes = blocks.SelectMany(block => block.EdgeFinishes ?? []).ToArray();
         if (document.Solids.Count != 1 || document.Solids[0].InlineStep is not { } imported
-            || blocks.Any(block => block.SemanticHoles.Count != 0 || block.Regions.Count != 0 || block.Perforations is { Count: > 0 })
+            || blocks.Any(block => block.ImportedDrills.Count != 0 || block.SemanticHoles.Count != 0 || block.Regions.Count != 0 || block.Perforations is { Count: > 0 })
             || document.Replacements is { Count: > 0 } || document.Removals.Count != 0 || document.Threads is { Count: > 0 }
             || finishes.Any(finish => finish.ImportedTarget is null))
             return Fail("combination", "Use imported edge finishes on one STEP solid in a separate revision from other material operations.");

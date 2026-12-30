@@ -22,7 +22,7 @@ public sealed class StepLoopOrientationTests
 
     private static void AssertEachEdgeUsedOnceEachWay(string step)
     {
-        var uses = Regex.Matches(step, @"ORIENTED_EDGE\(\$,\$,\$,#(\d+),\.(T|F)\.\)")
+        var uses = Regex.Matches(step, @"ORIENTED_EDGE\('',\*,\*,#(\d+),\.(T|F)\.\)")
             .GroupBy(m => m.Groups[1].Value, m => m.Groups[2].Value);
         Assert.NotEmpty(uses);
         Assert.All(uses, edge => Assert.Equal(["F", "T"], edge.Order(StringComparer.Ordinal)));

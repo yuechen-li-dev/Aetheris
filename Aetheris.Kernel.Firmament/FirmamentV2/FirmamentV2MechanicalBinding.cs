@@ -257,6 +257,7 @@ public static partial class FirmamentV2Parser
             // Keep it out of material feature lowering, which requires real work.
             if (modify.Body is { Statements.Count: 0 }) continue;
             var holes = new List<FirmamentV2SemanticHoleDecl>(); var finishes = new List<FirmamentV2EdgeFinishDecl>(); var perforations = new List<FirmamentV2PerforationDecl>();
+            var drills = new List<ImportedDrill>();
             foreach (var statement in modify.Body?.Statements ?? [])
             {
                 if (statement is not DeclarationSyntax feature) { diagnostics.Add(CanonicalModifyMalformed); continue; }
@@ -264,6 +265,9 @@ public static partial class FirmamentV2Parser
                 var diagnosticStart = diagnostics.Count;
                 switch (feature.Type.Name.Text)
                 {
+                    case "Hole" when solid.InlineStep is not null:
+                        if (BindImportedDrill(fields, diagnostics, solid) is { } drill) drills.Add(drill);
+                        break;
                     case "Hole":
                         if (BindMechanicalHole(fields, diagnostics, ownerName: solid.Name) is { } hole) holes.Add(hole);
                         break;
@@ -295,7 +299,7 @@ public static partial class FirmamentV2Parser
                 (solid.Cylinder is null || holes.Count > 0 || finishes.Count > 0 || perforations.Count != 1 ||
                  perforations.Any(p => p.SupportFace != "OuterWall" || p.Layout is not ("CylindricalGrid" or "CylindricalStaggered"))))
                 diagnostics.Add("firmament-v2-hollow-modify-unsupported");
-            modifies.Add(new(solid.Name, [], holes, finishes, perforations));
+            modifies.Add(new(solid.Name, [], holes, finishes, perforations) { ImportedDrills = drills });
         }
         foreach (var group in modifies.GroupBy(m => m.TargetSolid))
         {

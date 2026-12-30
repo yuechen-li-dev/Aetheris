@@ -430,9 +430,9 @@ public static class Step242Exporter
 
                     var orientedEdgeId = writer.AddEntity(
                         "ORIENTED_EDGE",
-                        "$",
-                        "$",
-                        "$",
+                        "''",
+                        "*", // edge_start and edge_end are redeclared as derived (Part 21, 12.2.6).
+                        "*",
                         Step242TextWriter.Ref(edgeCurveId),
                         Step242TextWriter.BooleanLogical(!loopUse.IsReversed));
 

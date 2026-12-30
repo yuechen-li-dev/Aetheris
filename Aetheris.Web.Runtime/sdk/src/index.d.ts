@@ -176,7 +176,14 @@ export interface AssemblyToolCheck {
   } | null;
 }
 export interface StepFinding { readonly code: string; readonly message: string }
+export interface StepHole {
+  readonly feature?: string | null; readonly faces: readonly number[];
+  readonly openingWall?: number | null; readonly recessed: boolean;
+  readonly id: string; readonly walls: readonly number[]; readonly entry: number;
+  readonly center: readonly number[]; readonly axis: number; readonly diameter: number; readonly depth: number;
+}
 export interface StepAsset {
+  readonly holes?: readonly StepHole[]; readonly importTolerance?: number;
   readonly path: string; readonly sha256: string; readonly evidence: string;
   readonly originatingSystem?: string | null; readonly exporter?: string | null; readonly organization?: string | null;
   readonly qualification: {

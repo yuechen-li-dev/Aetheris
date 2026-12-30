@@ -97,6 +97,17 @@ public sealed class Step242NistAuditHarnessTests
     private static LegacyAuditEntry ExecutePerFileLegacyAudit(Step242CorpusManifestEntry entry)
     {
         var r = Step242CorpusManifestRunner.RunOne(entry);
+        // The v0 byte snapshots predate derived ORIENTED_EDGE endpoints. Require
+        // the corrected spelling on every use, then compare every other byte to
+        // the platform's v0 evidence. Never rewrite the actual export.
+        var hash = r.CanonicalSha256;
+        if (r.ExportedCanonicalText is { } step)
+        {
+            const string prefix = "=ORIENTED_EDGE('',*,*,#";
+            var legacy = step.Replace(prefix, "=ORIENTED_EDGE($,$,$,#", StringComparison.Ordinal);
+            Assert.DoesNotContain("=ORIENTED_EDGE(", step.Replace(prefix, "", StringComparison.Ordinal));
+            hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(legacy)));
+        }
         return new LegacyAuditEntry(
             FileId: r.Id,
             Path: r.Path,
@@ -107,7 +118,7 @@ public sealed class Step242NistAuditHarnessTests
             DiagnosticCount: r.DiagnosticCount,
             ExceptionEscaped: r.ExceptionEscaped,
             TopologyCounts: r.TopologyCounts,
-            CanonicalSha256: r.CanonicalSha256);
+            CanonicalSha256: hash);
     }
 
     private static Dictionary<string, LegacyAuditEntry> LoadLegacySnapshotEntriesByPath()

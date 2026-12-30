@@ -25,15 +25,18 @@ public static partial class FirmamentBuildAndExport
     private static KernelResult<FirmamentStepExportResult> ExportPinnedImportedRevision(FirmamentV2Document document)
     {
         var solid = document.Solids.First(s => s.InlineStep?.SourceHashPin is not null);
-        if (document.Solids.Count != 1 || document.ModifyBlocks is { Count: > 0 }
+        var blocks = document.ModifyBlocks ?? [];
+        if (document.Solids.Count != 1 || blocks.Any(m => m.TargetSolid != solid.Name || m.ImportedDrills.Count == 0
+                || m.SemanticHoles.Count != 0 || m.Regions.Count != 0 || m.Perforations is { Count: > 0 } || m.EdgeFinishes is { Count: > 0 })
             || document.Panels is { Count: > 0 } || document.LatticeFills is { Count: > 0 }
             || document.StandaloneLatticeFills is { Count: > 0 } || document.Threads is { Count: > 0 }
-            || (document.Replacements?.Count ?? 0) + document.Removals.Count != 1
-            || document.Replacements is { Count: 1 } && document.Replacements[0].Within is null)
+            || document.Replacements?.Any(r => r.Within is null) == true)
             return KernelResult<FirmamentStepExportResult>.Failure([new(KernelDiagnosticCode.ValidationFailed,
                 KernelDiagnosticSeverity.Error,
-                "firmament-inline-step-revision-required: Pinned imports admit one bounded Replace or Remove with a within envelope and no additional Modify operations. No imported geometry was emitted.", "FirmamentV2.InlineStep")
+                "firmament-inline-step-revision-required: Use bounded hole replacements, removals or through drills on one pinned STEP solid. No imported geometry was emitted.", "FirmamentV2.InlineStep")
                 { SourceSpan = solid.SourceSpan is { } span ? new(span.Start, span.Length) : null }]);
+        if (blocks.Count > 0 || (document.Replacements?.Count ?? 0) + document.Removals.Count > 1)
+            return ExportImportedHoleBatch(document, solid);
         return document.Removals.Count == 1 ? ExportImportedHoleRemoval(document, solid, document.Removals[0])
             : ExportImportedHoleRevision(document, solid, document.Replacements![0]);
     }
@@ -67,7 +70,7 @@ public static partial class FirmamentBuildAndExport
             SourceSpan = replacement.SourceSpan is { } span ? new(span.Start, span.Length) : null
         }));
         var revised = edit.Value;
-        if (!ImportedHoleEvidenceAgrees(region,body,selected.Select(id=>id!.Value),revised.Diameter))
+        if (!ImportedHoleEvidenceAgrees(region,body,selected.Select(id=>id!.Value),2 * body.GetFaceSurface(selected[0]!.Value).Cylinder!.Value.Radius))
             return Failure("firmament-imported-hole-evidence-mismatch: Authored evidence disagrees with the proved through-hole geometry.");
         var pmiAdmission = ValidateV2PmiExportSupport(document);
         if (!pmiAdmission.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(pmiAdmission.Diagnostics);
@@ -81,6 +84,8 @@ public static partial class FirmamentBuildAndExport
         if (!carried.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(carried.Diagnostics);
         // A source size on this hole is the requirement; a second, nominal one would compete with it.
         var sized = carried.Value.Transfer?.Consequences.Any(c => c.Kind == "DIMENSIONAL_SIZE") == true;
+        if (sized && System.Math.Abs(body.GetFaceSurface(selected[0]!.Value).Cylinder!.Value.Radius * 2 - revised.Diameter) > 1e-8)
+            return Failure("firmament-source-pmi-resize: A source size controls this hole. Keep its diameter or explicitly exclude and restate the source annotations.");
         var pmi = BuildV2SemanticPmi(bound, [], solid.Name, body: revised.Body).ToList();
         var generatedHolePmi = new Step242SemanticPmiHole(solid.Name + "." + replacement.ReplacementFeatureName, revised.Diameter, revised.Depth, "Shaft", null, null)
         {

@@ -111,7 +111,7 @@ public sealed class Ftc09ImportedEditingTests
             "field" => source.Replace("diameter:", "diammeter:"),
             "pin" => source.Replace("daad9815", "0aad9815"),
             "bounds" => source.Replace("min:", "minimum:"),
-            "diameter" => source.Replace("Source.MountHole.diameter", "6.4mm"),
+            "diameter" => source.Replace("Source.MountHole.diameter", "6.6mm"), // tangent to destination envelope
             "off-plane" => source.Replace("Source.MountHole.center.Y", "4mm"),
             "remove-field" => source.Replace("within:", "wthin:"),
             _ => source[..source.LastIndexOf('}')] + "Pmi { HoleDiameter Old { target: Source.region(\"MountHole\"); value: 6.35mm } } }"
@@ -123,6 +123,20 @@ public sealed class Ftc09ImportedEditingTests
         Assert.Contains(validation.Diagnostics, d => d.SourceSpan is not null && d.Severity is "error" or "fatal");
     }
 
+    [Fact]
+    public void ResizeSplitBoreUsesNewRadiusOnBothWallsAndInPmi()
+    {
+        var source = Source(false).Replace("Source.MountHole.diameter", "6.4mm");
+        var build = FirmamentBuildAndExport.CompileSource(source, DirectoryPath);
+        Assert.True(build.IsSuccess, string.Join(" | ", build.Diagnostics.Select(d => d.Message)));
+        var body = build.Value.RuntimeBody!;
+        var walls = body.Topology.Faces.Where(f => body.GetFaceSurface(f.Id).Cylinder is { } c && System.Math.Abs(c.Origin.X + 70) < 1e-8).ToArray();
+        Assert.Equal(2, walls.Length);
+        Assert.All(walls, f => Assert.Equal(3.2, body.GetFaceSurface(f.Id).Cylinder!.Value.Radius, 8));
+        Assert.Equal(6.4, Assert.Single(Step242SemanticPmiInspector.Inspect(build.Value.StepText).Items, i => i.Kind == "Diameter").Value);
+    }
+
+    [Trait("Category", "Slow")]
     [Fact]
     public void BuildAgreesWithValidationOnAnInvalidIntent()
     {

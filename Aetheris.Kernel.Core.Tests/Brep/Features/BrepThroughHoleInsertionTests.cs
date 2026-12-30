@@ -12,6 +12,28 @@ namespace Aetheris.Kernel.Core.Tests.Brep.Features;
 public sealed class BrepThroughHoleInsertionTests
 {
     [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, -1)]
+    [InlineData(2, 1)]
+    public void PlanarDrillReopensAcrossPrincipalAxes(int axis, int sign)
+    {
+        var blank = Reopen(BrepPrimitives.CreateBox(20, 20, 20).Value);
+        var n = new Vector3D(axis == 0 ? sign : 0, axis == 1 ? sign : 0, axis == 2 ? sign : 0);
+        var entry = blank.Topology.Faces.Single(f =>
+            blank.GetFaceSurface(f.Id).Plane is { } plane &&
+            plane.Normal.ToVector().Cross(n).Length < 1e-8 && (plane.Origin - new Point3D(0,0,0)).Dot(n) > 0);
+        var center = new Point3D(0,0,0) + n * 10;
+        var result = BrepThroughHoleRevision.DrillThrough(blank, entry.Id, center, 6, .001, .1);
+        Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(d => d.Message)));
+        var text = Step242Exporter.ExportBody(result.Value.Body).Value;
+        Assert.Contains("ORIENTED_EDGE('',*,*,#", text);
+        Assert.DoesNotContain("ORIENTED_EDGE($,$,$,", text);
+        var bore = Assert.Single(BrepThroughHoleRevision.Discover(Reopen(result.Value.Body)).Candidates);
+        Assert.Equal(axis, bore.AxisIndex);
+        Assert.Equal(6, bore.Diameter, 6);
+    }
+
+    [Theory]
     [InlineData(.0001, -1)]
     [InlineData(.0001, 1)]
     [InlineData(.009, -1)]
@@ -21,12 +43,12 @@ public sealed class BrepThroughHoleInsertionTests
         var source = DriftedPlate(BrepPrimitives.CreateBox(1200, 30, 8).Value, declared);
         var (entry, exit) = Supports(source);
         Assert.Equal(.007, source.ImportQualification!.MaximumEndpointGapMillimetres, 9);
-        var strict = BrepThroughHoleRevision.TryInsertZ(source, entry, exit, new(first, 0, 4), 1, .001);
+        var strict = BrepThroughHoleRevision.TryInsert(source, entry, exit, new(first, 0, 4), 1, .001);
         Assert.False(strict.IsSuccess);
         var body = source;
         foreach (var x in new[] { first, -first })
         {
-            var result = BrepThroughHoleRevision.TryInsertZ(body, entry, exit, new(x, 0, 4), 1, .01);
+            var result = BrepThroughHoleRevision.TryInsert(body, entry, exit, new(x, 0, 4), 1, .01);
             Assert.True(result.IsSuccess, string.Join(" | ", result.Diagnostics.Select(d => d.Message)));
             body = result.Value.Body;
             Assert.NotNull(body.BoundaryEvidence);
@@ -57,18 +79,18 @@ public sealed class BrepThroughHoleInsertionTests
         var (entry, exit) = Supports(stock);
         foreach (var x in new[] { 0, 1.004 })
         {
-            var cut = BrepThroughHoleRevision.TryInsertZ(stock, entry, exit, new(x, 0, 4), 1, .0001, .001);
+            var cut = BrepThroughHoleRevision.TryInsert(stock, entry, exit, new(x, 0, 4), 1, .0001, .001);
             Assert.True(cut.IsSuccess, string.Join(" | ", cut.Diagnostics.Select(d => d.Message)));
             stock = cut.Value.Body;
         }
         var source = DriftedPlate(stock, .0001);
         (entry, exit) = Supports(source);
         var before = WritePlate(source);
-        var blocked = BrepThroughHoleRevision.TryInsertZ(source, entry, exit, new(.502, 0, 4), .1, .01);
+        var blocked = BrepThroughHoleRevision.TryInsert(source, entry, exit, new(.502, 0, 4), .1, .01);
         Assert.False(blocked.IsSuccess);
         Assert.Contains(blocked.Diagnostics, d => d.Message.Contains("material domain"));
         Assert.Equal(before, WritePlate(source));
-        var revised = BrepThroughHoleRevision.TryInsertZ(source, entry, exit, new(10, 0, 4), 1, .01);
+        var revised = BrepThroughHoleRevision.TryInsert(source, entry, exit, new(10, 0, 4), 1, .01);
         Assert.True(revised.IsSuccess, string.Join(" | ", revised.Diagnostics.Select(d => d.Message)));
         var reopened = ReadPlate(WritePlate(revised.Value.Body));
         Assert.Equal(new[] { 0d, 1.004, 10d }, BoreCentres(reopened));
@@ -138,7 +160,7 @@ public sealed class BrepThroughHoleInsertionTests
         var source = Reopen(BrepPrimitives.CreateBox(40, 30, 8).Value);
         var (entry, exit) = Supports(source);
         var original = Step242Exporter.ExportBody(source).Value;
-        var inserted = BrepThroughHoleRevision.TryInsertZ(source, entry, exit, new(-8, 2, 4), 6);
+        var inserted = BrepThroughHoleRevision.TryInsert(source, entry, exit, new(-8, 2, 4), 6);
         Assert.True(inserted.IsSuccess, string.Join(" | ", inserted.Diagnostics.Select(item => item.Message)));
 
         var (body, region, wall) = inserted.Value;
@@ -191,26 +213,26 @@ public sealed class BrepThroughHoleInsertionTests
     {
         var blank = Reopen(BrepPrimitives.CreateBox(40, 30, 8).Value);
         var (entry, exit) = Supports(blank);
-        var breakout = BrepThroughHoleRevision.TryInsertZ(blank, entry, exit, new(18, 0, 4), 6);
+        var breakout = BrepThroughHoleRevision.TryInsert(blank, entry, exit, new(18, 0, 4), 6);
         Assert.False(breakout.IsSuccess);
         Assert.Contains(breakout.Diagnostics, item => item.Message.Contains("support boundary"));
-        var tangent = BrepThroughHoleRevision.TryInsertZ(blank, entry, exit, new(17, 0, 4), 6);
+        var tangent = BrepThroughHoleRevision.TryInsert(blank, entry, exit, new(17, 0, 4), 6);
         Assert.False(tangent.IsSuccess);
-        var outside = BrepThroughHoleRevision.TryInsertZ(blank, entry, exit, new(23, 0, 4), 6);
+        var outside = BrepThroughHoleRevision.TryInsert(blank, entry, exit, new(23, 0, 4), 6);
         Assert.False(outside.IsSuccess);
         Assert.Contains(outside.Diagnostics, item => item.Message.Contains("material domain"));
-        var first = BrepThroughHoleRevision.TryInsertZ(blank, entry, exit, new(-8, 0, 4), 6);
+        var first = BrepThroughHoleRevision.TryInsert(blank, entry, exit, new(-8, 0, 4), 6);
         Assert.True(first.IsSuccess, string.Join(" | ", first.Diagnostics.Select(item => item.Message)));
         var stock = Reopen(first.Value.Body);
         (entry, exit) = Supports(stock);
         var original = Step242Exporter.ExportBody(stock).Value;
-        var collision = BrepThroughHoleRevision.TryInsertZ(stock, entry, exit, new(-3, 0, 4), 6);
+        var collision = BrepThroughHoleRevision.TryInsert(stock, entry, exit, new(-3, 0, 4), 6);
         Assert.False(collision.IsSuccess);
         Assert.Contains(collision.Diagnostics, item => item.Message.Contains("support boundary or opening"));
         Assert.Equal(original, Step242Exporter.ExportBody(stock).Value);
         // The axis-aligned envelope overlaps the first bore's bounds in both
         // radial coordinates. The two circular footprints still have clearance.
-        var separated = BrepThroughHoleRevision.TryInsertZ(stock, entry, exit, new(-3.6, 4.4, 4), 6);
+        var separated = BrepThroughHoleRevision.TryInsert(stock, entry, exit, new(-3.6, 4.4, 4), 6);
         Assert.True(separated.IsSuccess, string.Join(" | ", separated.Diagnostics.Select(item => item.Message)));
         var reopened = Reopen(separated.Value.Body);
         Assert.Equal(2, reopened.Topology.Faces.Count(face => reopened.GetFaceSurface(face.Id).Cylinder is not null));
@@ -224,14 +246,14 @@ public sealed class BrepThroughHoleInsertionTests
             .OfType<PlaneSurface>().Select(plane => plane.Origin.Z).Order().ToArray();
         var entry = SupportAt(stock, stations[^1]);
         var exit = SupportAt(stock, stations[0]);
-        var witness = BrepThroughHoleRevision.TryInsertZ(stock, entry, exit, new(0, 0, stations[^1]), .2);
+        var witness = BrepThroughHoleRevision.TryInsert(stock, entry, exit, new(0, 0, stations[^1]), .2);
         Assert.True(witness.IsSuccess, string.Join(" | ", witness.Diagnostics.Select(item => item.Message)));
         var reopened = Reopen(witness.Value.Body);
         var radii = reopened.Topology.Faces.Select(face => reopened.GetFaceSurface(face.Id).Cylinder)
             .OfType<CylinderSurface>().Select(cylinder => cylinder.Radius).Order().ToArray();
         Assert.Collection(radii, radius => Assert.Equal(.1, radius, 10), radius => Assert.Equal(.5, radius, 10));
 
-        var nearRim = BrepThroughHoleRevision.TryInsertZ(stock, entry, exit, new(.35, 0, stations[^1]), .2);
+        var nearRim = BrepThroughHoleRevision.TryInsert(stock, entry, exit, new(.35, 0, stations[^1]), .2);
         Assert.False(nearRim.IsSuccess);
         Assert.Contains(nearRim.Diagnostics, item => item.Message.Contains("support boundary"));
     }

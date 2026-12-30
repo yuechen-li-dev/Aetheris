@@ -21,7 +21,7 @@ internal static class TestStock
         var source = Step242Importer.ImportBody(Step242Exporter.ExportBody(plate).Value).Value;
         var top = source.Topology.Faces.Single(f => source.GetFaceSurface(f.Id).Plane?.Normal.Z > .99);
         var bottom = source.Topology.Faces.Single(f => source.GetFaceSurface(f.Id).Plane?.Normal.Z < -.99);
-        var cut = BrepThroughHoleRevision.TryInsertZ(source, top.Id, bottom.Id, new(0, 0, thickness / 2), 2 * radius);
+        var cut = BrepThroughHoleRevision.TryInsert(source, top.Id, bottom.Id, new(0, 0, thickness / 2), 2 * radius);
         Assert.True(cut.IsSuccess, string.Join(" | ", cut.Diagnostics.Select(d => d.Message)));
         return cut.Value.Body;
     }

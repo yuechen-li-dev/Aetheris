@@ -798,8 +798,8 @@ public static partial class Program
             }
             var mesh = WebMeshBuilder.Build(Name, definitionId, entityId, displayBody, out var exportDisplay, out var proxy, fieldDisplay is "deferred" or "deferred-texture",
                 build.Value.RuntimeCorrespondence, boxSource, Revision + 1, featureSources, fieldDisplay == "mesh" ? null : build.Value.Cir, Aetheris.Kernel.Firmament.Visualization.ConceptDisplayProjection.Project(build.Value),
-                build.Value.ExportedBodyCategory is "inline-step" or "inline-step-edge-finish" ? entityId : null, annotations,
-                importedAsset, forceFieldTexture: fieldDisplay == "deferred-texture",
+                importedAsset is not null ? parsed.Document!.Solids.Single().Name : null, annotations,
+                importedAsset, forceFieldTexture: fieldDisplay == "deferred-texture", generated: build.Value.GeneratedSemanticPmi,
                 characteristicPlan: Aetheris.Kernel.Firmament.Cnc.CharacteristicPlan.From(build.Value));
             meshPhase.Dispose();
             var meshMs = watch.Elapsed.TotalMilliseconds;
@@ -1042,6 +1042,36 @@ internal static class ParameterInspector
 
 internal static class WebMeshBuilder
 {
+    // The source pin owns the wall identity. Never infer holes from tessellated rings.
+    private static object[] ImportedHoles(FirmamentV2InlineStepRecord asset, BrepBody source, IReadOnlyList<Step242SemanticPmi>? generated)
+    {
+        var discovery = Aetheris.Kernel.Core.Brep.Features.BrepThroughHoleRevision.Discover(source, asset.ImportToleranceMillimetres ?? .001, measureOpenings: true);
+        var result = new List<object>();
+        foreach (var hole in discovery.Candidates)
+        {
+            if (!hole.Recognized || hole.Center is not { } c || hole.EntryFace is not { } entry ||
+                source.Bindings.GetFaceBinding(new(entry)).SourceStepEntityId is not { } entity) continue;
+            var feature = generated?.OfType<Step242SemanticPmiHole>().FirstOrDefault(h =>
+                h.GeometricFaceIds.Count == hole.WallFaces.Count && h.GeometricFaceIds.All(hole.WallFaces.Contains))?.Name;
+            if (feature is null && hole.StepFaceEntities.Count != hole.WallFaces.Count) continue;
+            result.Add(new { id = hole.Id, walls = hole.StepFaceEntities, faces = hole.WallFaces, feature,
+                openingWall = hole.MinimumOpeningWallMm, recessed = hole.Recessed, entry = entity, center = new[] { c.X, c.Y, c.Z },
+                axis = hole.AxisIndex, diameter = hole.Diameter, depth = hole.Depth });
+        }
+        return result.ToArray();
+    }
+
+    // An imported face may have arbitrary trims. This frame is for pointer rays only.
+    // Authorization is always against the actual trimmed solid, never this display plane.
+    private static PlanarFaceSupport? ImportedFrame(BrepBody body, Aetheris.Kernel.Core.Topology.FaceId id)
+    {
+        if (!body.TryGetFaceSurface(id, out var surface) || surface?.Plane is not { } p) return null;
+        var n = p.Normal.ToVector() * (body.Bindings.GetFaceBinding(id).Orientation.IsAlignedWithSurface ? 1 : -1);
+        var u = p.UAxis.ToVector();
+        var v = n.Cross(u);
+        return new([p.Origin.X, p.Origin.Y, p.Origin.Z], [u.X,u.Y,u.Z], [v.X,v.Y,v.Z], [n.X,n.Y,n.Z], [], []);
+    }
+
     /// <summary>Viewport detail scales with the part; see <see cref="DisplayTessellationOptions.ForViewport"/>.</summary>
     internal static DisplayTessellationOptions TessellationOptions(BrepBody body) => DisplayTessellationOptions.ForViewport(body);
     public static object Build(string name, string definitionId, string entityId, BrepBody body, out AssemblyDisplayMeshDocument? exportDisplay,
@@ -1051,7 +1081,8 @@ internal static class WebMeshBuilder
         FirmamentCirRetention? cir = null, IReadOnlyList<Aetheris.Kernel.Firmament.Visualization.ConceptDisplayWire>? concepts = null,
         string? importedBodyName = null, IReadOnlyList<Aetheris.Kernel.Firmament.Visualization.PmiDisplayAnnotation>? annotations = null,
         FirmamentV2InlineStepRecord? importedAsset = null, bool forceFieldTexture = false,
-        Aetheris.Kernel.Firmament.Cnc.CharacteristicPlan? characteristicPlan = null)
+        Aetheris.Kernel.Firmament.Cnc.CharacteristicPlan? characteristicPlan = null,
+        IReadOnlyList<Step242SemanticPmi>? generated = null)
     {
         // Browser WASM has no blocking monitor wait. Use the existing synchronous
         // tessellator authority; the Worker transport supplies UI responsiveness.
@@ -1068,7 +1099,7 @@ internal static class WebMeshBuilder
             proxy = new(() =>
             {
                 var mesh = Build(name, definitionId, entityId, body, out var export, out _, false,
-                    correspondence, source, buildRevision, featureSources, cir, concepts, importedBodyName, annotations, importedAsset, characteristicPlan: characteristicPlan);
+                    correspondence, source, buildRevision, featureSources, cir, concepts, importedBodyName, annotations, importedAsset, characteristicPlan: characteristicPlan, generated: generated);
                 return new(mesh, export!);
             });
             BuildPerfTrace.Count("display.deferred-fields", 1);
@@ -1107,7 +1138,7 @@ internal static class WebMeshBuilder
                 sourceAddressability = imported is not null ? "ImportedStable" : semanticFace?.Addressability.ToString() ?? "RuntimeOnly",
                 selector = imported is not null ? $"{importedBodyName}.face(\"#{imported}\")" : semanticFace?.FirmamentSelector,
                 surfaceKind = surface?.Kind.ToString(), diameterMm = surface?.Cylinder is { } cylinder ? (double?)(2 * cylinder.Radius) : null,
-                support = imported is null && semanticFace is not null
+                support = imported is not null ? ImportedFrame(body, face.FaceId) : semanticFace is not null
                     ? Aetheris.Kernel.Firmament.Materializer.PlanarFaceThroughHole.SupportForSelection(body, semanticFace) : null,
                 selectorReason = imported is not null ? null : semanticFace is null ? "No compiler-owned source topology mapping is available for this display face."
                     : semanticFace.FirmamentSelector is null ? "Construction identity is known, but Firmament has no qualified source selector for this topology." : null,
@@ -1141,6 +1172,7 @@ internal static class WebMeshBuilder
             }).ToArray(),
             characteristicPlan,
             importedAsset = importedAsset is null ? null : new { path = importedAsset.SourcePath, sha256 = importedAsset.ContentHash,
+                holes = ImportedHoles(importedAsset, body, generated), importTolerance = importedAsset.ImportToleranceMillimetres ?? .001,
                 evidence = importedAsset.CanonicalEvidence, originatingSystem = header?.OriginatingSystem,
                 exporter = header?.PreprocessorVersion, organization = header?.Organization,
                 qualification = Aetheris.Kernel.Core.Import.BrepImportQualification.WithDisplay(body, display) },

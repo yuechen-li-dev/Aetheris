@@ -301,6 +301,28 @@ public static partial class FirmamentV2Parser
             diagnostics.Add($"{CanonicalDeclarationUnknown}:{type}:header");
         return FirmamentSyntaxFields.Object(obj.Type is null ? obj with { Type = new ReferenceSyntax(new(type, obj.Span), obj.Span) } : obj, null, diagnostics);
     }
+    private static ImportedDrill? BindImportedDrill(FirmamentSyntaxFields fields, List<string> diagnostics, FirmamentV2SolidBinding solid)
+    {
+        var d = fields.Declaration;
+        var on = fields.Take("On");
+        var center = Point(fields.Take("Center"));
+        var diameter = fields.Number("Diameter", "mm");
+        var clearance = fields.Number("Clearance", "mm", .1);
+        var end = fields.Reference("End");
+        if (d.Modifiers.Count != 0 || d.Name is null ||
+            d.Type.Arguments is not [{ Name: null, Default: null } argument] ||
+            FirmamentSyntaxValues.Reference(argument.Value) != "Shaft" || end is not ("ThroughAll" or "throughAll") ||
+            on is not CallSyntax { Target: MemberSyntax { Target: ReferenceSyntax owner, Member.Text: "Face" or "face" },
+                Arguments: [{ Name: null, Default: null } selector] } || owner.Name.Text != solid.Name ||
+            StringValue(selector.Value) is not { } entity || !solid.InlineStep!.TopologyMap.TryResolveFaceEntity(entity, out _) ||
+            center is null || !double.IsFinite(diameter) || diameter <= 0 || solid.InlineStep.SourceHashPin is null)
+        {
+            diagnostics.Add("firmament-imported-drill: Pin the STEP and use Hole<Shaft> with a STEP face, Point3 center, positive diameter and ThroughAll.");
+            return null;
+        }
+        return new(d.Name.Text, entity, center.Value, diameter, clearance, d.Span);
+    }
+
     private static FirmamentV2EdgeFinishDecl? BindImportedFinish(FirmamentSyntaxFields fields,
         List<string> diagnostics, string solid)
     {

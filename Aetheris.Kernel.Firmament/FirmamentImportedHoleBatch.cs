@@ -1,0 +1,118 @@
+using Aetheris.Kernel.Core.Brep.Features;
+using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Diagnostics;
+using Aetheris.Kernel.Core.Import;
+using Aetheris.Kernel.Core.Results;
+using Aetheris.Kernel.Core.Step242;
+using Aetheris.Kernel.Core.Topology;
+using Aetheris.Kernel.Firmament.FirmamentV2;
+
+namespace Aetheris.Kernel.Firmament;
+
+public static partial class FirmamentBuildAndExport
+{
+    // Resolve original entities once. Replay the ordered edits on the current BRep, so two
+    // holes sharing a cap see one another's openings. No intermediate STEP translation.
+    private static KernelResult<FirmamentStepExportResult> ExportImportedHoleBatch(
+        FirmamentV2Document document, FirmamentV2SolidBinding solid)
+    {
+        KernelResult<FirmamentStepExportResult> Fail(string reason) => KernelResult<FirmamentStepExportResult>.Failure([
+            new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
+                "firmament-imported-holes: " + reason, "FirmamentV2.ImportedHoles")]);
+        var imported = solid.InlineStep!;
+        if (imported.RuntimeBody is not { ImportQualification.GeometryStatus: ImportQualificationStatus.Qualified } original)
+            return Fail("Use a qualified, pinned single STEP solid.");
+        var body = original;
+        var tolerance = imported.ImportToleranceMillimetres ?? .001;
+        var faces = body.Topology.Faces.ToDictionary(f => f.Id, f => f.Id);
+        var edited = new HashSet<FaceId>();
+        var generated = new List<Step242SemanticPmiHole>();
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        FaceId? Original(string entity) => imported.TopologyMap.TryResolveFaceEntity(entity, out var id) &&
+            int.TryParse(id.AsSpan("face-".Length), out var number) ? new(number) : null;
+
+        var operations = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedDrills).Select(d => (d.Span.Start, Edit: (object)d))
+            .Concat((document.Replacements ?? []).Select(r => (r.SourceSpan!.Start, (object)r)))
+            .Concat(document.Removals.Select(r => (r.SourceSpan.Start, (object)r))).OrderBy(p => p.Item1);
+        foreach (var (_, operation) in operations)
+        {
+            if (operation is ImportedDrill drill)
+            {
+                if (!names.Add(drill.Name) || Original(drill.Entry) is not { } support || !faces.TryGetValue(support, out var entry))
+                    return Fail("Choose an existing planar face and a unique hole name.");
+                var cut = BrepThroughHoleRevision.DrillThrough(body, entry, drill.Center, drill.Diameter, tolerance, drill.Clearance);
+                if (!cut.IsSuccess) return Fail($"{drill.Name}: {cut.Diagnostics[0].Message} Move the center farther from edges and openings or reduce the diameter.");
+                body = cut.Value.Body;
+                var exit = body.GetFaceSurface(cut.Value.Region.Exit).Plane!.Value;
+                var depth = Math.Abs((drill.Center - exit.Origin).Dot(exit.Normal.ToVector()));
+                generated.Add(new(solid.Name + "." + drill.Name, drill.Diameter, depth, "Shaft", null, null)
+                    { Name = drill.Name, GeometricFaceIds = [cut.Value.Wall.Value] });
+                continue;
+            }
+
+            var move = operation as FirmamentV2ReplacementDecl;
+            var remove = operation as FirmamentV2RemovalDecl;
+            var name = move?.RecognizedRegionName ?? remove!.RecognizedRegionName;
+            var region = document.RecognizedRegions!.Single(r => r.BodyName == solid.Name && r.RegionName == name);
+            var ids = region.FaceRefs.Select(Original).OfType<FaceId>().ToArray();
+            if (ids.Length == 0 || ids.Length != region.FaceRefs.Count || !names.Add(move?.ReplacementFeatureName ?? name)
+                || ids.Any(id => !edited.Add(id)) || original.GetFaceSurface(ids[0]).Cylinder is not { } cylinder
+                || !ImportedHoleEvidenceAgrees(region, original, ids, 2 * cylinder.Radius))
+                return Fail("Select a distinct, complete original bore for each operation. Edit an earlier change in place.");
+            if (move is null)
+            {
+                if (document.Pmi is { Count: > 0 } || document.PmiBlock?.Records.Count > 0)
+                    return Fail("Rebind authored annotations separately before removing a hole.");
+                var fill = BrepThroughHoleRevision.Remove(body, new(name, ids, remove!.Within, tolerance));
+                if (!fill.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(fill.Diagnostics);
+                body = fill.Value.Body;
+                foreach (var id in ids) faces.Remove(id);
+                continue;
+            }
+
+            if (move.WorldCenter is not { } center || move.Within is null ||
+                move.PlacementTarget.Split('"') is not [_, var entity, _] || Original(entity) is not { } cap)
+                return Fail("Choose the original entry face and a Point3 center.");
+            var revision = BrepThroughHoleRevision.Execute(body, new(move.ReplacementFeatureName, ids, cap, center,
+                move.Radius * 2, move.Within, tolerance) { DestinationWithin = move.DestinationWithin });
+            if (!revision.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(revision.Diagnostics);
+            var change = revision.Value;
+            body = change.Body;
+            foreach (var id in ids) faces[id] = change.FaceCorrespondence[id];
+            generated.Add(new(solid.Name + "." + move.ReplacementFeatureName, change.Diameter, change.Depth, "Shaft", null, null)
+                { Name = move.ReplacementFeatureName, GeometricFaceIds = change.WallFaces.Select(id => id.Value).ToArray() });
+        }
+
+        var carried = CarrySourcePmi(document, imported, original, body, faces, edited, solid.SourceSpan);
+        if (!carried.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(carried.Diagnostics);
+        if (carried.Value.Transfer?.Consequences.Any(c => c.Kind == "DIMENSIONAL_SIZE") == true)
+            return Fail("A source size governs an edited hole. Keep this edit in a separate revision to verify its size.");
+        var map = imported.TopologyMap.FaceEntityToFaceId.Keys.Where(k => Original(k) is { } id && faces.ContainsKey(id))
+            .ToDictionary(k => k, k => "face-" + faces[Original(k)!.Value].Value);
+        var bound = document with { Solids = [solid with { Primitive = imported with { RuntimeBody = body,
+            TopologyMap = new(map, map.ToDictionary(p => p.Value, p => p.Key)) } }] };
+        var admission = ValidateV2PmiExportSupport(bound);
+        if (!admission.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(admission.Diagnostics);
+        var pmi = BuildV2SemanticPmi(bound, [], solid.Name, body: body).ToList();
+        pmi.AddRange(generated);
+        var targets = ValidateImportedPmiTargets(pmi, body);
+        if (!targets.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(targets.Diagnostics);
+        var step = Step242Exporter.ExportBody(body, pmi, new Step242ExportOptions
+        {
+            ProductName = document.ModelName, ApplicationName = "Aetheris.Firmament.ImportedHoles",
+            ImportedPmi = carried.Value.Transfer, BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
+            ImportedRecoveryToleranceMillimetres = tolerance
+        });
+        if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
+        var reopened = Step242Importer.ImportBody(step.Value, new ImportPolicy(PcurveQualificationToleranceMillimetres: tolerance));
+        if (!reopened.IsSuccess || reopened.Value.ImportQualification?.GeometryStatus != ImportQualificationStatus.Qualified)
+            return Fail("The drilled solid failed qualified STEP reimport.");
+        return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, solid.Name, 0, "inline-step", "through-hole-batch",
+            InlineStepMigration: InlineStepMigrationReportBuilder.Build(bound, solid, emissionStrategy: "through-hole-batch", residualSurgery: true))
+        {
+            RuntimeBody = body, RuntimeBodySourceName = solid.Name, RuntimeAdmissionDocument = bound, DocumentName = document.ModelName,
+            RuntimeStepPmi = pmi, GeneratedSemanticPmi = generated, RetainedPmi = carried.Value.Items,
+            MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "Hole", generated.Select(g => g.Name!).ToArray())
+        }, [.. step.Diagnostics, .. SourcePmiWarnings(carried.Value, solid.Name, solid.SourceSpan)]);
+    }
+}

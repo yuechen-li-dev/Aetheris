@@ -12,6 +12,8 @@ public sealed record ThroughHoleCandidate(string Id, bool Recognized, bool CanPl
     Point3D AxisOrigin, Vector3D Axis, double Diameter, Point3D? Center,
     double? Depth, int? EntryFace, int? ExitFace, IReadOnlyList<string> Diagnostics)
 {
+    public double? MinimumOpeningWallMm { get; init; }
+    public bool Recessed { get; init; }
     public int? AxisIndex { get; init; }
     public string Kind => Recognized ? "RoundThroughHole" : "CylindricalGroup";
     public string Status => !Recognized ? "UnsupportedFamily" : CanPlan ? "Recognized" : "BlockedByImportQualification";
@@ -26,7 +28,7 @@ public sealed record ThroughHoleRemovalPlan(ThroughHoleRemovalRequest Request, T
 
 public static partial class BrepThroughHoleRevision
 {
-    public static ThroughHoleDiscovery Discover(BrepBody source, double importToleranceMillimetres = .001)
+    public static ThroughHoleDiscovery Discover(BrepBody source, double importToleranceMillimetres = .001, bool measureOpenings = false)
     {
         ArgumentNullException.ThrowIfNull(source);
         var diagnostics = new List<string>();
@@ -52,7 +54,31 @@ public static partial class BrepThroughHoleRevision
                 : "through-hole:face-" + string.Join('+', ids);
             Region? region = null;
             var reasons = new List<string>(diagnostics);
-            try { region = Recognize(source, face.Id); }
+            double? wall = null;
+            bool recessed = false;
+            try
+            {
+                region = Recognize(source, face.Id, incidence);
+                if (measureOpenings)
+                {
+                    var minimum = double.PositiveInfinity;
+                    foreach (var (cap, opening) in region.Openings)
+                    {
+                        var center = WithCoordinate(cylinder.Origin, region.Axis,
+                            Coordinate(Surface(source, cap.Id).Plane!.Value.Origin, region.Axis));
+                        foreach (var loop in cap.LoopIds.Where(id => id != opening.Id).Select(source.Topology.GetLoop))
+                        foreach (var edge in loop.CoedgeIds.Select(id => source.Topology.GetCoedge(id).EdgeId))
+                        {
+                            minimum = double.Min(minimum, BoundaryDistance(source, edge, center, importToleranceMillimetres, region.Axis) ?? double.NaN);
+                            if (Curve(source, edge).Circle3 is { } ring && (ring.Center - center).Length < Tol &&
+                                ring.Radius > cylinder.Radius && incidence[edge].Any(id => id != cap.Id &&
+                                Surface(source, id).Cylinder is not null && !source.Bindings.GetFaceBinding(id).Orientation.IsAlignedWithSurface))
+                                recessed = true;
+                        }
+                    }
+                    if (double.IsFinite(minimum)) wall = minimum - cylinder.Radius;
+                }
+            }
             catch (Exception error) when (IsRecognitionFailure(error)) { reasons.Add(error.Message); }
             var entry = region?.Openings.MaxBy(o => Coordinate(Surface(source, o.Face.Id).Plane!.Value.Origin, region!.Axis)).Face;
             var exit = region?.Openings.MinBy(o => Coordinate(Surface(source, o.Face.Id).Plane!.Value.Origin, region!.Axis)).Face;
@@ -60,7 +86,7 @@ public static partial class BrepThroughHoleRevision
                 cylinder.Origin, cylinder.Axis.ToVector(), 2 * cylinder.Radius,
                 region is null ? null : WithCoordinate(cylinder.Origin, region.Axis, region.High),
                 region is null ? null : region.High - region.Low, entry?.Id.Value, exit?.Id.Value, reasons)
-            { AxisIndex = region?.Axis });
+            { AxisIndex = region?.Axis, MinimumOpeningWallMm = wall, Recessed = recessed });
         }
         return new(qualified, importToleranceMillimetres, candidates, diagnostics);
     }

@@ -56,7 +56,10 @@ class WorkerTransport {
     return new Promise((resolve, reject) => {
       const id = ++this.nextId; const sourceRevision = request.sourceRevision ?? null;
       this.pending.set(id, { resolve, reject, operation: request.operation, sourceRevision, started: performance.now() });
-      try { this.worker.postMessage({ version: 1, id, sourceRevision, request, runtimeBase: this.runtimeBase?.href }); }
+      try {
+        const transfer = request.operation === 'stepFaceExchange' && request.bytes ? [request.bytes.buffer] : [];
+        this.worker.postMessage({ version: 1, id, sourceRevision, request, runtimeBase: this.runtimeBase?.href }, transfer);
+      }
       catch (error) { this.pending.delete(id); reject(error); }
     });
   }
@@ -165,8 +168,47 @@ export class Aetheris {
   stepInspectionPacket(sessionId, part) {
     return this.transport.request({ operation: 'stepInspectionPacket', sessionId, part });
   }
-  async inspectStepPacket(packet) {
-    const { mesh } = await this.transport.request({ operation: 'inspectStepPart', packet, part: packet.id });
+  async inspectStepPacket(packet, borrow) {
+    if (!borrow) {
+      const { mesh } = await this.transport.request({ operation: 'inspectStepPart', packet, part: packet.id });
+      return mesh.definitions[0];
+    }
+    // Only reserve idle peers after import. Never hold multiple workers
+    // waiting on the same packet, and never borrow the interactive reserve.
+    const { token } = await this.transport.request({ operation: 'openStepFaces', packet, part: packet.id });
+    const exchange = (cad, action, index, bytes) =>
+      cad.transport.request({ operation: 'stepFaceExchange', action, token, index, bytes });
+    let lease, completed = false, bytes = 0, error;
+    try {
+      lease = borrow();
+      if (lease?.peers.length) {
+        const peers = lease.peers;
+        const snapshot = await exchange(this, 'split', peers.length + 1);
+        bytes = snapshot.byteLength * peers.length;
+        // WorkerTransport transfers ownership. Only the last peer can consume
+        // the original buffer. Queue accepts behind our own local patch work.
+        const jobs = peers.map((peer, i) =>
+          exchange(peer, 'peer', i + 1, i + 1 === peers.length ? snapshot : snapshot.slice())
+            .then(result => {
+              bytes += result.byteLength;
+              return exchange(this, 'accept', i + 1, result);
+            }));
+        jobs.push(exchange(this, 'local', 0));
+        const outcomes = await Promise.allSettled(jobs);
+        const failed = outcomes.find(o => o.status === 'rejected');
+        if (failed) throw failed.reason;
+        completed = true;
+      }
+    } catch (cause) {
+      error = String(cause);
+    } finally {
+      lease?.release({ bytes, error });
+    }
+    // A peer refusal discards the entire batch and retries on the retained
+    // original body. No partial peer mesh becomes a display document.
+    const { mesh } = await this.transport.request({
+      operation: completed ? 'finishStepFaces' : 'serialStepFaces', sessionId: token
+    });
     return mesh.definitions[0];
   }
   async inspectStepPart(sessionId, part) {

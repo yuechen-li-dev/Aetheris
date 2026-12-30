@@ -449,3 +449,28 @@ also carries the source accuracy and angle scale. Keep it transient and local
 to this inspection. Use a bounded number of workers and release each with
 `terminate()` on cancellation or completion. Keep the placement graph on the
 caller and reuse the mesh for every occurrence of that definition.
+
+For a large solid, the optional second argument to `inspectStepPacket` can
+lend idle workers after import. Return `undefined` if all workers are busy.
+Use separate dedicated instances of the same SDK build and keep one job per
+worker. The owner retains the imported B-rep. Each peer receives a binary
+geometry snapshot and contributes face patches. The owner alone reconciles
+seams and emits the display mesh.
+
+```js
+const mesh = await owner.inspectStepPacket(packet, () => {
+  const peers = pool.takeIdle(2); // application pool, up to three peers
+  if (!peers.length) return;
+  return {
+    peers,
+    release({bytes, error}) {
+      pool.returnIdle(peers);
+      if (error) console.warn('Retrying on the owning worker', error);
+    }
+  };
+});
+```
+
+A rejected batch is discarded and the original body is meshed locally.
+The byte count includes geometry sent to each peer and patch data returned.
+The worker protocol is transient and specific to a single SDK build.

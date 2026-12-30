@@ -19,6 +19,7 @@ var index = Step242AssemblyImporter.OpenInspection(File.ReadAllText(args[0])).Va
 var plan = typeof(BrepDisplayTessellator).GetMethod("PlanPrism", BindingFlags.Static | BindingFlags.NonPublic)!;
 var options = new DisplayTessellationOptions(double.Pi / 16, .3, 6, 64)
     { Presentation = true, FlatFaces = FlatFaceMeshing.Display };
+int.TryParse(Environment.GetEnvironmentVariable("STEP_FACE_LANES"), out var lanes);
 var parts = index.Parts
     .Where(p => p.Root.HasValue && (args.Length == 2 || p.Name.Contains(args[2], StringComparison.OrdinalIgnoreCase)))
     .OrderByDescending(p => p.Faces);
@@ -30,7 +31,22 @@ foreach (var part in parts)
     double importMs = clock.Elapsed.TotalMilliseconds;
     var eligible = plan.Invoke(null, [body, options]) != null;
     clock.Restart();
-    var mesh = AssemblyDisplayMeshExporter.PreparePartialStepPreview(part.Id, body, TimeSpan.FromMinutes(5));
+    long bytes = 0;
+    AssemblyDisplayMeshDefinition mesh;
+    if (lanes > 1)
+    {
+        var job = new StepFacePreview(part.Id, body);
+        var snapshot = job.Start(lanes);
+        job.ComputeLocal();
+        for (var i = lanes - 1; i > 0; i--)
+        {
+            var reply = StepFacePreview.RunPeer(snapshot, i);
+            bytes += snapshot.Length + reply.Length;
+            job.Accept(i, reply);
+        }
+        mesh = job.Finish();
+    }
+    else mesh = AssemblyDisplayMeshExporter.PreparePartialStepPreview(part.Id, body, TimeSpan.FromMinutes(5));
     double meshMs = clock.Elapsed.TotalMilliseconds;
     // Include every display position, triangle, normal, face range and edge. Avoid
     // unstable timings or diagnostics in the geometry fingerprint.
@@ -43,7 +59,7 @@ foreach (var part in parts)
     var digest = Convert.ToHexString(hash.GetHashAndReset());
     Console.WriteLine(JsonSerializer.Serialize(new
     {
-        part.Id, part.Name, part.Root, part.Faces, eligible, importMs, meshMs,
+        part.Id, part.Name, part.Root, part.Faces, eligible, importMs, meshMs, lanes, bytes,
         triangles = mesh.Indices.Length / 3, missing = mesh.Ranges!.Count(r => r.TriangleCount == 0), digest
     }));
 }

@@ -430,7 +430,10 @@ export class Aetheris {
   /** Read-only topology index. Returns null for a single part. Release with closeStepInspection or terminate the worker. */
   inspectStep(source: string | Blob): Promise<StepInspection | null>;
   stepInspectionPacket(sessionId: string, part: string): Promise<StepInspectionPacket>;
-  inspectStepPacket(packet: StepInspectionPacket): Promise<DisplayMeshDefinition>;
+  inspectStepPacket(packet: StepInspectionPacket, borrow?: () => {
+    peers: Aetheris[];
+    release(result: { bytes: number; error?: string }): void;
+  } | undefined): Promise<DisplayMeshDefinition>;
   inspectStepPart(sessionId: string, part: string): Promise<DisplayMeshDefinition>;
   closeStepInspection(sessionId: string): Promise<boolean>;
   prepareStepAssembly(source: string | Blob, sourceName: string): Promise<StepAssemblyWorkspace | null>;

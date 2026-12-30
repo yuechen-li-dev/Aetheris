@@ -16,6 +16,7 @@ export function normalizeMesh(value) {
 
 /** Distinct ArrayBuffers behind the mesh arrays (bridge arrays share one buffer). */
 export function transferables(value) {
+  if (value instanceof Uint8Array) return [value.buffer];
   const result = new Set();
   const mesh = value?.model?.mesh ?? value?.mesh;
   for (const definition of mesh?.definitions ?? []) {
@@ -61,6 +62,11 @@ export async function createRuntime(runtimeBase = new URL('./runtime/', import.m
   const bridge = typeof takeBinary === 'function' ? 1 : undefined;
   let complete;
   const requestRuntime = request => {
+    // Private binary lane. Numeric columns and raw patches never pass through JSON.
+    if (request.operation === 'stepFaceExchange') {
+      const { action, token, index, bytes } = request;
+      return exports.Aetheris.Web.Runtime.Program.StepFaceExchange(action, token, index, bytes ?? new Uint8Array());
+    }
     if (['cpu', 'webgpu', 'resident'].includes(request.tessellation)) {
       complete ??= createPrismTessellator(request.tessellation);
       request = { ...request, planPrisms: true };

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices.JavaScript;
 using System.Text;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Step242;
@@ -54,7 +55,44 @@ public static partial class Program
         var result = request.Packet?.Materialize() ?? Inspection(request).Materialize(id);
         if (!result.IsSuccess)
             throw new WebRuntimeException("step-part", string.Join(" ", result.Diagnostics.Take(3).Select(d => d.Message)));
+        if (request.Operation == "openStepFaces")
+        {
+            if (_faceJob is not null) throw new WebRuntimeException("step-busy", "A STEP face job is already active.");
+            _faceJob = new StepFacePreview(id, result.Value);
+            return new { token = _faceJob.Token };
+        }
         var definition = AssemblyDisplayMeshExporter.PreparePartialStepPreview(id, result.Value, TimeSpan.FromSeconds(15));
         return new { mesh = new AssemblyDisplayMeshDocument("aetheris/assembly-display-mesh/1", id, "mm", [definition], []) };
+    }
+
+    // At most one retained source per inspection lane. A helper never owns
+    // the display document or commits a partially assembled component.
+    private static StepFacePreview? _faceJob;
+
+    private static StepFacePreview FaceJob(string? token) =>
+        _faceJob is { } job && job.Token == token ? job :
+            throw new WebRuntimeException("step-job", "Stale STEP face job.");
+
+    [JSExport]
+    public static byte[] StepFaceExchange(string action, string token, int index, byte[] data)
+    {
+        if (action == "peer") return StepFacePreview.RunPeer(data, index);
+        var job = FaceJob(token);
+        switch (action)
+        {
+            case "split": return job.Start(index);
+            case "local": job.ComputeLocal(); break;
+            case "accept": job.Accept(index, data); break;
+            default: throw new ArgumentException("Unknown STEP face operation.");
+        }
+        return [];
+    }
+
+    private static object FinishStepFaces(WebRequest request)
+    {
+        var job = FaceJob(request.SessionId);
+        _faceJob = null;
+        var definition = request.Operation == "finishStepFaces" ? job.Finish() : job.Serial();
+        return new { mesh = new AssemblyDisplayMeshDocument("aetheris/assembly-display-mesh/1", definition.Id, "mm", [definition], []) };
     }
 }

@@ -55,7 +55,8 @@ public static partial class Program
             {
                 "info" => Info(),
                 "inspectStep" => InspectStep(request),
-                "inspectStepPart" => InspectStepPart(request),
+                "inspectStepPart" or "openStepFaces" => InspectStepPart(request),
+                "finishStepFaces" or "serialStepFaces" => FinishStepFaces(request),
                 "stepInspectionPacket" => Inspection(request).Packet(request.Part!),
                 "closeStepInspection" => Inspections.Remove(request.SessionId ?? ""),
                 "prepareStepAssembly" => PrepareStepAssembly(request),

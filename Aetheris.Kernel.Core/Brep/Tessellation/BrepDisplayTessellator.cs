@@ -58,11 +58,19 @@ public static partial class BrepDisplayTessellator
         TimeSpan? executionTimeout = null)
     {
         var effectiveOptions = options ?? DisplayTessellationOptions.Default;
-        var executionBudget = new DisplayTessellationExecutionBudget(executionTimeout ?? TimeSpan.FromSeconds(5));
+        var faces = body.Topology.Faces.OrderBy(f => f.Id.Value).Select(f => f.Id).ToArray();
+        var result = ComputeFaceBatch(body, effectiveOptions, faces, executionTimeout ?? TimeSpan.FromSeconds(5));
+        return FinishPartial(body, effectiveOptions, result.FacePatches, result.FaceDiagnostics!);
+    }
+
+    // A raw patch may still disagree with its neighbour. Only FinishPartial
+    // may turn a complete set of batches into a display mesh.
+    internal static DisplayTessellationResult ComputeFaceBatch(BrepBody body,
+        DisplayTessellationOptions effectiveOptions, FaceId[] faces, TimeSpan timeout)
+    {
+        var executionBudget = new DisplayTessellationExecutionBudget(timeout);
         var facePatches = new List<DisplayFaceMeshPatch>();
         var faceDiagnostics = new List<DisplayFaceMaterializationDiagnostic>();
-
-        var faces = body.Topology.Faces.OrderBy(f => f.Id.Value).Select(f => f.Id).ToArray();
         var slots = new KernelResult<DisplayFaceMeshPatch>?[faces.Length];
         var timeouts = new DisplayTessellationTimeoutException?[faces.Length];
 
@@ -137,6 +145,12 @@ public static partial class BrepDisplayTessellator
             if (result.IsSuccess) facePatches.Add(result.Value);
         }
 
+        return new DisplayTessellationResult(facePatches, [], faceDiagnostics);
+    }
+
+    internal static DisplayTessellationResult FinishPartial(BrepBody body, DisplayTessellationOptions effectiveOptions,
+        IReadOnlyList<DisplayFaceMeshPatch> facePatches, IReadOnlyList<DisplayFaceMaterializationDiagnostic> faceDiagnostics)
+    {
         var edgePolylines = new List<DisplayEdgePolyline>();
         foreach (var edge in body.Topology.Edges.OrderBy(e => e.Id.Value))
         {

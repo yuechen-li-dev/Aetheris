@@ -57,7 +57,7 @@ public static class AssemblyDisplayMeshExporter
 {
     // The structured spline grid grows quadratically and rejects limits above
     // 256. Keep its bounded budget separate from the per-arc presentation limit.
-    private static readonly DisplayTessellationOptions BoundedOptions = new(double.Pi / 16, .3, 6, 64)
+    internal static readonly DisplayTessellationOptions BoundedOptions = new(double.Pi / 16, .3, 6, 64)
         { Presentation = true, FlatFaces = FlatFaceMeshing.Display };
 
     /// <summary>Apply a new pure pose to an existing display document without tessellating
@@ -217,6 +217,12 @@ public static class AssemblyDisplayMeshExporter
         TimeSpan? executionTimeout = null)
     {
         var mesh = BrepDisplayTessellator.TessellateBoundedPartial(body, BoundedOptions, executionTimeout);
+        return PackPartialStepPreview(id, body, mesh);
+    }
+
+    internal static AssemblyDisplayMeshDefinition PackPartialStepPreview(string id, Aetheris.Kernel.Core.Brep.BrepBody body,
+        DisplayTessellationResult mesh)
+    {
         var patches = mesh.FacePatches.ToDictionary(p => p.FaceId);
         var faces = body.Topology.Faces.Select(f =>
             patches.TryGetValue(f.Id, out var patch) && patch.TriangleIndices.Count > 0

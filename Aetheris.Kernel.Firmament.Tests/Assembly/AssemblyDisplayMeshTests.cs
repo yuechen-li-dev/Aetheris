@@ -7,6 +7,37 @@ namespace Aetheris.Kernel.Firmament.Tests.Assembly;
 public sealed class AssemblyDisplayMeshTests
 {
     [Fact]
+    public void StepFacePacketsJoinInOrderAndRejectStaleMissingOrDuplicateWork()
+    {
+        var fixture = FirmamentCorpusHarness.ResolveFixtureFullPath("testdata/step242/nist/CTC/nist_ctc_01_asme1_ap242-e1.stp");
+        var body = global::Aetheris.Kernel.Core.Step242.Step242Importer.ImportBody(File.ReadAllText(fixture)).Value;
+        var reference = AssemblyDisplayMeshExporter.PreparePartialStepPreview("part", body);
+        var owner = new StepFacePreview("part", body);
+        var snapshot = owner.Start(3);
+        var first = StepFacePreview.RunPeer(snapshot, 1);
+        var last = StepFacePreview.RunPeer(snapshot, 2);
+        var stale = new StepFacePreview("part", body);
+        stale.Start(3);
+        Assert.Throws<InvalidDataException>(() => stale.Accept(1, first));
+        Assert.Throws<InvalidDataException>(() => owner.Accept(1, last));
+        Assert.Throws<EndOfStreamException>(() => owner.Accept(2, last[..^1]));
+        owner.Accept(2, last);
+        owner.ComputeLocal();
+        Assert.Throws<InvalidDataException>(() => owner.Finish());
+        Assert.Throws<InvalidDataException>(() => owner.Accept(2, last));
+        owner.Accept(1, first);
+        var joined = owner.Finish();
+        Assert.NotEmpty(joined.Indices);
+        Assert.Equal(reference.Positions, joined.Positions);
+        Assert.Equal(reference.Normals, joined.Normals);
+        Assert.Equal(reference.Indices, joined.Indices);
+        Assert.Equal(reference.Ranges, joined.Ranges);
+        Assert.Equal(reference.Diagnostics, joined.Diagnostics);
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(reference.Edges),
+            System.Text.Json.JsonSerializer.Serialize(joined.Edges));
+    }
+
+    [Fact]
     public void ExternalDefinitionRejectsAnExpiredMeshingBudgetWithoutReturningAPartialMesh()
     {
         var fixture = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/Assembly/annular-pair.firmament");

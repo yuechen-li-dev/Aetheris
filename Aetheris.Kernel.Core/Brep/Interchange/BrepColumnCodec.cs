@@ -23,6 +23,13 @@ public static class BrepColumnCodec
         Refuse(body.FaceOrientationReport is null, "faceOrientationReport");
         Refuse(body.PcurveRecoveryReport is null, "pcurveRecoveryReport");
         Refuse(body.ImportQualification is null, "importQualification");
+        return EncodeGeometry(body);
+    }
+
+    // A transient display worker needs the same geometry and edge identities.
+    // Import reports remain on the owner. Never relax the public archive gate.
+    internal static BrepColumns EncodeGeometry(BrepBody body)
+    {
         var c = new BrepColumns();
         var t = body.Topology;
 

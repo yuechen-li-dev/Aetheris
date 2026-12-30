@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Execution;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Math;
@@ -8,6 +9,7 @@ namespace Aetheris.Kernel.Firmament.Assembly;
 
 /// <summary>Two parts that are solid in the same place. The witness lies at least DepthMm inside both.</summary>
 internal sealed record AssemblyOverlap(AssemblyInstanceIr A, AssemblyInstanceIr B, Point3D Witness, double DepthMm);
+internal readonly record struct OverlapResult(Vector3D Offset, OverlapWitness? Witness);
 internal sealed record OverlapWitness(Point3D Point, double DepthMm);
 
 /// <summary>
@@ -24,7 +26,7 @@ internal sealed class AssemblySolidOverlap(AssemblyIr ir, AssemblyExecutedGeomet
     private const double Least = 1e-3;
     private const int SamplesPerSide = 600;
 
-    private sealed record Placed(AssemblyInstanceIr Part, OverlapMesh Mesh, Transform3D World, Transform3D Local, Point3D Min, Point3D Max)
+    private sealed record Placed(AssemblyInstanceIr Part, OverlapMesh Mesh, Transform3D World, Transform3D Local, Point3D Min, Point3D Max, int Basis = -1, Vector3D Offset = default)
     {
         internal double? Depth(Point3D world) { var p = Local.Apply(world); return Mesh.Contains(p) ? Mesh.Clearance(p) : null; }
     }
@@ -46,31 +48,145 @@ internal sealed class AssemblySolidOverlap(AssemblyIr ir, AssemblyExecutedGeomet
             d => (Definition: d, Mesh: geometry.DefinitionBodies.TryGetValue(d, out var body) ? OverlapMesh.Create(body, f => surfaces.Patch(d, f)) : null)).ToDictionary(p => p.Definition, p => p.Mesh, StringComparer.Ordinal);
         var meshes = definitions.ToDictionary(d => d, d => Key(d) is { } key ? cache!.OverlapMeshes.GetOrAdd(key, () => built[d]) : built[d], StringComparer.Ordinal);
         var missing = new List<string>();
-        var placed = parts.Select(part =>
+        // Translation is added last by Apply. Rotate the actual mesh once per basis so
+        // the clipped sampling box stays as tight as transforming every triangle.
+        var bounds = new Dictionary<(string, Vector3D, Vector3D, Vector3D), (Point3D Min, Point3D Max, int Id)>();
+        var placed = new List<Placed>();
+        foreach (var part in parts)
         {
-            if (meshes[part.DefinitionIdentity] is not { } mesh) { missing.Add(part.Path.ToString()); return null; }
-            var world = Transform3D.FromRowMajor(part.ResolvedTransform!.Matrix);
-            var (min, max) = AssemblyContactGeometry.Bounds(mesh.Triangles.SelectMany(t => new[] { world.Apply(t.A), world.Apply(t.B), world.Apply(t.C) }));
-            return new Placed(part, mesh, world, world.Inverse(), min, max);
-        }).OfType<Placed>().ToArray();
+            if (meshes[part.DefinitionIdentity] is not { } mesh) { missing.Add(part.Path.ToString()); continue; }
+            var matrix = part.ResolvedTransform!.Matrix;
+            var world = Transform3D.FromRowMajor(matrix);
+            var offset = new Vector3D(matrix[12], matrix[13], matrix[14]);
+            var affine = matrix[3] == 0 && matrix[7] == 0 && matrix[11] == 0 && matrix[15] == 1;
+            var basis = (part.DefinitionIdentity, Row(0), Row(4), Row(8));
+            Vector3D Row(int i) => new(matrix[i], matrix[i + 1], matrix[i + 2]);
+            if (!affine)
+            {
+                var (lo, hi) = Extents(mesh, world);
+                placed.Add(new(part, mesh, world, world.Inverse(), lo, hi));
+                continue;
+            }
+            if (!bounds.TryGetValue(basis, out var box))
+            {
+                var rotation = world.ToRowMajor();
+                rotation[12] = rotation[13] = rotation[14] = 0;
+                var (lo, hi) = Extents(mesh, Transform3D.FromRowMajor(rotation));
+                bounds.Add(basis, box = (lo, hi, bounds.Count));
+            }
+            placed.Add(new(part, mesh, world, world.Inverse(), box.Min + offset, box.Max + offset, box.Id, offset));
+        }
         notChecked = missing;
-        var pairs = new List<(Placed A, Placed B)>();
-        for (var i = 0; i < placed.Length; i++)
-            for (var j = i + 1; j < placed.Length; j++)
-                if (Meet(placed[i], placed[j]) is not null) pairs.Add((placed[i], placed[j]));
-        var keys = pairs.Select(p => PairKey(p.A, p.B)).ToArray();
-        var changed = Enumerable.Range(0, pairs.Count).Where(i => keys[i] is null || !cache!.Overlaps.Contains(keys[i]!)).ToArray();
-        // Faces are placed on demand and cached, so the exact comparison of flat and round faces runs first, on one thread.
-        var shallow = changed.Select(i => Shallow(pairs[i].A, pairs[i].B, Rings(pairs[i].A.Part, pairs[i].B.Part))).ToArray();
-        var found = KernelParallel.Map(Enumerable.Range(0, changed.Length).ToArray(), n => shallow[n] ?? Deep(pairs[changed[n]].A, pairs[changed[n]].B, Rings(pairs[changed[n]].A.Part, pairs[changed[n]].B.Part)));
-        var fresh = changed.Zip(found).ToDictionary(p => p.First, p => p.Second);
-        var result = new List<AssemblyOverlap>();
+        var fits = ir.Contacts.Where(c => c.Fit is { Limits.Rule: AssemblyFitRule.Interference or AssemblyFitRule.Thread })
+            .ToLookup(c => Ordered(c.AOccurrenceId, c.BOccurrenceId));
+        var pairs = Candidates(placed);
+        var representatives = new Dictionary<(int, int, Vector3D), int>();
+        var checks = new List<Check>();
+        var index = new int[pairs.Count];
         for (var i = 0; i < pairs.Count; i++)
         {
-            var at = i; var witness = keys[i] is { } key ? cache!.Overlaps.GetOrAdd(key, () => fresh[at]) : fresh[i];
-            if (witness is not null) result.Add(new(pairs[i].A.Part, pairs[i].B.Part, witness.Point, witness.DepthMm));
+            var (left, right) = pairs[i];
+            var a = placed[left]; var b = placed[right];
+            var rings = fits[Ordered(a.Part.StableId, b.Part.StableId)].Select(c => Allowance(a.Part, b.Part, c)).ToArray();
+            var delta = b.Offset - a.Offset;
+            // Sampling uses world axes. Only common translations preserve that search.
+            // Fit allowances have world-space origins and stay occurrence specific.
+            var relative = rings.Length == 0 && a.Basis >= 0 && b.Basis >= 0 && ExactShift(a.Offset, b.Offset, delta);
+            if (relative && !representatives.TryAdd((a.Basis, b.Basis, delta), checks.Count))
+            {
+                index[i] = representatives[(a.Basis, b.Basis, delta)];
+                continue;
+            }
+            index[i] = checks.Count;
+            checks.Add(new(a, b, rings, PairKey(a, b, rings, relative ? delta : null)));
         }
+
+        var changed = checks.Where(c => c.Key is null || !cache!.Overlaps.Contains(c.Key)).ToArray();
+        // Face placement populates a shared map. Finish that work before parallel mesh tests.
+        var shallow = changed.Select(c => Shallow(c.A, c.B, c.Rings)).ToArray();
+        var found = KernelParallel.Map(Enumerable.Range(0, changed.Length).ToArray(),
+            i => shallow[i] ?? Deep(changed[i].A, changed[i].B, changed[i].Rings));
+        for (var i = 0; i < changed.Length; i++) changed[i].Result = new(changed[i].A.Offset, found[i]);
+        foreach (var check in checks)
+            if (check.Key is { } key) check.Result = cache!.Overlaps.GetOrAdd(key, () => check.Result);
+
+        var result = new List<AssemblyOverlap>();
+        var repeatedHits = 0;
+        for (var i = 0; i < pairs.Count; i++)
+        {
+            var check = checks[index[i]];
+            if (check.Result.Witness is not { } witness) continue;
+            var a = placed[pairs[i].A]; var b = placed[pairs[i].B];
+            // A positive requires a witness in this placement, even after a session edit.
+            if (check.Result.Offset != a.Offset)
+            {
+                repeatedHits++;
+                var hit = Shallow(a, b, check.Rings) ?? Deep(a, b, check.Rings);
+                if (hit is null) continue;
+                witness = hit;
+            }
+            result.Add(new(a.Part, b.Part, witness.Point, witness.DepthMm));
+        }
+        BuildPerfTrace.Count("overlap.candidates", pairs.Count);
+        BuildPerfTrace.Count("overlap.relativeReuse", pairs.Count - checks.Count);
+        BuildPerfTrace.Count("overlap.sessionReuse", checks.Count - changed.Length);
+        BuildPerfTrace.Count("overlap.evaluated", changed.Length + repeatedHits);
         return result;
+    }
+
+    private sealed class Check(Placed a, Placed b, Ring[] rings, string? key)
+    {
+        internal readonly Placed A = a, B = b;
+        internal readonly Ring[] Rings = rings;
+        internal readonly string? Key = key;
+        internal OverlapResult Result;
+    }
+
+    private static (string, string) Ordered(string a, string b) => string.CompareOrdinal(a, b) < 0 ? (a, b) : (b, a);
+
+    private static (Point3D Min, Point3D Max) Extents(OverlapMesh mesh, Transform3D world) =>
+        AssemblyContactGeometry.Bounds(mesh.Triangles.SelectMany(t => new[] { world.Apply(t.A), world.Apply(t.B), world.Apply(t.C) }));
+
+    private static List<(int A, int B)> Candidates(List<Placed> parts)
+    {
+        var pairs = new List<(int, int)>();
+        if (parts.Count < 2) return pairs;
+        // Sweep the axis with the most spread relative to part size.
+        static double At(Point3D p, int axis) => axis == 0 ? p.X : axis == 1 ? p.Y : p.Z;
+        var axis = Enumerable.Range(0, 3).MaxBy(k =>
+            (parts.Max(p => At(p.Max, k)) - parts.Min(p => At(p.Min, k))) /
+            Math.Max(Touch, parts.Sum(p => At(p.Max, k) - At(p.Min, k))));
+        var order = Enumerable.Range(0, parts.Count).OrderBy(i => At(parts[i].Min, axis)).ToArray();
+        long visited = 0;
+        for (var i = 0; i < order.Length; i++)
+        {
+            var a = parts[order[i]];
+            var end = At(a.Max, axis);
+            for (var j = i + 1; j < order.Length; j++)
+            {
+                var b = parts[order[j]];
+                if (end - At(b.Min, axis) <= Touch) break;
+                visited++;
+                if (Meet(a, b) is not null)
+                    pairs.Add(order[i] < order[j] ? (order[i], order[j]) : (order[j], order[i]));
+            }
+        }
+        BuildPerfTrace.Count("overlap.axisCandidates", visited);
+        pairs.Sort(); // Preserve stable occurrence order and the direction of the mesh test.
+        return pairs;
+    }
+
+    // Error-free subtraction residual (TwoDiff). Distinct offsets must never
+    // coalesce just because their differences round to the same double.
+    private static bool ExactShift(Vector3D a, Vector3D b, Vector3D delta)
+    {
+        return Exact(b.X, a.X, delta.X) && Exact(b.Y, a.Y, delta.Y) && Exact(b.Z, a.Z, delta.Z);
+
+        static bool Exact(double x, double y, double d)
+        {
+            var v = x - d;
+            return double.IsFinite(d) && (x - (d + v)) + (v - y) == 0;
+        }
     }
 
     /// <summary>The least distance found between two parts, or 0 when it is too small to tell. Points are sampled, so the parts can be nearer.</summary>
@@ -103,19 +219,25 @@ internal sealed class AssemblySolidOverlap(AssemblyIr ir, AssemblyExecutedGeomet
 
     private string? Key(string definition) => cache is null ? null : content?.GetValueOrDefault(definition);
 
-    private string? PairKey(Placed a, Placed b) => Key(a.Part.DefinitionIdentity) is { } ka && Key(b.Part.DefinitionIdentity) is { } kb
-        ? string.Join('|', new[] { ka, Numbers(a.Part.ResolvedTransform!.Matrix), kb, Numbers(b.Part.ResolvedTransform!.Matrix) }
-            .Concat(Rings(a.Part, b.Part).Select(r => Numbers([r.Origin.X, r.Origin.Y, r.Origin.Z, r.Axis.X, r.Axis.Y, r.Axis.Z, r.Inner, r.Outer])))) : null;
+    private string? PairKey(Placed a, Placed b, Ring[] rings, Vector3D? delta)
+    {
+        if (Key(a.Part.DefinitionIdentity) is not { } ka || Key(b.Part.DefinitionIdentity) is not { } kb) return null;
+        var ma = a.Part.ResolvedTransform!.Matrix; var mb = b.Part.ResolvedTransform!.Matrix;
+        if (delta is { } d)
+            return string.Join('|', "relative", ka, Numbers(ma.Take(12)), kb, Numbers(mb.Take(12)), Numbers([d.X, d.Y, d.Z]));
+        return string.Join('|', new[] { "absolute", ka, Numbers(ma), kb, Numbers(mb) }
+            .Concat(rings.Select(r => Numbers([r.Origin.X, r.Origin.Y, r.Origin.Z, r.Axis.X, r.Axis.Y, r.Axis.Z, r.Inner, r.Outer]))));
+    }
+
     private static string Numbers(IEnumerable<double> values) => string.Join(',', values.Select(v => v.ToString("R", System.Globalization.CultureInfo.InvariantCulture)));
 
-    private Ring[] Rings(AssemblyInstanceIr a, AssemblyInstanceIr b) => ir.Contacts.Where(c => c.Fit is { Limits.Rule: AssemblyFitRule.Interference or AssemblyFitRule.Thread }
-            && (c.AOccurrenceId == a.StableId && c.BOccurrenceId == b.StableId || c.AOccurrenceId == b.StableId && c.BOccurrenceId == a.StableId))
-        .Select(c =>
-        {
-            var owner = c.AOccurrenceId == a.StableId ? a : b;
-            var cylinder = surfaces.Place(owner, c.Faces[0].AFace)!.Surface.Cylinder!.Value; var axis = cylinder.Axis.ToVector();
-            return new Ring(cylinder.Origin, axis / axis.Length, c.Fit!.BoreDiameterMm / 2, c.Fit.ShaftDiameterMm / 2);
-        }).ToArray();
+    private Ring Allowance(AssemblyInstanceIr a, AssemblyInstanceIr b, AssemblyContactIr c)
+    {
+        var owner = c.AOccurrenceId == a.StableId ? a : b;
+        var cylinder = surfaces.Place(owner, c.Faces[0].AFace)!.Surface.Cylinder!.Value;
+        var axis = cylinder.Axis.ToVector();
+        return new Ring(cylinder.Origin, axis / axis.Length, c.Fit!.BoreDiameterMm / 2, c.Fit.ShaftDiameterMm / 2);
+    }
 
     private static (Point3D Min, Point3D Max)? Meet(Placed a, Placed b)
     {

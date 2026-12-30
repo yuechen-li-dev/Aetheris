@@ -1,5 +1,6 @@
 import {
   Box3,
+  Frustum,
   BufferGeometry,
   BufferAttribute,
   Mesh,
@@ -20,6 +21,34 @@ import type {
   TelosField,
   TelosGeometry,
 } from "./contracts.js";
+
+// Consecutive edges normally share a placement. Bound short runs so a single
+// large part still benefits, retaining source order for equal-depth ties.
+function edgeRuns(lines: readonly TelosLine[]) {
+  const local = new Map<TelosLine["points"], Box3>();
+  const runs = [];
+  const matrix = new Matrix4();
+  for (let first = 0; first < lines.length;) {
+    const { transform } = lines[first];
+    const bounds = new Box3();
+    let end = first, overlay = false, radius = 4;
+    while (end < lines.length && end < first + 32 && lines[end].transform === transform) {
+      const line = lines[end++];
+      overlay ||= !!line.identity.overlayId;
+      radius = Math.max(radius, (line.widthPixels ?? 1) / 2 + 2);
+      let box = local.get(line.points);
+      if (!box) {
+        box = new Box3().setFromArray(line.points);
+        local.set(line.points, box);
+      }
+      bounds.union(box);
+    }
+    if (transform) bounds.applyMatrix4(matrix.fromArray(transform));
+    runs.push({ first, end, bounds, overlay, radius });
+    first = end;
+  }
+  return runs;
+}
 
 /** CPU engineering proxy; field objects may supply the same mesh proxy without drawing it. */
 export class TelosPick {
@@ -66,6 +95,31 @@ export class TelosPick {
       mesh.raycast(caster, hits);
     };
   }
+  private runs = edgeRuns([]);
+  private *candidates(pixel: Pixel, edges: boolean) {
+    yield* this.dynamicLines;
+    // Crop the view to the full pick aperture. WebGL's [-1,1] depth
+    // encloses Telos's [0,1]. Exact segment tests below still decide hits.
+    const { width, height, viewProjection } = this.camera;
+    const frusta = new Map<number, Frustum>();
+    for (const run of this.runs) {
+      if (!edges && !run.overlay) continue;
+      let frustum = frusta.get(run.radius);
+      if (!frustum) {
+        const r = run.radius + 1e-6;
+        const crop = new Matrix4().set(
+          width / (2*r), 0, 0, (width/2 - pixel[0]) / r,
+          0, height / (2*r), 0, (pixel[1] - height/2) / r,
+          0, 0, 1, 0,
+          0, 0, 0, 1,
+        );
+        frustum = new Frustum().setFromProjectionMatrix(crop.multiply(viewProjection));
+        frusta.set(run.radius, frustum);
+      }
+      if (!frustum.intersectsBox(run.bounds)) continue;
+      for (let i = run.first; i < run.end; i++) yield this.lines[i];
+    }
+  }
   setScene(scene: TelosScene) {
     const previous = new Map(
       this.proxies.map((mesh) => [
@@ -79,7 +133,9 @@ export class TelosPick {
       ]),
     );
     this.proxies = [];
+    const boxes = new Map<TelosGeometry, Box3>();
     this.lines = scene.lines ?? [];
+    this.runs = edgeRuns(this.lines);
     for (const item of [
       ...(scene.meshes ?? []),
       ...(scene.fields ?? []).filter((field) => field.proxy),
@@ -111,7 +167,20 @@ export class TelosPick {
         range ? range.triangleCount * 3 : Infinity);
       mesh.matrix.fromArray(item.transform ?? new Matrix4().elements);
       mesh.updateMatrixWorld(true);
-      mesh.userData = { item, definition };
+      let box = boxes.get(definition);
+      if (!box) {
+        if (definition.residentPrism) box = this.bounds.get(definition)!;
+        else {
+          mesh.geometry.computeBoundingBox();
+          box = mesh.geometry.boundingBox!;
+        }
+        boxes.set(definition, box);
+      }
+      // Pad only the broad phase for roundoff at shared edges. The exact
+      // ray/triangle intersection still determines visibility and identity.
+      const world = box.clone().applyMatrix4(mesh.matrixWorld);
+      const padding = 32 * Number.EPSILON * Math.max(1, world.min.length(), world.max.length());
+      mesh.userData = { item, definition, bounds: world.expandByScalar(padding) };
       this.proxies.push(mesh);
     }
     for (const mesh of previous.values()) {
@@ -123,7 +192,8 @@ export class TelosPick {
     const ray = this.camera.worldRay(pixel);
     this.raycaster.ray.set(ray.origin, ray.direction);
     const intersections = this.raycaster.intersectObjects(
-      this.proxies.filter((mesh) => mesh.userData.item.visible !== false && mesh.userData.item.pickable !== false),
+      this.proxies.filter((mesh) => mesh.userData.item.visible !== false && mesh.userData.item.pickable !== false &&
+        this.raycaster.ray.intersectsBox(mesh.userData.bounds)),
       false,
     );
     // Explicit authoring surfaces take priority over model faces. Equal priority uses distance.
@@ -143,10 +213,23 @@ export class TelosPick {
       return faceHit;
     const edges: { hit: TelosHit; pixels: number }[] = [];
     let closestPixels = Infinity, priority = -1;
-    for (const line of [...this.dynamicLines, ...this.lines]) {
+    const includeEdges = mode === "edge" || mode === "auto";
+    // Keep the center of small parts accessible in Auto. Explicit Edges
+    // and authoring overlays retain their full acquisition radius.
+    let autoRadius = Infinity;
+    if (mode === "auto" && closest && !overlay) {
+      // A quarter of the smaller projected extent, converted from NDC.
+      const mesh = closest.object as Mesh;
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      const box = mesh.geometry.boundingBox!.clone().applyMatrix4(
+        new Matrix4().multiplyMatrices(this.camera.viewProjection, mesh.matrixWorld));
+      autoRadius = Math.min((box.max.x - box.min.x) * this.camera.width,
+        (box.max.y - box.min.y) * this.camera.height) / 8;
+    }
+    for (const line of this.candidates(pixel, includeEdges)) {
       if (
         line.visible === false || line.pickable === false ||
-        (mode !== "edge" && !line.identity.overlayId)
+        (!includeEdges && !line.identity.overlayId)
       )
         continue;
       const transform = new Matrix4().fromArray(
@@ -188,6 +271,7 @@ export class TelosPick {
           pixel[0] - pa[0] - t * dx,
           pixel[1] - pa[1] - t * dy,
         );
+        if (!linePriority && pixels > autoRadius) continue;
         if (pixels > Math.max(4, (line.widthPixels ?? 1) / 2 + 2)) continue;
         const onRay = new Vector3(),
           onSegment = new Vector3();
@@ -245,6 +329,9 @@ export class TelosPick {
     };
   }
   dispose() {
+    this.lines = [];
+    this.dynamicLines = [];
+    this.runs = [];
     this.buffers = new WeakMap();
     this.bounds = new WeakMap();
     for (const mesh of this.proxies) {

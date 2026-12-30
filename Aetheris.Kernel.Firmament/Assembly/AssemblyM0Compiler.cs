@@ -27,16 +27,19 @@ public sealed class AssemblyM0Compiler
         var diagnostics = new List<AssemblyDiagnostic>();
         var bindWatch = Stopwatch.StartNew();
         var instances = BindInstances(source, diagnostics);
-        var retainedJoints = InstantiateRelations(source.Root, instances).ToArray();
-        var retainedFrames = InstantiateRelations(source.Root, instances, frameDependencies: true).ToArray();
-        var retainedRelations = retainedJoints.Concat(retainedFrames).ToArray();
-        (source, instances) = AssemblyFrameAuthoring.Lower(source, instances, diagnostics, retainedRelations);
-        bindWatch.Stop();
+        // Resolve retained relations against the expanded tree. Lower publishes generated
+        // frames into the same path index before any top-level mates are bound.
         var byPath = instances.ToDictionary(x => x.Path.ToString(), StringComparer.Ordinal);
-        var interfaces = source.Interfaces.ToDictionary(x => x.Name, StringComparer.Ordinal);
+        var retainedJoints = InstantiateRelations(source.Root, byPath).ToArray();
+        var retainedFrames = InstantiateRelations(source.Root, byPath, frameDependencies: true).ToArray();
+        var retainedRelations = retainedJoints.Concat(retainedFrames).ToArray();
+        (source, instances) = AssemblyFrameAuthoring.Lower(source, instances, byPath, diagnostics, retainedRelations);
+        var bySemanticRoot = instances.ToDictionary(i => i.SemanticRoot.StableIdentity, StringComparer.Ordinal);
+        var interfaces = source.Interfaces.ToDictionary(x => x.StableId, StringComparer.Ordinal);
+        bindWatch.Stop();
 
         var mateWatch = Stopwatch.StartNew();
-        var mates = BindMates(source, interfaces, byPath, diagnostics);
+        var mates = BindMates(source, source.Interfaces.ToDictionary(i => i.Name, StringComparer.Ordinal), byPath, diagnostics);
         mates = ValidateInterfaceRequirements(mates, interfaces, byPath, diagnostics);
         var panelMateEvidence = ValidatePanelEdgeMates(mates, interfaces, instances, diagnostics);
         mateWatch.Stop();
@@ -44,13 +47,12 @@ public sealed class AssemblyM0Compiler
         var placementWatch = Stopwatch.StartNew();
         var constraints = LowerConstraints(mates, interfaces, instances, diagnostics);
         mates = mates.Select(m => m with { ConstraintIds = constraints.Where(c => c.MateStableId == m.StableId).Select(c => c.StableId).ToArray() }).ToArray();
-        var placements = ResolvePlacements(source, instances, mates, interfaces, constraints, diagnostics);
-        instances = instances.Select(instance => instance with
-        {
-            ResolvedTransform = placements.First(x => x.InstanceStableId == instance.StableId).Transform
-        }).ToArray();
-        mates = ValidateGearInterfaces(mates, interfaces, instances, diagnostics);
-        var joints = BindJoints(source.Anchor, mates, interfaces, instances, constraints, diagnostics, retainedRelations)
+        var placements = ResolvePlacements(source, instances, bySemanticRoot, mates, interfaces, constraints, diagnostics);
+        var transforms = placements.ToDictionary(p => p.InstanceStableId, p => p.Transform, StringComparer.Ordinal);
+        instances = instances.Select(instance => instance with { ResolvedTransform = transforms[instance.StableId] }).ToArray();
+        foreach (var instance in instances) bySemanticRoot[instance.SemanticRoot.StableIdentity] = instance;
+        mates = ValidateGearInterfaces(mates, interfaces, instances, bySemanticRoot, diagnostics);
+        var joints = BindJoints(source.Anchor, mates, interfaces, instances, bySemanticRoot, constraints, diagnostics, retainedRelations)
             .Concat(retainedJoints).ToArray();
         var channels = BindPublicJointChannels(source.ExposedMates, joints, source.Root.Name, diagnostics);
         joints = joints.Select(j => j with { PublicNames = j.PublicNames.Concat(channels.Where(c => c.Value == j.MateStableId).Select(c => c.Key)).Distinct(StringComparer.Ordinal).ToArray() }).ToArray();
@@ -59,7 +61,7 @@ public sealed class AssemblyM0Compiler
         joints = ApplyStates(source.Mates, joints, diagnostics);
         joints = joints.Select(j => source.PatternNames.TryGetValue(j.Name, out var path)
             ? j with { Name = path, PublicNames = [path, .. j.PublicNames] } : j).ToArray();
-        var frameDependencies = BindFrameDependencies(mates, interfaces, instances, constraints).Concat(retainedFrames).ToArray();
+        var frameDependencies = BindFrameDependencies(mates, interfaces, instances, bySemanticRoot, constraints).Concat(retainedFrames).ToArray();
         diagnostics.AddRange(AssemblyKinematics.ValidateGraph(instances, joints.Concat(frameDependencies).ToArray()));
         placementWatch.Stop();
 
@@ -169,7 +171,7 @@ public sealed class AssemblyM0Compiler
         return result;
     }
 
-    private static IEnumerable<AssemblyJointIr> InstantiateRelations(AssemblyMemberSource root, IReadOnlyList<AssemblyInstanceIr> instances, bool frameDependencies = false)
+    private static IEnumerable<AssemblyJointIr> InstantiateRelations(AssemblyMemberSource root, IReadOnlyDictionary<string, AssemblyInstanceIr> byPath, bool frameDependencies = false)
     {
         return Walk(root, new([root.Name]));
 
@@ -177,34 +179,39 @@ public sealed class AssemblyM0Compiler
         {
             if (member.SolvedAssemblyDefinition is { } definition)
             {
+                var relations = frameDependencies ? definition.LocalFrameDependencies : definition.LocalJoints;
+                if (relations is not { Count: > 0 }) yield break;
                 var localRoot = definition.LocalInstances.Single(i => i.ParentStableId is null);
                 var byId = definition.LocalInstances.ToDictionary(i => i.StableId, StringComparer.Ordinal);
+                // A definition can occur at many sites. Scope the remap to this site,
+                // sharing each resolved endpoint between its occurrence and frame references.
+                var resolved = new Dictionary<string, AssemblyInstanceIr>(StringComparer.Ordinal);
                 AssemblyInstanceIr Occurrence(string id)
                 {
-                    var local = byId[id];
-                    var target = new AssemblyPath([.. path.Segments, .. local.Path.Segments.Skip(localRoot.Path.Segments.Count)]);
-                    return instances.Single(i => i.Path.ToString() == target.ToString());
+                    if (resolved.TryGetValue(id, out var occurrence)) return occurrence;
+                    var target = new AssemblyPath([.. path.Segments, .. byId[id].Path.Segments.Skip(localRoot.Path.Segments.Count)]);
+                    return resolved[id] = byPath[target.ToString()];
                 }
-                string Semantic(string id, string owner)
+                string Semantic(string id, string owner, AssemblyInstanceIr occurrence) =>
+                    occurrence.SemanticRoot.StableIdentity + id[byId[owner].SemanticRoot.StableIdentity.Length..];
+
+                foreach (var joint in relations)
                 {
-                    var local = byId[owner];
-                    var occurrence = Occurrence(owner);
-                    var suffix = id[local.SemanticRoot.StableIdentity.Length..];
-                    return occurrence.SemanticRoot.StableIdentity + suffix;
-                }
-                foreach (var joint in (frameDependencies ? definition.LocalFrameDependencies : definition.LocalJoints) ?? [])
+                    var parent = Occurrence(joint.ParentOccurrenceId);
+                    var child = Occurrence(joint.ChildOccurrenceId);
                     yield return joint with
                     {
                         MateStableId = joint.MateStableId + ":occurrence:" + path,
                         Name = path + "." + (joint.Name.StartsWith(localRoot.Path + ".", StringComparison.Ordinal)
                             ? joint.Name[(localRoot.Path.ToString().Length + 1)..] : joint.Name),
-                        ParentOccurrenceId = Occurrence(joint.ParentOccurrenceId).StableId,
-                        ChildOccurrenceId = Occurrence(joint.ChildOccurrenceId).StableId,
-                        ParentFrameSemanticId = Semantic(joint.ParentFrameSemanticId, joint.ParentOccurrenceId),
-                        ChildFrameSemanticId = Semantic(joint.ChildFrameSemanticId, joint.ChildOccurrenceId),
+                        ParentOccurrenceId = parent.StableId,
+                        ChildOccurrenceId = child.StableId,
+                        ParentFrameSemanticId = Semantic(joint.ParentFrameSemanticId, joint.ParentOccurrenceId, parent),
+                        ChildFrameSemanticId = Semantic(joint.ChildFrameSemanticId, joint.ChildOccurrenceId, child),
                         PublicNames = frameDependencies ? [] : definition.PublicJointChannels.Where(c => c.Value == joint.MateStableId)
                             .Select(c => path + "." + c.Key).ToArray()
                     };
+                }
                 // Each retained relation collection already contains nested definitions.
                 yield break;
             }
@@ -215,20 +222,20 @@ public sealed class AssemblyM0Compiler
 
     private static IEnumerable<AssemblyJointIr> BindFrameDependencies(IReadOnlyList<MateIr> mates,
         IReadOnlyDictionary<string, InterfaceDefinition> interfaces, IReadOnlyList<AssemblyInstanceIr> instances,
+        IReadOnlyDictionary<string, AssemblyInstanceIr> bySemanticRoot,
         IReadOnlyList<PlacementConstraintIr> constraints)
     {
-        var definitions = interfaces.Values.ToDictionary(i => i.StableId, StringComparer.Ordinal);
         var values = Flatten(instances.Select(i => i.SemanticRoot)).ToDictionary(v => v.StableIdentity, StringComparer.Ordinal);
         foreach (var mate in mates.Where(m => m.ValidationStatus == "valid"))
         {
-            var definition = definitions[mate.InterfaceStableId];
+            var definition = interfaces[mate.InterfaceStableId];
             if (!definition.IsFramePlacement) continue;
             var moving = mate.Roles.SingleOrDefault(r => r.Role == "Moving");
             var target = mate.Roles.SingleOrDefault(r => r.Role == "Target");
             var constraint = constraints.SingleOrDefault(c => c.MateStableId == mate.StableId && c.Kind == PlacementConstraintKind.FrameCoincident);
             if (moving is null || target is null || constraint is null) continue;
-            var child = OwnerInstance(moving.ParticipantSemanticValueId, instances);
-            var parent = OwnerInstance(target.ParticipantSemanticValueId, instances);
+            var child = OwnerInstance(moving.ParticipantSemanticValueId, bySemanticRoot);
+            var parent = OwnerInstance(target.ParticipantSemanticValueId, bySemanticRoot);
             if (child is null || parent is null
                 || !values[moving.ParticipantSemanticValueId].TryBinding<ExactDatumFrameBinding>(out var from)
                 || !values[target.ParticipantSemanticValueId].TryBinding<ExactDatumFrameBinding>(out var to)) continue;
@@ -243,14 +250,14 @@ public sealed class AssemblyM0Compiler
     {
         return mates.Select(mate =>
         {
-            var definition = interfaces.Values.Single(item => item.StableId == mate.InterfaceStableId);
+            var definition = interfaces[mate.InterfaceStableId];
             var results = (definition.PredicateRequirements ?? []).Select(requirement =>
             {
                 if (requirement.Between is { } between)
                 {
                     if (mate.ValidationStatus != "valid") return new InterfaceRequirementResultIr(requirement.Name, requirement.Expression, "failed");
                     var (holds, found, wrong) = AssemblyInterfaceNumbers.Check(between, role => mate.Roles.FirstOrDefault(r => r.Role == role) is { } at
-                        && TryResolve(at.ParticipantPath, byPath.Values.ToArray(), out var reference) ? (at.ParticipantPath.ToString(), reference!.Value) : null,
+                        && TryResolve(at.ParticipantPath, byPath, out var reference) ? (at.ParticipantPath.ToString(), reference!.Value) : null,
                         // A Mate sets the ports X to X, turned by its clocking.
                         (_, _) => (definition.Seating?.ClockingDegrees ?? 0, null));
                     if (!holds) diagnostics.Add(new("assembly-interface-requirement-failed", $"Interface '{definition.Name}' on Mate '{mate.Name}' failed Require '{requirement.Name}': {wrong ?? found}."));
@@ -271,22 +278,22 @@ public sealed class AssemblyM0Compiler
 
     private static IReadOnlyList<AssemblyInstanceIr> BindInstances(AssemblySource source, List<AssemblyDiagnostic> diagnostics)
     {
-        var pending = new List<(AssemblyMemberSource member, AssemblyPath path, string? parent)>();
-        pending.Add((source.Root, new AssemblyPath([source.Root.Name]), null));
+        var pending = new Queue<(AssemblyMemberSource member, AssemblyPath path, string? parent)>();
+        pending.Enqueue((source.Root, new AssemblyPath([source.Root.Name]), null));
         var flat = new List<(AssemblyMemberSource member, AssemblyPath path, string? parent, string id, SemanticValue semantic)>();
-        while (pending.Count > 0)
+        while (pending.TryDequeue(out var item))
         {
-            var item = pending[0]; pending.RemoveAt(0);
             var id = "assembly-instance:" + item.path;
             var semantic = InstanceScope(item.member, item.path, source.SourceIdentity);
             flat.Add((item.member, item.path, item.parent, id, semantic));
             foreach (var child in item.member.Children)
-                pending.Add((child, item.path.Append(child.Name), id));
+                pending.Enqueue((child, item.path.Append(child.Name), id));
         }
         if (flat.Select(x => x.path.ToString()).Distinct(StringComparer.Ordinal).Count() != flat.Count)
             diagnostics.Add(new("assembly-instance-path-collision", "Assembly contains duplicate deterministic instance paths."));
+        var children = flat.ToLookup(c => c.parent, c => c.id, StringComparer.Ordinal);
         return flat.Select(x => new AssemblyInstanceIr(x.id, x.path, x.member.Kind, x.member.DefinitionIdentity, x.parent,
-            flat.Where(c => c.parent == x.id).Select(c => c.id).Order(StringComparer.Ordinal).ToArray(), x.semantic,
+            children[x.id].Order(StringComparer.Ordinal).ToArray(), x.semantic,
             x.member.ExplicitTransform, null, [.. x.member.Provenance ?? [], .. PatternProvenance(x.path)], x.member.PlacementAuthority, x.member.IsEncapsulatedDefinition, x.member.DatumSeat, x.member.MaterialSelection) { Member = x.member.Member, Bent = x.member.Bent, Fitting = x.member.Fitting, Run = x.member.Run, Station = x.member.Station, Centreline = x.member.Centreline, SolidFits = x.member.SolidFits, Clearances = x.member.Clearances }).ToArray();
 
         IEnumerable<SemanticProvenance> PatternProvenance(AssemblyPath path)
@@ -336,9 +343,8 @@ public sealed class AssemblyM0Compiler
             {
                 var assignment = mate.Roles.FirstOrDefault(x => x.Role == role.Name);
                 if (assignment is null) { valid = false; diagnostics.Add(new(MissingRole, $"Mate '{mate.Name}' is missing required Role '{role.Name}'.")); continue; }
-                if (!TryResolve(assignment.Participant, byPath.Values, out var reference))
+                if (!TryResolve(assignment.Participant, byPath, out var reference, out var boundary))
                 {
-                    var boundary = EncapsulationBoundary(assignment.Participant, byPath.Values);
                     diagnostics.Add(boundary is null
                         ? new(OutsideScope, $"Mate '{mate.Name}' Role '{role.Name}' participant '{assignment.Participant}' is not reachable in the Assembly tree.")
                         : new("assembly-internal-member-hidden", $"'{assignment.Participant}' crosses the private boundary of Assembly '{boundary.Path}'. Expose a semantic member from the Assembly if parent assemblies must depend on it."));
@@ -378,13 +384,14 @@ public sealed class AssemblyM0Compiler
 
     private static IReadOnlyList<MateIr> ValidateGearInterfaces(IReadOnlyList<MateIr> mates,
         IReadOnlyDictionary<string, InterfaceDefinition> interfaces, IReadOnlyList<AssemblyInstanceIr> instances,
+        IReadOnlyDictionary<string, AssemblyInstanceIr> bySemanticRoot,
         List<AssemblyDiagnostic> diagnostics)
     {
         var occurrences = instances.ToDictionary(i => i.StableId, StringComparer.Ordinal);
         var values = Flatten(instances.Select(instance => instance.SemanticRoot)).ToDictionary(value => value.StableIdentity, StringComparer.Ordinal);
         return mates.Select(mate =>
         {
-            var definition = interfaces.Values.Single(item => item.StableId == mate.InterfaceStableId);
+            var definition = interfaces[mate.InterfaceStableId];
             if (definition.Family != MechanicalInterfaceFamily.Gear || mate.Roles.Count != 2) return mate;
             var endpointA = mate.Roles.SingleOrDefault(role => role.Role == "A");
             var endpointB = mate.Roles.SingleOrDefault(role => role.Role == "B");
@@ -398,8 +405,8 @@ public sealed class AssemblyM0Compiler
             var evaluated = GearAuthoring.EvaluateInterface(mate.Name, bindingA.Authority, bindingB.Authority,
                 options.ShaftAngleDegrees, options.EngagementPhaseDegrees, options.AllowedDirection,
                 new(0, 0));
-            var ownerA = OwnerInstance(valueA.StableIdentity, instances)!;
-            var ownerB = OwnerInstance(valueB.StableIdentity, instances)!;
+            var ownerA = OwnerInstance(valueA.StableIdentity, bySemanticRoot)!;
+            var ownerB = OwnerInstance(valueB.StableIdentity, bySemanticRoot)!;
             var spatialA = Spatial(endpointA, ownerA, valueA, bindingA.Authority);
             var spatialB = Spatial(endpointB, ownerB, valueB, bindingB.Authority);
             var delta = Vector(spatialB.Origin) - Vector(spatialA.Origin);
@@ -529,7 +536,7 @@ public sealed class AssemblyM0Compiler
         var evidence=new List<PanelMateEvidenceIr>();var used=new HashSet<string>(StringComparer.Ordinal);
         foreach(var mate in mates.OrderBy(item=>item.StableId,StringComparer.Ordinal))
         {
-            var definition=interfaces.Values.Single(item=>item.StableId==mate.InterfaceStableId);
+            var definition=interfaces[mate.InterfaceStableId];
             if(definition.Roles.Count!=2||definition.Roles.Any(role=>!role.RequiredCapabilities.Contains("BoundaryEdgeCapable",StringComparer.Ordinal)))continue;
             if(mate.Roles.Count!=2)continue;
             var first=values.GetValueOrDefault(mate.Roles[0].ParticipantSemanticValueId);var second=values.GetValueOrDefault(mate.Roles[1].ParticipantSemanticValueId);
@@ -575,7 +582,7 @@ public sealed class AssemblyM0Compiler
             uniqueById ??= Flatten(instances.Select(instance => instance.SemanticRoot)).ToDictionary(value => value.StableIdentity, StringComparer.Ordinal);
         foreach (var mate in mates)
         {
-            var definition = interfaces.Values.Single(x => x.StableId == mate.InterfaceStableId);
+            var definition = interfaces[mate.InterfaceStableId];
             var frameRevolute = definition.Family == MechanicalInterfaceFamily.Revolute && mate.Roles.Count == 2
                 && mate.Roles.All(role => (role.ParticipantSemanticValueId is { } participant ? FirstById(participant)
                     : Flatten(instances.Select(instance => instance.SemanticRoot)).FirstOrDefault(value => value.StableIdentity == role.ParticipantSemanticValueId))?
@@ -653,6 +660,7 @@ public sealed class AssemblyM0Compiler
 
     private static IReadOnlyList<AssemblyJointIr> BindJoints(AssemblyPath anchorPath, IReadOnlyList<MateIr> mates,
         IReadOnlyDictionary<string, InterfaceDefinition> interfaces, IReadOnlyList<AssemblyInstanceIr> instances,
+        IReadOnlyDictionary<string, AssemblyInstanceIr> bySemanticRoot,
         IReadOnlyList<PlacementConstraintIr> constraints, List<AssemblyDiagnostic> diagnostics, IReadOnlyList<AssemblyJointIr> retainedJoints)
     {
         var values = Flatten(instances.Select(instance => instance.SemanticRoot))
@@ -663,7 +671,7 @@ public sealed class AssemblyM0Compiler
         var result = new List<AssemblyJointIr>();
         foreach (var mate in mates.Where(mate => mate.ValidationStatus == "valid"))
         {
-            var family = interfaces.Values.Single(definition => definition.StableId == mate.InterfaceStableId).Family;
+            var family = interfaces[mate.InterfaceStableId].Family;
             if (family is not (MechanicalInterfaceFamily.Fixed or MechanicalInterfaceFamily.Revolute or MechanicalInterfaceFamily.Prismatic)) continue;
             var frame = constraints.SingleOrDefault(constraint => constraint.MateStableId == mate.StableId
                 && constraint.Kind == PlacementConstraintKind.FrameCoincident);
@@ -671,8 +679,8 @@ public sealed class AssemblyM0Compiler
             var a = mate.Roles.SingleOrDefault(role => role.Role == "A");
             var b = mate.Roles.SingleOrDefault(role => role.Role == "B");
             if (a is null || b is null) continue;
-            var parent = OwnerInstance(a.ParticipantSemanticValueId, instances);
-            var child = OwnerInstance(b.ParticipantSemanticValueId, instances);
+            var parent = OwnerInstance(a.ParticipantSemanticValueId, bySemanticRoot);
+            var child = OwnerInstance(b.ParticipantSemanticValueId, bySemanticRoot);
             if (parent is null || child is null || parent.StableId == child.StableId)
             {
                 diagnostics.Add(new("assembly-interface-invalid-occurrences", $"Interface '{mate.Name}' requires distinct occurrence participants."));
@@ -682,8 +690,8 @@ public sealed class AssemblyM0Compiler
                 || !values[frame.SecondSemanticValueId].TryBinding<ExactDatumFrameBinding>(out var bFrame)) continue;
             var parentSemanticId = frame.FirstSemanticValueId;
             var childSemanticId = frame.SecondSemanticValueId;
-            if (OwnerInstance(parentSemanticId, instances)?.StableId == child.StableId
-                && OwnerInstance(childSemanticId, instances)?.StableId == parent.StableId)
+            if (OwnerInstance(parentSemanticId, bySemanticRoot)?.StableId == child.StableId
+                && OwnerInstance(childSemanticId, bySemanticRoot)?.StableId == parent.StableId)
             {
                 (aFrame, bFrame) = (bFrame, aFrame);
                 (parentSemanticId, childSemanticId) = (childSemanticId, parentSemanticId);
@@ -756,6 +764,7 @@ public sealed class AssemblyM0Compiler
     }
 
     private static IReadOnlyList<PlacementResultIr> ResolvePlacements(AssemblySource source, IReadOnlyList<AssemblyInstanceIr> instances,
+        IReadOnlyDictionary<string, AssemblyInstanceIr> bySemanticRoot,
         IReadOnlyList<MateIr> mates, IReadOnlyDictionary<string, InterfaceDefinition> interfaces,
         IReadOnlyList<PlacementConstraintIr> constraints, List<AssemblyDiagnostic> diagnostics)
     {
@@ -770,31 +779,29 @@ public sealed class AssemblyM0Compiler
         var root = instances.Single(instance => instance.ParentStableId is null);
         known[root.StableId] = AssemblyTransform.Identity;
         if (anchor is not null) known[anchor.StableId] = AssemblyTransform.Identity;
-        var explicitPending = instances.Where(instance => instance.LocalTransform is not null).OrderBy(instance => instance.Path.Segments.Count).ToList();
-        var explicitProgress = true;
-        while (explicitProgress && explicitPending.Count > 0)
+        var explicitLocals = instances.Where(i => i.LocalTransform is not null).OrderBy(i => i.Path.Segments.Count);
+        bool PlaceLocal(AssemblyInstanceIr instance)
         {
-            explicitProgress = false;
-            foreach (var instance in explicitPending.ToArray())
-            {
-                var parent = instance.ParentStableId is null ? null : instances.Single(candidate => candidate.StableId == instance.ParentStableId);
-                AssemblyTransform? parentWorld = null;
-                if (parent is not null && !known.TryGetValue(parent.StableId, out parentWorld)) continue;
-                var local = Aetheris.Kernel.Core.Math.Transform3D.FromRowMajor(instance.LocalTransform!.Matrix);
-                var world = parent is null ? local : local * Aetheris.Kernel.Core.Math.Transform3D.FromRowMajor(parentWorld!.Matrix);
-                known[instance.StableId] = new(world.ToRowMajor());
-                explicitPending.Remove(instance);
-                explicitProgress = true;
-            }
+            AssemblyTransform? parentWorld = null;
+            if (instance.ParentStableId is { } parent && !known.TryGetValue(parent, out parentWorld)) return false;
+            var local = Transform3D.FromRowMajor(instance.LocalTransform!.Matrix);
+            var world = parentWorld is null ? local : local * Transform3D.FromRowMajor(parentWorld.Matrix);
+            known[instance.StableId] = new(world.ToRowMajor());
+            return true;
         }
+        // Parents precede children, so a single pass covers any depth of local transforms.
+        var pending = new List<AssemblyInstanceIr>();
+        foreach (var instance in explicitLocals)
+            if (!PlaceLocal(instance)) pending.Add(instance);
+        var constraintsByMate = constraints.ToLookup(c => c.MateStableId, StringComparer.Ordinal);
         var progress = true;
         while (progress)
         {
             progress = false;
             foreach (var mate in mates.OrderBy(x => x.StableId, StringComparer.Ordinal))
             {
-                var mateConstraints = constraints.Where(x => x.MateStableId == mate.StableId).ToArray();
-                var owners = mateConstraints.SelectMany(x => new[] { OwnerInstance(x.FirstSemanticValueId, instances), OwnerInstance(x.SecondSemanticValueId, instances) })
+                var mateConstraints = constraintsByMate[mate.StableId].ToArray();
+                var owners = mateConstraints.SelectMany(x => new[] { OwnerInstance(x.FirstSemanticValueId, bySemanticRoot), OwnerInstance(x.SecondSemanticValueId, bySemanticRoot) })
                     .Where(x => x is not null).DistinctBy(x => x!.StableId).Cast<AssemblyInstanceIr>().ToArray();
                 if (owners.Length != 2 || mateConstraints.Length == 0) continue;
                 var firstKnown = known.ContainsKey(owners[0].StableId); var secondKnown = known.ContainsKey(owners[1].StableId);
@@ -804,7 +811,7 @@ public sealed class AssemblyM0Compiler
                     foreach (var moving in owners)
                     {
                         var target = owners.Single(x => x.StableId != moving.StableId);
-                        var oriented = Orient(mateConstraints, moving, instances);
+                        var oriented = Orient(mateConstraints, moving, bySemanticRoot);
                         var candidate = CandidateTransform(oriented, ValueIndex, known[target.StableId]);
                         if (TransformDistance(candidate, known[moving.StableId]) > 1e-7 && overconstrained.Add(moving.StableId))
                             diagnostics.Add(new(Overconstrained, $"Instance '{moving.Path}' receives a conflicting placement from Mate '{mate.Name}'; transform residual exceeds 1e-7."));
@@ -813,7 +820,7 @@ public sealed class AssemblyM0Compiler
                 }
                 var movingInstance = firstKnown ? owners[1] : owners[0];
                 var targetInstance = firstKnown ? owners[0] : owners[1];
-                var orientedConstraints = Orient(mateConstraints, movingInstance, instances);
+                var orientedConstraints = Orient(mateConstraints, movingInstance, bySemanticRoot);
                 var frameCandidates = orientedConstraints.Where(x => x.Kind == PlacementConstraintKind.FrameCoincident)
                     .Select(x => CandidateTransform([x], ValueIndex, known[targetInstance.StableId])).ToArray();
                 if (frameCandidates.Length > 1 && frameCandidates.Skip(1).Any(x => TransformDistance(frameCandidates[0], x) > 1e-7))
@@ -838,20 +845,7 @@ public sealed class AssemblyM0Compiler
         // A parent Mate may have resolved a subassembly occurrence after the
         // first explicit-local pass. Compose its already-solved definition
         // children now; no internal Mate is evaluated in the parent scope.
-        explicitProgress = true;
-        while (explicitProgress && explicitPending.Count > 0)
-        {
-            explicitProgress = false;
-            foreach (var instance in explicitPending.ToArray())
-            {
-                var parent = instance.ParentStableId is null ? null : instances.Single(candidate => candidate.StableId == instance.ParentStableId);
-                AssemblyTransform? parentWorld = null;
-                if (parent is not null && !known.TryGetValue(parent.StableId, out parentWorld)) continue;
-                var local = Aetheris.Kernel.Core.Math.Transform3D.FromRowMajor(instance.LocalTransform!.Matrix);
-                var world = parent is null ? local : local * Aetheris.Kernel.Core.Math.Transform3D.FromRowMajor(parentWorld!.Matrix);
-                known[instance.StableId] = new(world.ToRowMajor()); explicitPending.Remove(instance); explicitProgress = true;
-            }
-        }
+        foreach (var instance in pending) PlaceLocal(instance);
 
         var results = new List<PlacementResultIr>();
         foreach (var instance in instances)
@@ -876,7 +870,7 @@ public sealed class AssemblyM0Compiler
             var hasPoint = relevant.Any(x => x.Kind == PlacementConstraintKind.PointCoincident);
             var freeT = hasFrame ? Array.Empty<string>() : hasAxis ? (hasPlane || hasPoint ? Array.Empty<string>() : ["along-axis"]) : (hasPoint ? Array.Empty<string>() : ["X", "Y", "Z"]);
             string[] freeR = hasFrame ? [] : hasAxis ? ["about-axis"] : ["X", "Y", "Z"];
-            var involvedInterfaces = mates.Where(m => relevant.Any(c => c.MateStableId == m.StableId)).Select(m => interfaces.Values.Single(x => x.StableId == m.InterfaceStableId)).ToArray();
+            var involvedInterfaces = mates.Where(m => relevant.Any(c => c.MateStableId == m.StableId)).Select(m => interfaces[m.InterfaceStableId]).ToArray();
             string[] admitted = involvedInterfaces.Length == 0 ? [] : (involvedInterfaces.Select(x => x.AdmittedFreeMotions ?? []).Aggregate((IEnumerable<string>?)null,
                 (common, next) => common is null ? next : common.Intersect(next, StringComparer.Ordinal)) ?? []).ToArray();
             var unadmittedT = freeT.Where(x => !admitted.Contains("translation:" + x, StringComparer.Ordinal)).ToArray();
@@ -891,13 +885,22 @@ public sealed class AssemblyM0Compiler
         return results;
     }
 
-    private static PlacementConstraintIr[] Orient(IEnumerable<PlacementConstraintIr> constraints, AssemblyInstanceIr moving, IReadOnlyList<AssemblyInstanceIr> instances) =>
-        constraints.Select(x => OwnerInstance(x.FirstSemanticValueId, instances)?.StableId == moving.StableId
+    private static PlacementConstraintIr[] Orient(IEnumerable<PlacementConstraintIr> constraints, AssemblyInstanceIr moving,
+        IReadOnlyDictionary<string, AssemblyInstanceIr> bySemanticRoot) =>
+        constraints.Select(x => OwnerInstance(x.FirstSemanticValueId, bySemanticRoot)?.StableId == moving.StableId
             ? x : x with { FirstSemanticValueId = x.SecondSemanticValueId, SecondSemanticValueId = x.FirstSemanticValueId }).ToArray();
 
-    private static AssemblyInstanceIr? OwnerInstance(string semanticId, IReadOnlyList<AssemblyInstanceIr> instances) =>
-        instances.Where(x => semanticId == x.SemanticRoot.StableIdentity || semanticId.StartsWith(x.SemanticRoot.StableIdentity + ":", StringComparison.Ordinal))
-            .OrderByDescending(x => x.Path.Segments.Count).FirstOrDefault();
+    private static AssemblyInstanceIr? OwnerInstance(string semanticId, IReadOnlyDictionary<string, AssemblyInstanceIr> bySemanticRoot)
+    {
+        // Only a whole root or a colon-delimited ancestor can own this semantic value.
+        while (true)
+        {
+            if (bySemanticRoot.TryGetValue(semanticId, out var owner)) return owner;
+            var boundary = semanticId.LastIndexOf(':');
+            if (boundary < 0) return null;
+            semanticId = semanticId[..boundary];
+        }
+    }
 
     private static double TransformDistance(AssemblyTransform a, AssemblyTransform b)
     {
@@ -1022,7 +1025,7 @@ public sealed class AssemblyM0Compiler
         var result = new List<InterfaceFitResultIr>();
         foreach (var mate in mates)
         {
-            var definition = interfaces.Values.Single(x => x.StableId == mate.InterfaceStableId);
+            var definition = interfaces[mate.InterfaceStableId];
             if (definition.Fit is not { Limits: null } fit) continue; // a Fit between surfaces is measured on the built parts
             var shaft = mate.Roles.FirstOrDefault(x => x.Role == fit.ShaftRole);
             var bore = mate.Roles.FirstOrDefault(x => x.Role == fit.BoreRole);
@@ -1088,7 +1091,7 @@ public sealed class AssemblyM0Compiler
         var result = new List<DimensionalRelationIr>();
         foreach (var mate in mates.OrderBy(item => item.StableId, StringComparer.Ordinal))
         {
-            var definition = interfaces.Values.Single(item => item.StableId == mate.InterfaceStableId);
+            var definition = interfaces[mate.InterfaceStableId];
             if (definition.Fit is not { Limits: null } fit) continue;
             var shaft = mate.Roles.FirstOrDefault(role => role.Role == fit.ShaftRole);
             var bore = mate.Roles.FirstOrDefault(role => role.Role == fit.BoreRole);
@@ -1167,13 +1170,18 @@ public sealed class AssemblyM0Compiler
         return result;
     }
 
-    internal static bool TryResolve(AssemblyPath path, IEnumerable<AssemblyInstanceIr> instances, out SemanticReference? reference)
+    internal static bool TryResolve(AssemblyPath path, IEnumerable<AssemblyInstanceIr> instances, out SemanticReference? reference) =>
+        TryResolve(path, instances.ToDictionary(i => i.Path.ToString(), StringComparer.Ordinal), out reference);
+
+    internal static bool TryResolve(AssemblyPath path, IReadOnlyDictionary<string, AssemblyInstanceIr> byPath, out SemanticReference? reference) =>
+        TryResolve(path, byPath, out reference, out _);
+
+    private static bool TryResolve(AssemblyPath path, IReadOnlyDictionary<string, AssemblyInstanceIr> byPath,
+        out SemanticReference? reference, out AssemblyInstanceIr? boundary)
     {
         reference = null;
-        var all = instances.ToArray();
-        if (EncapsulationBoundary(path, all) is not null) return false;
-        var instance = all.Where(x => path.Segments.Count >= x.Path.Segments.Count && path.Segments.Take(x.Path.Segments.Count).SequenceEqual(x.Path.Segments))
-            .OrderByDescending(x => x.Path.Segments.Count).FirstOrDefault();
+        var instance = PathOwner(path, byPath, out boundary);
+        if (boundary is not null) return false;
         if (instance is null) return false;
         var current = instance.SemanticRoot;
         var resolved = new List<SemanticPathSegment>();
@@ -1186,19 +1194,30 @@ public sealed class AssemblyM0Compiler
         return true;
     }
 
-    private static AssemblyInstanceIr? EncapsulationBoundary(AssemblyPath path, IEnumerable<AssemblyInstanceIr> instances)
+    // Resolve the longest occurrence prefix and the innermost private boundary in one
+    // walk. A public semantic member is not an occurrence, even if it names a port.
+    internal static AssemblyInstanceIr? PathOwner(AssemblyPath path, IReadOnlyDictionary<string, AssemblyInstanceIr> byPath,
+        out AssemblyInstanceIr? boundary)
     {
-        // The compiler's own frame on the part behind a port that the Assembly publishes.
-        if (path.Segments[^1].StartsWith("__LayoutTarget", StringComparison.Ordinal)) return null;
-        var all = instances.ToArray();
-        return all.Where(instance => instance.IsEncapsulatedDefinition
-                && path.Segments.Count > instance.Path.Segments.Count
-                && path.Segments.Take(instance.Path.Segments.Count).SequenceEqual(instance.Path.Segments)
-                // A direct next segment is a public semantic name.  Crossing into
-                // an actual child occurrence is the prohibited traversal.
-                && all.Any(child => child.ParentStableId == instance.StableId
-                    && child.Path.Segments.Last() == path.Segments[instance.Path.Segments.Count]))
-            .OrderByDescending(instance => instance.Path.Segments.Count).FirstOrDefault();
+        boundary = null;
+        AssemblyInstanceIr? owner = null;
+        AssemblyInstanceIr? previous = null;
+        string key = "";
+        foreach (var segment in path.Segments)
+        {
+            key = key.Length == 0 ? segment : key + "." + segment;
+            if (byPath.TryGetValue(key, out var current))
+            {
+                if (previous is { IsEncapsulatedDefinition: true } && current.ParentStableId == previous.StableId)
+                    boundary = previous;
+                owner = current;
+            }
+            previous = current;
+        }
+        // The compiler can publish a generated target on the part behind a public port.
+        if (path.Segments.Count > 0 && path.Segments[^1].StartsWith("__LayoutTarget", StringComparison.Ordinal))
+            boundary = null;
+        return owner;
     }
 
     private static IEnumerable<SemanticValue> Flatten(IEnumerable<SemanticValue> roots)

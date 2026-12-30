@@ -110,6 +110,62 @@ public sealed class AssemblySolidOverlapTests
     }
 
     [Fact]
+    public void RepeatedBoresAndOneBadPlacementMatchEveryPairInIsolation()
+    {
+        // Stable ID order differs from spatial order. Include tangent blocks and
+        // two identical collisions so a borrowed world witness would be visible.
+        var rows = new List<string>();
+        foreach (var (x, shift) in new[] { (120, 0), (-80, 1), (0, 0), (40, 1), (500, 0) })
+        {
+            Add("Block<D:10mm>", x);
+            Add("Rod<R:4.9mm, H:30mm>", x + shift);
+        }
+        Add("Rod<R:4.9mm, H:30mm>", 500, "rotateLocal: { axis: Y; angle: 90deg; };");
+        void Add(string type, int x, string rotate = "") => rows.Add(
+            $"<Part P{rows.Count:D2} = {type}> Placement {{ from: Foot.Frame; to: World; translateLocal: [{x}mm,0mm,0mm]; {rotate} }} </Part>");
+
+        var built = new AssemblyM1Pipeline().Compile(Parts +
+            "Assembly Two {\n<Assembly Two>\n" + string.Join("\n", rows) + "\n</Assembly>\nanchor: Two;\n}");
+        Assert.NotEmpty(Overlaps(built));
+        // Check raw witnesses before the diagnostic groups repeated findings by definition.
+        var ir = built.Ir!;
+        var geometry = built.Geometry!;
+        var instances = ir.Instances.Where(p => geometry.InstanceBodies.ContainsKey(p.StableId))
+            .OrderBy(p => p.StableId, StringComparer.Ordinal).ToArray();
+        Assert.Equal(rows.Count, instances.Length);
+        IReadOnlyList<AssemblyOverlap> Run(AssemblyIr input)
+        {
+            var hits = new AssemblySolidOverlap(input, geometry, new AssemblyContactGeometry(input, geometry)).Find(out var missing);
+            Assert.Empty(missing);
+            return hits;
+        }
+        var expected = new List<AssemblyOverlap>();
+        for (var i = 0; i < instances.Length; i++)
+            for (var j = i + 1; j < instances.Length; j++)
+                expected.AddRange(Run(ir with { Instances = [instances[i], instances[j]] }));
+        Assert.Contains(expected, m => m.A.Path.ToString() == "Two.P02" && m.B.Path.ToString() == "Two.P03");
+        Assert.Contains(expected, m => m.A.Path.ToString() == "Two.P06" && m.B.Path.ToString() == "Two.P07");
+        Assert.Contains(expected, m => m.A.Path.ToString() == "Two.P08" && m.B.Path.ToString() == "Two.P10");
+        Assert.Equal(expected, Run(ir));
+    }
+
+    [Fact]
+    public void RelativeSessionChecksFollowWorldMovesAndInvalidateOnGeometryOrOffsetChanges()
+    {
+        using var session = new FirmamentCompilationSession();
+        foreach (var (x, shift, r, expected) in new[] {
+            (0, 0, "4.99", 0), (80, 0, "4.99", 0), (80, 1, "4.99", 1),
+            (160, 1, "4.99", 1), (160, 1, "3", 0), (160, 1, "4.99", 1) })
+        {
+            var source = Source("Block<D:10mm>", $"Rod<R:{r}mm, H:30mm>", $"translateLocal: [{x + shift}mm,0mm,0mm];")
+                .Replace("to: World; }", $"to: World; translateLocal: [{x}mm,0mm,0mm]; }}", StringComparison.Ordinal);
+            var warm = session.Compile(source);
+            Assert.Equal(expected, warm.Diagnostics.Count(d => d.Code == "assembly-solid-overlap"));
+            Assert.Equal(Overlaps(new AssemblyM1Pipeline().Compile(source)).Select(d => d.Message), warm.Diagnostics.Select(d => d.Message));
+        }
+    }
+
+    [Fact]
     public void AnEditingSessionFindsWhatAFreshBuildFinds()
     {
         using var session = new FirmamentCompilationSession();

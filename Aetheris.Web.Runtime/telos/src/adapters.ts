@@ -50,6 +50,7 @@ export function fromDisplayMesh(
   const meshes: TelosMesh[] = [],
     lines: TelosLine[] = [];
   const fields: TelosField[] = [];
+  const polylines = new Map<object, number[]>();
   for (const occurrence of packet.occurrences) {
     const definition = occurrence.definitionId
       ? definitions.get(occurrence.definitionId)
@@ -90,8 +91,13 @@ export function fromDisplayMesh(
       });
     } else meshes.push(mesh);
     for (const edge of definition.edges ?? []) {
-      const points = edge.points.flatMap((point) => Array.from(point));
-      if (edge.closed && edge.points.length > 2) points.push(...edge.points[0]);
+      // The points are definition-local. Only the placement varies per instance.
+      let points = polylines.get(edge);
+      if (!points) {
+        points = edge.points.flatMap((point) => Array.from(point));
+        if (edge.closed && edge.points.length > 2) points.push(...edge.points[0]);
+        polylines.set(edge, points);
+      }
       lines.push({
         id: occurrence.id + ":" + edge.edgeId,
         points,

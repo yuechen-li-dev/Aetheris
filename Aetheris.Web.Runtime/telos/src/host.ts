@@ -1,4 +1,5 @@
 import { Matrix4, Vector3, Box3 } from "three";
+import { fieldRect } from "./fieldRect.js";
 import { TelosCamera } from "./camera.js";
 import { TelosDevice, TelosFrame } from "./device.js";
 import { TelosPick } from "./pick.js";
@@ -89,6 +90,10 @@ export class TelosHost {
   private readonly frames: Record<"surface" | "overlay" | "light", FrameBinding>;
   private readonly shadows: TelosShadows;
   private readonly surfaces: SurfaceBatches;
+  private readonly highlights: SurfaceBatches;
+  private readonly accents: StrokeBatch;
+  private highlightMeshes: readonly TelosMesh[] = [];
+  private highlightLines: readonly TelosLine[] = [];
   private readonly topology: StrokeBatch;
   private readonly annotations: StrokeBatch;
   private readonly leaders: StrokeBatch;
@@ -104,11 +109,13 @@ export class TelosHost {
     if (key === this.presentationKey) return;
     this.presentationKey = key;
     this.presentation = value;
+    this.fieldView = [];
     this.gridKey = "";
     this.shadowStale = true;
     // Selection accents live in the retained records.
     this.surfaces.set(this.surfaces.draws, this.surfaceTint);
     this.setLines(this.scene.lines);
+    this.setHighlights(this.highlightMeshes, this.highlightLines);
     this.strokeLeaders();
     this.temporal?.reset("presentation");
     this.invalidate();
@@ -148,6 +155,8 @@ export class TelosHost {
   gridPlane: "xy" | "xz" = "xz";
   readonly geometry = new Map<string, GeometryBuffers>();
   private fields: Draw<TelosField>[] = [];
+  private fieldView: number[] = [];
+  private fieldRects = new WeakMap<Draw<TelosField>, ReturnType<typeof fieldRect>>();
   private leaderItems: readonly TelosLine[] = [];
   private frameListeners = new Set<() => void>();
   /** Called with current camera matrices before drawing. No separate projection loop. */
@@ -244,6 +253,8 @@ export class TelosHost {
     this.frames = { surface: new FrameBinding(owner, sampler), overlay: new FrameBinding(owner, sampler), light: new FrameBinding(owner, sampler) };
     for (const binding of Object.values(this.frames)) binding.write(frameBlock(this.camera, this.camera.viewProjection, 1, 0), blank);
     this.surfaces = new SurfaceBatches(owner);
+    this.highlights = new SurfaceBatches(owner);
+    this.accents = new StrokeBatch(owner);
     [this.topology, this.annotations, this.leaders, this.gridStrokes] = [0, 0, 0, 0].map(() => new StrokeBatch(owner));
     this.passes = new TelosPasses(owner, () => this.passContext(this.frames.surface, this.renderProjection));
     this.passes.onChange = () => { this.shadowStale = true; this.invalidate(); };
@@ -448,7 +459,79 @@ export class TelosHost {
     this.prismFallback = message;
     this.setScene(this.requestedScene);
   }
+  private surfaceDraw(item: TelosMesh, repeated: boolean): SurfaceDraw {
+    const definition = item.definition, resources = this.owner.resources;
+    let geometry = this.geometry.get(definition.id);
+    if (
+      geometry && geometry.definition !== definition &&
+      !(
+        definition.geometryRevision &&
+        definition.geometryRevision === geometry.definition.geometryRevision
+      ) &&
+      (definition.residentPrism || geometry.definition.residentPrism ||
+        geometry.definition.positions !== definition.positions ||
+        geometry.definition.indices !== definition.indices ||
+        geometry.definition.normals !== definition.normals)
+    ) {
+      if (repeated)
+        throw new Error(
+          "telos-definition-identity-collision: " + definition.id,
+        );
+      this.releaseGeometry(geometry);
+      this.geometry.delete(definition.id);
+      geometry = undefined;
+    }
+    if (!geometry) {
+      const resident = this.prism && definition.residentPrism
+        ? dispatchPrism(this.owner, this.prism, definition.residentPrism, message => this.prismFailed(message))
+        : undefined;
+      if (resident) {
+        this.metrics.prismDispatches++;
+        this.metrics.prismUploadBytes += resident.uploadBytes;
+      }
+      geometry = resident ? { definition, ...resident } : {
+        definition,
+        positions: resources.buffer(
+          Float32Array.from(definition.positions),
+          GPUBufferUsage.VERTEX,
+        ),
+        normals: resources.buffer(
+          Float32Array.from(definition.normals),
+          GPUBufferUsage.VERTEX,
+        ),
+        indices: resources.buffer(
+          Uint32Array.from(definition.indices),
+          GPUBufferUsage.INDEX,
+        ),
+        count: definition.indices.length,
+      };
+      geometry.bounds = geometryBounds(definition);
+      this.geometry.set(definition.id, geometry);
+    }
+    const pipeline = telosPipeline(
+      this.owner,
+      item.overlay ? "overlay-mesh" : "mesh",
+      undefined,
+      item.depthMode,
+      item.material.opacity < 1,
+    );
+    return { item, pipeline, geometry, first: (item.triangleRange?.startTriangle ?? 0) * 3,
+      count: item.triangleRange ? item.triangleRange.triangleCount * 3 : geometry.count };
+  }
+
+  /** Transient, non-pickable emphasis on the current scene. Reuse the
+   * definition buffers without rebuilding the model batches or spatial index.
+   * A field proxy is uploaded on demand and released with the base scene. */
+  setHighlights(meshes: readonly TelosMesh[], lines: readonly TelosLine[]) {
+    this.highlightMeshes = meshes;
+    this.highlightLines = lines;
+    this.highlights.set(meshes.map(item => this.surfaceDraw({ ...item, overlay: true }, true)), this.surfaceTint);
+    this.accents.set(this.strokes(lines, "overlay-line"), this.selectionColor);
+    this.invalidate();
+  }
+
   setScene(scene: TelosScene) {
+    const retainHighlights = scene === this.requestedScene || scene === this.scene;
     this.requestedScene = scene;
     const fields: TelosField[] = [],
       fallback: TelosMesh[] = [];
@@ -518,6 +601,7 @@ export class TelosHost {
     );
     const draws: SurfaceDraw[] = [];
     this.fields = [];
+    this.fieldView = [];
     this.scene = scene;
     const resources = this.owner.resources,
       used = new Set<string>();
@@ -526,62 +610,7 @@ export class TelosHost {
       const definition = item.definition;
       const repeated = used.has(definition.id);
       used.add(definition.id);
-      let geometry = this.geometry.get(definition.id);
-      if (
-        geometry && geometry.definition !== definition &&
-        !(
-          definition.geometryRevision &&
-          definition.geometryRevision === geometry.definition.geometryRevision
-        ) &&
-        (definition.residentPrism || geometry.definition.residentPrism ||
-          geometry.definition.positions !== definition.positions ||
-          geometry.definition.indices !== definition.indices ||
-          geometry.definition.normals !== definition.normals)
-      ) {
-        if (repeated)
-          throw new Error(
-            "telos-definition-identity-collision: " + definition.id,
-          );
-        this.releaseGeometry(geometry);
-        this.geometry.delete(definition.id);
-        geometry = undefined;
-      }
-      if (!geometry) {
-        const resident = this.prism && definition.residentPrism
-          ? dispatchPrism(this.owner, this.prism, definition.residentPrism, message => this.prismFailed(message))
-          : undefined;
-        if (resident) {
-          this.metrics.prismDispatches++;
-          this.metrics.prismUploadBytes += resident.uploadBytes;
-        }
-        geometry = resident ? { definition, ...resident } : {
-          definition,
-          positions: resources.buffer(
-            Float32Array.from(definition.positions),
-            GPUBufferUsage.VERTEX,
-          ),
-          normals: resources.buffer(
-            Float32Array.from(definition.normals),
-            GPUBufferUsage.VERTEX,
-          ),
-          indices: resources.buffer(
-            Uint32Array.from(definition.indices),
-            GPUBufferUsage.INDEX,
-          ),
-          count: definition.indices.length,
-        };
-        geometry.bounds = geometryBounds(definition);
-        this.geometry.set(definition.id, geometry);
-      }
-      const pipeline = telosPipeline(
-        this.owner,
-        item.overlay ? "overlay-mesh" : "mesh",
-        undefined,
-        item.depthMode,
-        item.material.opacity < 1,
-      );
-      draws.push({ item, pipeline, geometry, first: (item.triangleRange?.startTriangle ?? 0) * 3,
-        count: item.triangleRange ? item.triangleRange.triangleCount * 3 : geometry.count });
+      draws.push(this.surfaceDraw(item, repeated));
     }
     this.surfaces.set(draws, this.surfaceTint);
     this.shadowStale = true;
@@ -672,6 +701,8 @@ export class TelosHost {
       }
     }
     this.picker.setScene(scene);
+    if (this.highlightMeshes.length || this.highlightLines.length)
+      this.setHighlights(retainHighlights ? this.highlightMeshes : [], retainHighlights ? this.highlightLines : []);
     this.invalidate();
   }
   fit(occurrenceIds?: ReadonlySet<string>) {
@@ -734,6 +765,9 @@ export class TelosHost {
       1e-6,
       new Vector3(...min).distanceTo(new Vector3(...max)) * 1e-5,
     );
+    const rect = fieldRect(draw.item.bounds, localVP, this.frame.width, this.frame.height);
+    this.fieldRects.set(draw, rect);
+    if (rect.width <= 0 || rect.height <= 0) return;
     const corners: [number, number][] = [
       [0, this.camera.height],
       [this.camera.width, this.camera.height],
@@ -907,6 +941,7 @@ export class TelosHost {
     surface.write(block(this.renderProjection), this.shadows.view);
     overlay.write(block(this.camera.viewProjection), this.shadows.view);
     this.surfaces.view(this.renderProjection, this.camera.position);
+    this.highlights.view(this.camera.viewProjection, this.camera.position);
     this.metrics.draws = 0;
     this.metrics.fieldDraws = 0;
     this.metrics.instances = this.surfaces.instances;
@@ -945,10 +980,17 @@ export class TelosHost {
     };
     stage("MeshOpaque", surface, (pass) => this.surfaces.drawOpaque(pass));
     passes("opaque", surface);
+    // A hover or selection changes neither the rays nor the field materials.
+    const view = [...this.renderProjection.elements, this.frame.width, this.frame.height];
+    const refresh = view.some((v, i) => this.fieldView[i] !== v);
+    this.fieldView = view;
     const fields = this.frame.pass("Field");
     for (const draw of this.fields) {
       if (draw.item.visible === false) continue;
-      this.updateField(draw);
+      if (refresh || !this.fieldRects.has(draw)) this.updateField(draw);
+      const rect = this.fieldRects.get(draw)!;
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      fields.setScissorRect(rect.x, rect.y, rect.width, rect.height);
       fields.setPipeline(draw.pipeline);
       fields.setBindGroup(0, draw.binding);
       fields.setVertexBuffer(0, draw.vertices!);
@@ -962,7 +1004,7 @@ export class TelosHost {
     temporal?.resolve(this.frame);
     if (this.gridStrokes.size) stage("ReferenceGrid", overlay, (pass) => (this.gridStrokes.draw(pass), 0));
     stage("Topology", overlay, (pass) => this.topology.draw(pass));
-    stage("Overlay", overlay, (pass) => this.surfaces.drawOverlay(pass) + this.annotations.draw(pass) + this.leaders.draw(pass));
+    stage("Overlay", overlay, (pass) => this.surfaces.drawOverlay(pass) + this.highlights.drawOverlay(pass) + this.accents.draw(pass) + this.annotations.draw(pass) + this.leaders.draw(pass));
     passes("overlay", overlay);
     this.frame.end();
     this.lastFrame = now;
@@ -1031,7 +1073,7 @@ export class TelosHost {
     this.picker.dispose();
     this.passes.dispose();
     this.frameListeners.clear();
-    for (const part of [this.surfaces, this.topology, this.annotations, this.leaders, this.gridStrokes, this.shadows, ...Object.values(this.frames)]) part.dispose();
+    for (const part of [this.surfaces, this.highlights, this.accents, this.topology, this.annotations, this.leaders, this.gridStrokes, this.shadows, ...Object.values(this.frames)]) part.dispose();
     this.releaseDraws();
     this.geometry.clear();
     this.temporal?.dispose();

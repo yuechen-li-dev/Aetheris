@@ -132,7 +132,7 @@ internal sealed class AssemblyDefinitionCache(int capacity)
     internal DerivedValueCache<AssemblyDisplayMeshDefinition> DisplayDefinitions { get; } = new();
     internal DerivedValueCache<PublishedPortBinding> PublishedPorts { get; } = new();
     internal DerivedValueCache<OverlapMesh?> OverlapMeshes { get; } = new();
-    internal DerivedValueCache<OverlapWitness?> Overlaps { get; } = new();
+    internal DerivedValueCache<OverlapResult> Overlaps { get; } = new();
     internal void BeginBuild() { Evidence.Clear(); SeatQueries.BeginBuild(); PublishedPorts.BeginBuild(); OverlapMeshes.BeginBuild(); Overlaps.BeginBuild(); }
     internal void Clear() { entries.Clear(); insertionOrder.Clear(); Evidence.Clear(); SeatQueries.Clear(); DisplayDefinitions.Clear(); PublishedPorts.Clear(); OverlapMeshes.Clear(); Overlaps.Clear(); }
 

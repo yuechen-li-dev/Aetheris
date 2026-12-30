@@ -7,6 +7,40 @@ namespace Aetheris.Kernel.Firmament.Tests.Assembly;
 public sealed class ArticulatedSubassemblyTests
 {
     [Fact]
+    public void RepeatedSitesWithCommonPrefixesKeepTheirOwnJointAndFrameEndpoints()
+    {
+        var source = File.ReadAllText(Fixture("articulated-subassemblies.firmament"))
+            .Replace("Second", "FirstCopy");
+        var parsed = new AssemblyM0Parser().Parse(source);
+        Assert.True(parsed.IsSuccess, Evidence(parsed.Diagnostics));
+        var compiled = new AssemblyM0Compiler().Compile(parsed.Source!);
+        Assert.True(compiled.IsSuccess, Evidence(compiled.Diagnostics));
+        var ir = compiled.Ir!;
+        var sites = ir.Instances.ToDictionary(i => i.Path.ToString());
+        foreach (var site in new[] { "Articulated.First", "Articulated.FirstCopy" })
+        {
+            var rigid = sites[site + ".Rigid"];
+            var tip = sites[site + ".Tip"];
+            var elbow = Assert.Single(ir.Joints!, j => j.ChildOccurrenceId == tip.StableId);
+            Assert.Equal(rigid.StableId, elbow.ParentOccurrenceId);
+            Assert.StartsWith(rigid.SemanticRoot.StableIdentity + ":", elbow.ParentFrameSemanticId);
+            Assert.StartsWith(tip.SemanticRoot.StableIdentity + ":", elbow.ChildFrameSemanticId);
+            var placement = Assert.Single(ir.FrameDependencies, j => j.ChildOccurrenceId == rigid.StableId);
+            var mount = sites[site + ".Base"];
+            Assert.Equal(mount.StableId, placement.ParentOccurrenceId);
+            Assert.StartsWith(mount.SemanticRoot.StableIdentity + ":", placement.ParentFrameSemanticId);
+            Assert.StartsWith(rigid.SemanticRoot.StableIdentity + ":", placement.ChildFrameSemanticId);
+        }
+
+        var hidden = new AssemblyM0Parser().Parse(source.Replace("Articulated.First.Tool", "Articulated.FirstCopy.Tip.Pivot.Frame"));
+        Assert.True(hidden.IsSuccess, Evidence(hidden.Diagnostics));
+        var rejected = new AssemblyM0Compiler().Compile(hidden.Source!);
+        Assert.False(rejected.IsSuccess);
+        Assert.Contains(rejected.Diagnostics, d => d.Code == "assembly-internal-member-hidden"
+            && d.Message.Contains("Assembly 'Articulated.FirstCopy'"));
+    }
+
+    [Fact]
     public void RepeatedArticulatedDefinitionsKeepIndependentStateAndResolveRigidAncestry()
     {
         var compiled = new AssemblyM1Pipeline().CompileFile(Fixture("articulated-subassemblies.firmament"));

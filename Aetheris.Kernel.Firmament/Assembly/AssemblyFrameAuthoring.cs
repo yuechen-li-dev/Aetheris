@@ -107,10 +107,13 @@ internal static class AssemblyFrameAuthoring
     }
 
     internal static (AssemblySource Source, IReadOnlyList<AssemblyInstanceIr> Instances) Lower(
-        AssemblySource source, IReadOnlyList<AssemblyInstanceIr> original, List<AssemblyDiagnostic> diagnostics,
+        AssemblySource source, IReadOnlyList<AssemblyInstanceIr> original,
+        Dictionary<string, AssemblyInstanceIr> instances, List<AssemblyDiagnostic> diagnostics,
         IReadOnlyList<AssemblyJointIr> retainedJoints)
     {
-        var instances = original.ToDictionary(i => i.Path.ToString(), StringComparer.Ordinal);
+        // Publish replaces semantic roots, so resolve parent IDs through their immutable
+        // paths and read the current owner from the shared path index.
+        var paths = original.ToDictionary(i => i.StableId, i => i.Path.ToString(), StringComparer.Ordinal);
         var named = (source.FrameTransforms ?? []).GroupBy(f => f.Name).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         foreach (var group in (source.FrameTransforms ?? []).GroupBy(f => f.Name).Where(g => g.Count() > 1))
             diagnostics.Add(new("assembly-frame-duplicate-name", $"FrameTransform '{group.Key}' is duplicated."));
@@ -133,23 +136,22 @@ internal static class AssemblyFrameAuthoring
             if (path == "Parent")
             {
                 var parent=instances[context].ParentStableId;
-                if (parent is not null) return (instances.Values.Single(i=>i.StableId==parent),Transform3D.Identity);
+                if (parent is not null) return (instances[paths[parent]],Transform3D.Identity);
                 diagnostics.Add(new("assembly-frame-unresolved",$"'{context}' has no parent frame.")); return null;
             }
             if (!path.StartsWith(root.Path + ".", StringComparison.Ordinal) && path != root.Path.ToString())
             {
                 var self = instances[context];
                 var candidate = context + "." + path;
-                if (!AssemblyM0Compiler.TryResolve(AssemblyPath.Parse(candidate), instances.Values, out _))
+                if (!AssemblyM0Compiler.TryResolve(AssemblyPath.Parse(candidate), instances, out _))
                     candidate = self.ParentStableId is null ? root.Path + "." + path
-                        : instances.Values.Single(i => i.StableId == self.ParentStableId).Path + "." + path;
+                        : paths[self.ParentStableId] + "." + path;
                 path = candidate;
             }
-            if (!AssemblyM0Compiler.TryResolve(AssemblyPath.Parse(path), instances.Values, out var reference)
+            if (!AssemblyM0Compiler.TryResolve(AssemblyPath.Parse(path), instances, out var reference)
                 || !reference!.Value.TryBinding<ExactDatumFrameBinding>(out var frame))
             { diagnostics.Add(new("assembly-frame-unresolved", $"'{context}' cannot resolve exact published DatumFrame '{path}'.")); return null; }
-            var owner = instances.Values.Where(i => path == i.Path.ToString() || path.StartsWith(i.Path + ".", StringComparison.Ordinal))
-                .OrderByDescending(i => i.Path.Segments.Count).First();
+            var owner = AssemblyM0Compiler.PathOwner(AssemblyPath.Parse(path), instances, out _)!;
             var semantic = reference.Value;
             if (!followExposed && !AssemblyKinematics.IsRigidPort(owner, semantic, original, retainedJoints))
             {
@@ -196,16 +198,12 @@ internal static class AssemblyFrameAuthoring
                 if (definition?.Family == MechanicalInterfaceFamily.Fixed)
                 {
                     var b = mate.Roles.FirstOrDefault(r => r.Role == "B");
-                    var bOwner = b is null ? null : original.Where(i => b.Participant.ToString() == i.Path.ToString()
-                        || b.Participant.ToString().StartsWith(i.Path + ".", StringComparison.Ordinal))
-                        .OrderByDescending(i => i.Path.Segments.Count).FirstOrDefault();
+                    var bOwner = b is null ? null : AssemblyM0Compiler.PathOwner(b.Participant, instances, out _);
                     if (bOwner is not null && (source.Anchor.ToString() == bOwner.Path.ToString()
                         || source.Anchor.ToString().StartsWith(bOwner.Path + ".", StringComparison.Ordinal))) movingRole = "A";
                 }
                 return mate.Roles.Any(r => (r.Role == movingRole || r.Role == "Moving")
-                    && original.Where(i => r.Participant.ToString() == i.Path.ToString()
-                        || r.Participant.ToString().StartsWith(i.Path + ".", StringComparison.Ordinal))
-                        .OrderByDescending(i => i.Path.Segments.Count).FirstOrDefault()?.StableId == owner.StableId);
+                    && AssemblyM0Compiler.PathOwner(r.Participant, instances, out _)?.StableId == owner.StableId);
             }
             if (member.ExplicitTransform is not null || source.Mates.Any(DrivesOccurrence))
                 diagnostics.Add(new("assembly-placement-authority-conflict", $"Occurrence '{path}' has both authored placement and another placement driver."));

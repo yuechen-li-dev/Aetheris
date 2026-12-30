@@ -1,8 +1,9 @@
 # long hair: grow each lock's spine out of the scalp, let it fall over head, neck and shoulders, then wrap outlines round it
 import numpy as np,json,sys
+from sit import sit
 from scipy.spatial import cKDTree
 from scipy.interpolate import CubicSpline,BSpline
-Z=np.load('body/l_head_body.npz');V=Z['v'];VN=Z['vn'];s0=np.load('scalp.npz');X,N,p0=s0['X'],s0['N'],s0['p'];rng=np.random.default_rng(21)
+Z=np.load('body/l_head_body.npz');V=Z['v'];VN=Z['vn'];s0=np.load('scalp.npz');X,N,p0=sit(s0['X']),s0['N'],s0['p'];rng=np.random.default_rng(21)
 wh=np.load('flow.npz')['whorl'];st=lambda a,b,x:np.clip((x-a)/(b-a),0,1)**2*(3-2*np.clip((x-a)/(b-a),0,1));nrm=lambda a:a/(np.linalg.norm(a,axis=-1,keepdims=True)+1e-9)
 earv=(abs(V[:,0])>6.75)&(V[:,1]>156.5)&(V[:,1]<167)&(V[:,2]>-1.8)&(V[:,2]<5.6);bk=(V[:,1]>116)&~earv;BV,BN=V[bk],VN[bk];bt=cKDTree(BV)
 def near_(P):

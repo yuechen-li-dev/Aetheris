@@ -32,7 +32,7 @@ fn pose(raw: vec4i, extra: vec3f, n: vec3f, j: vec4u, w: vec4f) -> Posed {
 struct P { @builtin(position) clip: vec4f, @location(0) world: vec3f, @location(1) normal: vec3f }
 @vertex fn floorVertex(@builtin(vertex_index) k: u32) -> P { let q = array<vec2f, 6>(vec2f(-1.0), vec2f(1.0, -1.0), vec2f(1.0), vec2f(-1.0), vec2f(1.0), vec2f(-1.0, 1.0))[k]; let w = vec3f(q.x*170.0, g.stage.x, q.y*170.0); return P(g.viewProjection*vec4f(w, 1.0), w, vec3f(0.0, 1.0, 0.0)); }
 @fragment fn floorFragment(i: P) -> @location(0) vec4f {
-  var touch = 0.0; for (var k = 0u; k < 2u; k++) { let j = select(4u, 20u, k == 1u)*3u; let q = select(vec3f(10.4, 27.0, 4.5), vec3f(-10.4, 27.0, 4.5), k == 1u); let f = vec3f(dot(joints[j].xyz, q) + joints[j].w, dot(joints[j + 1u].xyz, q) + joints[j + 1u].w, dot(joints[j + 2u].xyz, q) + joints[j + 2u].w); let d = (i.world.xz - f.xz)/vec2f(7.0, 12.0); touch = max(touch, exp(-dot(d, d)*1.3)*exp(-max(0.0, f.y - 28.5)*0.25)); }
+  var touch = 0.0; for (var k = 0u; k < 2u; k++) { let j = select(4u, 20u, k == 1u)*3u; let q = select(vec3f(10.6, 30.4, 6.0), vec3f(-10.6, 30.4, 6.0), k == 1u); let f = vec3f(dot(joints[j].xyz, q) + joints[j].w, dot(joints[j + 1u].xyz, q) + joints[j + 1u].w, dot(joints[j + 2u].xyz, q) + joints[j + 2u].w); let d = (i.world.xz - f.xz)/vec2f(7.0, 12.0); touch = max(touch, exp(-dot(d, d)*1.3)*exp(-max(0.0, f.y - 28.5)*0.25)); }
   let fade = smoothstep(170.0, 70.0, length(i.world.xz))*smoothstep(0.0, 12.0, g.camera.y - g.stage.x); let s = shadow(i.world, i.normal, 7.0);
   return vec4f(0.02, 0.022, 0.026, saturate((1.0 - s)*0.38 + touch*0.5)*fade);
 }

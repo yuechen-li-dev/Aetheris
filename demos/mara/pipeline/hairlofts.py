@@ -1,5 +1,6 @@
 # grow the clump guides inside the Aetheris lofts, then plant strands on the skin
 import numpy as np,json,os
+from sit import sit
 from scipy.spatial import cKDTree
 Z=np.load('l_head.npz');V,F,VN=Z['v'],Z['f'],Z['vn'];s=np.load('scalp.npz');kd=cKDTree(s['X']);rng=np.random.default_rng(11)
 b=open('lofts.bin','rb').read();n,T,A=np.frombuffer(b,'<i4',3);good=np.frombuffer(b,'<i4',n,12);G=np.frombuffer(b,'<f4',n*T*A*3,12+4*n).reshape(n,T,A,3).astype(float);C=G.mean(2)
@@ -26,7 +27,7 @@ al=.5*np.clip(1-(r2-r)/.45,0,1)*(r2<2)*rng.uniform(.3,1,len(S));Q=run(lk,r,th)*(
 for _ in range(2):
     d,j=kd.query(Q.reshape(-1,3));h=((Q.reshape(-1,3)-s['X'][j])*s['N'][j]).sum(1).reshape(Q.shape[:2]);tt=np.linspace(0,1,T);need=np.clip(.03+.10*tt[None]-h,0,1);Q+=(s['N'][j].reshape(Q.shape))*need[...,None]
 u=np.linspace(0,1,T);B=np.stack([(1-u)**3,3*u*(1-u)**2,3*u*u*(1-u),u**3],1);cp=np.linalg.lstsq(B,Q.transpose(1,0,2).reshape(T,-1),rcond=None)[0].reshape(4,-1,3).transpose(1,0,2);print('bezier fit error cm',np.abs(np.einsum('ij,njk->nik',B,cp)-Q).max().round(3));cp+=(S-cp[:,0])[:,None]
-own=cKDTree(S).query(R)[1];ln=rng.uniform(.72,1.05,len(R))*np.where(rng.random(len(R))<.03,1.18,1)*(.45+.55*p);C0=np.array([0,160,0.]);q=lambda x:np.clip(np.round((x-C0)*600),-32767,32767).astype(np.int16)
+own=cKDTree(S).query(R)[1];ln=rng.uniform(.72,1.05,len(R))*np.where(rng.random(len(R))<.03,1.18,1)*(.45+.55*p);C0=np.array([0,160,0.]);q=lambda x:np.clip(np.round((sit(x)-C0)*600),-32767,32767).astype(np.int16)
 hd=lambda n:f'MARA {n} v1'.ljust(16,'\n').encode();open('../web/data/guides.bin','wb').write(hd('guides')+q(cp).tobytes())
 x=np.zeros(len(R),dtype=[('p','<i2',3),('c','<u2'),('l','u1'),('r','u1'),('pad','<u2')]);x['p']=q(R-N*.02);x['c']=own;x['l']=(ln/1.6*255).astype(np.uint8);x['r']=rng.integers(0,256,len(R));x['pad']=lk[own];open('../web/data/roots.bin','wb').write(hd('roots')+x[rng.permutation(len(R))].tobytes())
 open('../web/data/locks.bin','wb').write(hd('locks')+q(G).tobytes())

@@ -81,6 +81,7 @@ affiliates, Apache License 2.0), reshaped and cut, and mouth geometry derived
 from **ICT-FaceKit** (University of Southern California, MIT License), scaled
 and fitted. Both keep their own licenses and are not relicensed as AGPL code.
 Full texts: `demos/mara/web/notices.txt`.
+Her hands and feet are adapted from **Antonia Polygon** (CC BY 3.0, credited below).
 
 ## Antonia Polygon original base figure
 

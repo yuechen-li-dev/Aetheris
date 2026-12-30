@@ -1,6 +1,6 @@
 // Moves the long style's locks: each spine is a short chain that is pulled back to its combed shape,
 // firmly at the root and loosely at the tip, keeps its length, and stays out of the head and shoulders.
-const NECK = [0, 149, -1], BODY = [{ c: [0, 162, 2], r: [7.2, 9.6, 9.1], head: 1 }, { c: [0, 150, 0], r: [5.2, 9, 5.2], head: .5 }];
+const NECK = [0, 150, -1], BODY = [{ c: [0, 162, 2], r: [7.2, 9.6, 9.1], head: 1 }, { c: [0, 151, .4], r: [5.2, 9, 5.2], head: .5 }];
 export class Locks {
   constructor(rest, count, points, t, torso) {
     Object.assign(this, { rest, count, points, t, torso, last: 0, ready: false }); const n = count * points;
@@ -10,7 +10,7 @@ export class Locks {
     this.phase = Array.from({ length: count }, (_, l) => l * 2.399);
   }
   turn(x, y, z, s, out, o) {
-    const u = Math.max(0, Math.min(1, (y - 1.1 * Math.max(0, Math.abs(x) - 5.5) - 141) / 13)), w = u * u * (3 - 2 * u), r = s.roll * w, p = s.pitch * w, a = s.yaw * w; x -= NECK[0]; y -= NECK[1]; z -= NECK[2];
+    const u = Math.max(0, Math.min(1, (y - 1.1 * Math.max(0, Math.abs(x) - 5.5) - 143.5) / 11.5)), w = u * u * (3 - 2 * u), r = s.roll * w, p = s.pitch * w, a = s.yaw * w; x -= NECK[0]; y -= NECK[1]; z -= NECK[2];
     const x1 = Math.cos(r) * x - Math.sin(r) * y, y1 = Math.sin(r) * x + Math.cos(r) * y, y2 = Math.cos(p) * y1 - Math.sin(p) * z, z2 = Math.sin(p) * y1 + Math.cos(p) * z;
     out[o] = Math.cos(a) * x1 + Math.sin(a) * z2 + NECK[0]; out[o + 1] = y2 + NECK[1]; out[o + 2] = -Math.sin(a) * x1 + Math.cos(a) * z2 + NECK[2];
   }
@@ -50,7 +50,7 @@ export class Locks {
         const dx = now[o] - now[o - 3], dy = now[o + 1] - now[o - 2], dz = now[o + 2] - now[o - 1], s = length[l * K + k] / (Math.hypot(dx, dy, dz) || 1); now[o] = now[o - 3] + dx * s; now[o + 1] = now[o - 2] + dy * s; now[o + 2] = now[o - 1] + dz * s;
         if (now[o + 1] < 150) {
           const c = this.torso.z, d = Math.hypot(now[o], now[o + 2] - c), need = this.reach(now[o], now[o + 1], now[o + 2]) + Math.min(.45, Math.hypot(goal[o], goal[o + 2] - c) - this.reach(goal[o], goal[o + 1], goal[o + 2]));
-          if (d < need) { if (now[o + 1] > 142 && need - d > .4) now[o + 1] += Math.min(1.2, (need - d) * .35); const m = Math.min(need, d + 1.5) / (d || 1); now[o] *= m; now[o + 2] = c + (now[o + 2] - c) * m; }
+          if (d < need) { if (now[o + 1] > 145 && need - d > .4) now[o + 1] += Math.min(1.2, (need - d) * .35); const m = Math.min(need, d + 1.5) / (d || 1); now[o] *= m; now[o + 2] = c + (now[o + 2] - c) * m; }
         }
         if (this.bars && now[o + 1] < 156) for (const b of this.bars) {
           let d = this.far(now[o], now[o + 1], now[o + 2], b.a, b.b); if (d >= b.r) continue; const nx = this.nx, ny = this.ny, nz = this.nz, need = Math.min(b.r, this.far(goal[o], goal[o + 1], goal[o + 2], b.rest.a, b.rest.b)); if (d >= need) continue;

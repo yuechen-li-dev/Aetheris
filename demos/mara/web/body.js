@@ -9,7 +9,7 @@ export class Body {
   constructor(meta) {
     Object.assign(this, { m: meta, n: meta.parents.length, index: Object.fromEntries(meta.params.map((p, i) => [p, i])), pre: meta.pre.map(quat), now: new Float32Array(meta.params.length), matrices: new Float32Array(meta.parents.length * 12) });
     this.Rb = meta.Rb.flat(); this.back = flip(this.Rb); this.origin = app(this.Rb, meta.tr.map((t) => -t * meta.sc)); // page point -> rig point
-    const g = this.frames(this.now); this.rest = g.map(({ r, s, t }) => ({ inv: flip(r).map((v) => v / s), t })); this.floor = this.soles(this.now); this.restBars = [["l", 74, 75], ["r", 38, 39]].flatMap(([, c, u]) => { const p = (j) => meta.joints[j], x = Math.sign(p(u)[0]), up = p(u), el = p(u + 1), n = [x * 5, 141.5, -1.5]; return [{ a: n, b: [up[0], up[1] - .5, up[2]], r: 5, ja: meta.seat, jb: u }, { a: up, b: el, r: 5.3, ja: u, jb: u }]; }); this.update(this.now);
+    const g = this.frames(this.now); this.rest = g.map(({ r, s, t }) => ({ inv: flip(r).map((v) => v / s), t })); this.floor = this.soles(this.now); this.restBars = [["l", 74, 75], ["r", 38, 39]].flatMap(([, c, u]) => { const p = (j) => meta.joints[j], x = Math.sign(p(u)[0]), up = p(u), el = p(u + 1), n = [x * 5, 144.9, 0]; return [{ a: n, b: [up[0], up[1] - .5, up[2]], r: 5, ja: meta.seat, jb: u }, { a: up, b: el, r: 5.3, ja: u, jb: u }]; }); this.update(this.now);
   }
   frames(p) {
     const m = this.m, e = m.eul.map((v) => v.slice()), o = m.offsets.map((v) => v.slice()); m.rows.forEach((row, k) => { const c = row % 7, j = (row - c) / 7, v = m.vals[k] * p[m.cols[k]]; if (c < 3) o[j][c] += v; else if (c < 6) e[j][c - 3] += v; });

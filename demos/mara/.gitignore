@@ -21,3 +21,6 @@ pipeline/w_*.png
 pipeline/ui_*.png
 pipeline/**/__pycache__/
 pipeline/body/t.png
+pipeline/body/body_skin_g.png
+pipeline/body/body_bump_g.png
+pipeline/body/graft.npz

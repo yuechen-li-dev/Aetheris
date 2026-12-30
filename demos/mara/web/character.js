@@ -57,7 +57,7 @@ export class Character {
     // the body below the neck, its skeleton, and the shape corrections that belong to each pose
     const Bm = meta.body, BA = Bm.arrays, cutOut = (n) => data.body.slice(BA[n][0], BA[n][0] + BA[n][1] * (n === "index" ? 4 : 1)); this.body = new Body(Bm); this.bodyCount = BA.index[1];
     this.bodyVertices = R.buffer(new Uint8Array(cutOut("verts")), GPUBufferUsage.VERTEX); this.bodyIndex = R.buffer(new Uint32Array(cutOut("index")), GPUBufferUsage.INDEX); this.extra = new Float32Array(Bm.count * 3); this.bodyExtra = R.buffer(this.extra, GPUBufferUsage.VERTEX); this.joints = R.buffer(this.body.matrices, S);
-    this.fixes = Object.fromEntries(Object.keys(Bm.poses).map((n) => { const [a, c] = BA["ci " + n], [b, d] = BA["cd " + n]; return [n, { at: new Uint16Array(data.body, a, c), by: new Int16Array(data.body, b, d) }]; })); this.mix = {};
+    this.fixes = Object.fromEntries(Object.keys(Bm.poses).map((n) => { const [a, c] = BA["ci " + n], [b, d] = BA["cd " + n]; return [n, { at: new (Bm.count < 65536 ? Uint16Array : Uint32Array)(data.body, a, c), by: new Int16Array(data.body, b, d) }]; })); this.mix = {};
 
     // hair styles. Crop: a cubic Bezier per clump. Long: 14 points per clump, moved each frame with its locks.
     const vec = (src, count, stride) => { const o = new Float32Array(count * 4); for (let i = 0; i < count; i++) decode(src, i * stride, o, i * 4); return o; };

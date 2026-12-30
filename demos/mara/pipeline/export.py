@@ -18,7 +18,7 @@ for k in range(3): np.add.at(n,hf[:,k],pn)
 n/=np.linalg.norm(n,axis=1)[:,None]+1e-9;rng=np.random.default_rng(3);ao=np.zeros(len(hv));m=96
 for _ in range(m):
     d=rng.normal(size=hv.shape);d/=np.linalg.norm(d,axis=1)[:,None];d=n+d*.999;d/=np.linalg.norm(d,axis=1)[:,None]+1e-9;r=sc.run((hv+n*.04).astype(np.float32),d.astype(np.float32),query='DISTANCE');ao+=np.where(r<14,np.clip(r/14,0,1)**.7,1)
-ao=ao/m;ab=np.load('body/ao.npy')[np.load('body/headidx.npy')];wb=np.clip((153-hv[:,1])/4,0,1);ao=(ao*(1-wb)+ab*wb)*m;A=np.ones(len(P));A[:len(hv)]=ao/m;print('ao',np.percentile(ao/m,[1,20,50,90]).round(2))
+ao=ao/m;_i=np.load('body/headidx.npy');HY=np.load('body/bodyA.npz')['Y0'][_i];ab=np.load('body/ao.npy')[np.load('body/headidx.npy')];wb=np.clip((153-HY)/4,0,1);ao=(ao*(1-wb)+ab*wb)*m;A=np.ones(len(P));A[:len(hv)]=ao/m;print('ao',np.percentile(ao/m,[1,20,50,90]).round(2))
 # render vertex list: pool index, uv, material (0 skin 1 gum 2 tooth 3 lining 4 caruncle)
 rv=[np.stack([u[:,0],u[:,1],u[:,2]/vmax,np.zeros(len(u))],1)];ri=[inv.reshape(-1,3)];base=len(u)
 def add(f,mat):
@@ -37,7 +37,8 @@ put('pos',q(P));put('ao',(A*255).astype(np.uint8));ks=[];
 kr=[]
 for a in range(nk):
     i=np.nonzero(np.linalg.norm(K[a],axis=1)>.004)[0].astype(np.uint16 if len(P)<65536 else np.uint32);put(f'ki{a}',i);put(f'kd{a}',np.round(K[a][i]/QD).clip(-32767,32767).astype(np.int16))
-put('rvp',RV[:,0].astype(np.uint32));put('rvuv',(RV[:,1:3]*65535).round().clip(0,65535).astype(np.uint16));put('rvm',RV[:,3].astype(np.uint8));u_=RV[RI.astype(int),0].astype(int);up=P[u_][:,:,1].max(1)>=147.0;put('index',RI[up|(u_.min(1)>=len(hv))]);put('tris',AT);put('csro',co);put('csri',cl)
+put('rvp',RV[:,0].astype(np.uint32));put('rvuv',(RV[:,1:3]*65535).round().clip(0,65535).astype(np.uint16));put('rvm',RV[:,3].astype(np.uint8));u_=RV[RI.astype(int),0].astype(int);HY=np.r_[HY,np.full(len(P)-len(HY),999.)];up=HY[u_].max(1)>=147.0   # where the body mesh takes over, by point and not by height
+put('index',RI[up|(u_.min(1)>=len(hv))]);put('tris',AT);put('csro',co);put('csri',cl)
 old=json.load(open('mara_old.json'))
 json.dump(dict(long=old['long'],names=names,arrays=man,qp=QP,qd=QD,center=C.tolist(),pool=len(P),surf=int(nv),brow=[int(off[5]),len(z['brow']),5],lash=[int(off[6]),len(z['lash']),6],eyes=z['eyes'].tolist(),hair=old['hair']),open(O+'mara.json','w'))
 open(O+'face.bin','wb').write(b'MARA face v1'.ljust(16,b'\n')+b''.join(bufs))

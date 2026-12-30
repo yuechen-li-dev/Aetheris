@@ -5,7 +5,7 @@ def mvec(x,t=0):   # the fitted figure's full parameter vector
     import fitb
     def g(m): r.append(m.copy());return keep(m)
     fitb.fkm=g;fk(x,t);fitb.fkm=keep;return r[0]
-M0=mvec(x_)
+M0=B['bind'] if 'bind' in B else mvec(x_)   # rebind.py stores its own reference pose
 def world(m):
     jp=(PT@m).reshape(-1,7);A,b,T=fkm(m);S=np.cbrt(np.linalg.det(A)/IB[:,7]**3);G=np.einsum('nab,nbc->nac',A,np.linalg.inv(IBm*IB[:,7,None,None]));return G,T   # joint frames incl. scale
 G0,T0=world(M0);G0i=np.linalg.inv(G0)

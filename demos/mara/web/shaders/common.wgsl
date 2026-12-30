@@ -31,8 +31,8 @@ fn rotate(v: vec3f, yaw: f32, pitch: f32, roll: f32) -> vec3f {
   let cx = cos(pitch); let sx = sin(pitch); p = vec3f(p.x, cx*p.y - sx*p.z, sx*p.y + cx*p.z);
   let cy = cos(yaw); let sy = sin(yaw); return vec3f(cy*p.x + sy*p.z, p.y, -sy*p.x + cy*p.z);
 }
-const NECK = vec3f(0.0, 149.0, -1.0);
-fn turnShare(p: vec3f) -> f32 { return smoothstep(141.0, 154.0, p.y - 1.1*max(0.0, abs(p.x) - 5.5)); }   // all of the turn at the skull, none at the shoulders
+const NECK = vec3f(0.0, 150.0, -1.0);
+fn turnShare(p: vec3f) -> f32 { return smoothstep(143.5, 155.0, p.y - 1.1*max(0.0, abs(p.x) - 5.5)); }   // all of the turn at the skull, none at the shoulders
 fn turnOnly(p: vec3f) -> vec3f { let w = turnShare(p); return NECK + rotate(p - NECK, g.head.x*w, g.head.y*w, g.head.z*w); }
 fn turnOnlyNormal(n: vec3f, p: vec3f) -> vec3f { let w = turnShare(p); return rotate(n, g.head.x*w, g.head.y*w, g.head.z*w); }
 fn seatDir(n: vec3f) -> vec3f { return vec3f(dot(g.seat[0].xyz, n), dot(g.seat[1].xyz, n), dot(g.seat[2].xyz, n)); }

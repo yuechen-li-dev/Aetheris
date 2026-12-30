@@ -26,14 +26,14 @@ def base_(**k):
 def both(m,*a,**k): return arm(arm(m,'l',*a,**k),'r',*a,**k)
 def build():
     O={};d=(0,-1,.05)
-    O['Relaxed']=arm(arm(base_(root_rz=.045,spine_lean0=.05,spine_lean1=.03,l_upleg_ry=.085,r_upleg_ry=-.05,r_upleg_rz=-.20,r_knee_bend=.30,r_foot_bend=-.02,r_upleg_twist=-.10),'l',(.20,-1,-.06),(.05,-1,.20),(-.03,-1,.12),(-.25,0,1),clav=(-.16,-.2)),'r',(.24,-1,-.08),(.03,-1,.22),(-.02,-1,.15),(-.25,0,1),clav=(-.12,-.2))
+    O['Relaxed']=arm(arm(base_(root_rz=.045,spine_lean0=.05,spine_lean1=.03,l_upleg_ry=.085,r_upleg_ry=-.05,r_upleg_rz=-.20,r_knee_bend=.30,r_foot_bend=-.02,r_upleg_twist=-.10),'l',(.40,-1,-.06),(.17,-1,.20),(.05,-1,.12),(-.25,0,1),clav=(-.16,-.2)),'r',(.30,-1,-.08),(.08,-1,.22),(.0,-1,.15),(-.25,0,1),clav=(-.12,-.2))
     O['A-pose']=base_()
     O['T-pose']=both(base_(),(1,.0,0),(1,0,.02),(1,-.02,0),(0,0,1),clav=(.22,-.1),grip=.05)
     O['Walk']=arm(arm(base_(l_upleg_rz=-.42,l_knee_bend=.12,l_foot_bend=-.18,r_upleg_rz=.36,r_knee_bend=.38,r_foot_bend=.32,root_ry=.08,spine_twist0=-.10,spine_twist1=-.10,upleg_ry=.04),'l',(.18,-1,-.38),(.06,-1,.02),(0,-1,.10),(-.25,0,1),clav=(-.13,-.3)),'r',(.16,-1,.26),(-.02,-1,.75),(-.05,-1,.6),(-.35,.3,1),clav=(-.13,-.1))
-    O['Hands on hips']=both(base_(l_upleg_ry=-.05,r_upleg_ry=-.05),(.80,-1,-.22),(-.80,-.30,.16),(-.62,-.72,.30),(-.2,.5,1),clav=(-.02,-.25),grip=.45)
+    O['Hands on hips']=both(base_(l_upleg_ry=-.05,r_upleg_ry=-.05),(1.05,-1,-.30),(-.55,-.75,.45),(-.12,-.45,.9),(-.1,.9,.35),clav=(-.02,-.25),grip=.45)
     O['Arms up']=both(base_(spine_bend1=-.08),(.40,1,.02),(-.08,1,.08),(-.05,1,.05),(-.35,.0,1),clav=(.5,-.12),grip=.15)
-    O['Wave']=arm(arm(base_(root_rz=-.03,spine_lean0=-.03,r_upleg_ry=.05),'r',(.95,-.18,.12),(.18,1,.22),(.12,1,.05),(-1,0,.15),clav=(.1,-.12),grip=.08),'l',(.20,-1,-.06),(.05,-1,.20),(-.03,-1,.12),(-.25,0,1),clav=(-.16,-.2))
-    O['Sit']=both(base_(upleg_rz=-1.48,knee_bend=1.42,upleg_ry=.0,upleg_twist=.02,spine_bend0=.08,spine_bend1=.05),(.14,-1,.26),(-.10,-.60,1),(-.10,-.22,1),(-1,.12,.0),clav=(-.13,-.15),grip=.25)
+    O['Wave']=arm(arm(base_(root_rz=-.03,spine_lean0=-.03,r_upleg_ry=.05),'r',(.95,-.18,.12),(.18,1,.22),(.12,1,.05),(-1,0,.15),clav=(.1,-.12),grip=.08),'l',(.40,-1,-.06),(.17,-1,.20),(.05,-1,.12),(-.25,0,1),clav=(-.16,-.2))
+    O['Sit']=both(base_(upleg_rz=-1.48,knee_bend=1.42,upleg_ry=.0,upleg_twist=.02,spine_bend0=.08,spine_bend1=.05),(.14,-1,.26),(-.10,-.46,1),(-.10,-.20,1),(-1,.12,.0),clav=(-.13,-.15),grip=.25)
     return O
 if __name__=='__main__':
     O=build();np.savez('poses.npz',**{k:v for k,v in O.items()});from showv import rend

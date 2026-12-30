@@ -1,7 +1,8 @@
 # strands for the long style: each clump guide starts in the lock it grows from and may drift into a neighbouring lock on the way down
 import numpy as np,json,os
+from sit import sit
 from scipy.spatial import cKDTree
-Z=np.load('body/l_head_body.npz');V,F,VN=Z['v'],Z['f'],Z['vn'];s=np.load('scalp.npz');kd=cKDTree(s['X']);rng=np.random.default_rng(31);sp=np.load('long_spines.npz')
+Z=np.load('body/l_head_body.npz');V,F,VN=Z['v'],Z['f'],Z['vn'];s=dict(np.load('scalp.npz'));s['X']=sit(s['X']);kd=cKDTree(s['X']);rng=np.random.default_rng(31);sp=np.load('long_spines.npz')
 b=open('long_lofts.bin','rb').read();n,T,A=np.frombuffer(b,'<i4',3);good=np.frombuffer(b,'<i4',n,12);G=np.frombuffer(b,'<f4',n*T*A*3,12+4*n).reshape(n,T,A,3).astype(float);C=G.mean(2);R=sp['R'][good];LEN=sp['length'][good]
 sta=np.array([0,1.2,3.0,5.5,8.5,12,16,20,24,28,32.])/32.;al=(T-1)//10;tS=np.concatenate([sta[k]+(sta[k+1]-sta[k])*np.arange(al)/al for k in range(10)]+[[1.]])   # loft rows as a fraction of length
 K=14;tK=(np.arange(K)/(K-1))**1.35

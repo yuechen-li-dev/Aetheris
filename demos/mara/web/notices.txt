@@ -233,3 +233,12 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+------------------------------------------------------------------------
+Antonia Polygon 1.2 (hands and feet)
+Original figure by Olaf Delgado-Friedrichs, with contributions from phantom3D, MikeJ and others.
+Source: https://github.com/odf/Antonia.Polygon
+License: Creative Commons Attribution 3.0 Unported, https://creativecommons.org/licenses/by/3.0/
+Changes: hands and feet only, refitted to another skeleton, subdivided, joined to another body and repainted.
+No endorsement is implied.
+------------------------------------------------------------------------

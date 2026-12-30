@@ -25,13 +25,15 @@ Python 3 with `numpy scipy opencv-python-headless embreex mediapipe playwright`,
 | --- | --- |
 | `pipeline/external/mhr/repo` | https://github.com/facebookresearch/MHR (v1.2.2) |
 | `pipeline/external/mhr/assets0` | `lod0.npz` (2.7 GB) and `rig.npz` from that release |
+| `pipeline/external/antonia` | `Antonia-1.2.obj` and `README` from https://github.com/odf/Antonia.Polygon at `08c9767` (only to redo `body/antonia_parts.npz`) |
 | `pipeline/external/ict` | https://github.com/ICT-VGL/ICT-FaceKit (only to redo the mouth) |
 
 | To change | Edit | Then run, from `pipeline/` |
 | --- | --- | --- |
-| Poses | `body/poses.py` (limb directions, not angles) | in `body/`: `poses.py`, remove `corr.npz`, `exportb.py` |
+| Poses | `body/poses.py` (limb directions, not angles) | in `body/`: `poses.py`, `touch.py` (does a hand sink into her?), remove `corr.npz`, `exportb.py` |
+| Neck, hands, feet | `body/neck.py`, `body/rebind.py`, `body/graft.py`, `body/graftskin.py` | `seat.sh`, then `hair.sh` |
 | Body skin, outfit, hems | `body/bakeb.py`, `body/finb.py` | in `body/`: `bakeb.py`, `finb.py`, `exportb.py` |
-| Body shape | `body/fitb.py`, `body/splice.py` | in `body/`: both, then `patchrig.py`; `export.py`; in `body/`: `exportb.py`; `long.sh` |
+| Body shape | `body/fitb.py`, `body/splice.py` | in `body/`: both, remove `corr.npz`; `seat.sh`; `hair.sh` |
 | Long hair | `longlocks.py` (spines), `hairlong.py` (strands) | `dotnet build hairloft -c Release`, `long.sh` |
 | Crop hair | `locks.py`, `hairlofts.py` | `hair.sh` |
 | Face, eyes, mouth | `l_bake.py`, `l_lids.py`, `l_parts.py`, `rig.py`, `rig2.py` | `all.sh`, then the body shape steps from `patchrig.py` on |
@@ -62,7 +64,7 @@ Centimetres in head scale, Y up, facing +Z, floor at y = 23.2. She is 148.7 tall
 
 ## Known limits
 
-- Toes are not separate, nails are painted, and the hands use generic skin.
+- Toes are separate shapes but bend together. Hand and foot skin is painted by rule, not from photos, and is the same on both sides.
 - Hair cuts into a fully raised shoulder, and locks do not collide with each other.
 - Shape corrections exist for the eight named poses only, not for slider poses.
 - The outfit is painted on the body, not separate cloth.
@@ -72,5 +74,7 @@ Centimetres in head scale, Y up, facing +Z, floor at y = 23.2. She is 148.7 tall
 Repository terms apply to the code and to her as a character asset, except for the parts below, which keep their own licences. Full texts are in `web/notices.txt`.
 
 - Body and head topology, skeleton, expressions: Momentum Human Rig, Meta, Apache 2.0. Reshaped and cut.
+- Hands and feet: Antonia Polygon 1.2 by Olaf Delgado-Friedrichs, with phantom3D, MikeJ and others, CC BY 3.0. Refitted to her
+  joints, subdivided and rejoined. No endorsement is implied.
 - Mouth interior and mouth shapes: ICT-FaceKit, USC, MIT.
 - Reference pictures in `pipeline/ref` and `pipeline/body/b*.jpg` were made with GPT image generation for this project.

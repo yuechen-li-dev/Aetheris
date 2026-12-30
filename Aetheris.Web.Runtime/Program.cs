@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Aetheris.Kernel.Core.Brep;
+using Aetheris.Kernel.Core.Brep.Features;
 using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Geometry;
@@ -1044,12 +1045,12 @@ internal static class ParameterInspector
 internal static class WebMeshBuilder
 {
     // The source pin owns the wall identity. Never infer holes from tessellated rings.
-    private static object[] ImportedHoles(FirmamentV2InlineStepRecord asset, BrepBody source, IReadOnlyList<Step242SemanticPmi>? generated)
+    private static object[] ImportedHoles(FirmamentV2InlineStepRecord asset, BrepBody source, IReadOnlyList<Step242SemanticPmi>? generated, IReadOnlyList<ImportedBore> bores)
     {
         var discovery = Aetheris.Kernel.Core.Brep.Features.BrepThroughHoleRevision.Discover(source, asset.ImportToleranceMillimetres ?? .001, measureOpenings: true);
         var result = new List<object>();
         var compound = new HashSet<int>();
-        foreach (var bore in Aetheris.Kernel.Core.Brep.Features.BrepThroughHoleRevision.DiscoverBores(source, asset.ImportToleranceMillimetres ?? .001))
+        foreach (var bore in bores)
         {
             if (source.Bindings.GetFaceBinding(bore.Entry).SourceStepEntityId is not { } entity) continue;
             var faces = bore.Faces.Select(id => id.Value).ToArray();
@@ -1168,6 +1169,7 @@ internal static class WebMeshBuilder
         exportDisplay = proxy is not null ? null : new("aetheris/display-mesh/1", name, "mm",
             [new(definitionId, entityId, positionArray, normalArray, indexArray)],
             [new(entityId + ":occurrence", name, null, definitionId, transform, entityId)]) { Annotations = annotations ?? [], TessellationOptions = options };
+        var bores = importedAsset is null ? [] : BrepThroughHoleRevision.DiscoverBores(body, importedAsset.ImportToleranceMillimetres ?? .001);
         var header = importedAsset?.SourceText is { } text ? Step242SourceMetadataReader.ReadHeader(text) : null;
         return new
         {
@@ -1190,7 +1192,8 @@ internal static class WebMeshBuilder
             }).ToArray(),
             characteristicPlan,
             importedAsset = importedAsset is null ? null : new { path = importedAsset.SourcePath, sha256 = importedAsset.ContentHash,
-                holes = ImportedHoles(importedAsset, body, generated), importTolerance = importedAsset.ImportToleranceMillimetres ?? .001,
+                offsets = BrepThroughHoleRevision.OffsetChoices(body, importedAsset.ImportToleranceMillimetres ?? .001, bores),
+                holes = ImportedHoles(importedAsset, body, generated, bores), importTolerance = importedAsset.ImportToleranceMillimetres ?? .001,
                 evidence = importedAsset.CanonicalEvidence, originatingSystem = header?.OriginatingSystem,
                 exporter = header?.PreprocessorVersion, organization = header?.Organization,
                 originalQualification = revisedStep is null ? null : importedAsset.RuntimeBody?.ImportQualification,

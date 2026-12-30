@@ -406,3 +406,41 @@ diagnostic reports clearance, or select a supported edge when the endpoint or
 support geometry is outside the admitted family. `aetheris analyze stock.step --json`
 reports imported STEP entity references. Review those references whenever the
 source pin changes.
+
+## Move an outside face
+
+Use `OffsetFace` to resize a qualified, pinned `InlineStep` solid along one
+axis. Select the outside plane that should move. The opposite plane stays
+fixed. For example, the top face of Helios's Plate A is `#88`. Its bottom is
+at Z = −2 mm, so this places the top at Z = 11.25 mm.
+
+```firmament
+Modify part {
+  OffsetFace Resize1 {
+    on: part.Face("#88")
+    size: 13.25mm
+    clearance: 1mm
+  }
+}
+```
+
+Supply exactly one of `size` (the finished overall dimension) and `offset`
+(the signed change from the current solid). Positive grows the part and
+negative shrinks it, even on a negative-axis face. To take 5 mm off the
+right side of Plate A, use `on: part.Face("#219") offset: -5mm`.
+
+The selected face must be perpendicular to X, Y or Z. The kernel looks for
+a clear section where only straight walls parallel to the motion need to
+change length. Through shafts remain open. Recognized counterbores,
+countersinks and flat blind floors on the moving face follow it at constant
+depth. Other features stay fixed. The kernel keeps at least 0.1 mm or twice
+the import tolerance, whichever is larger, across this section. This is a
+geometric lower bound. Use `clearance` to require a larger gap on every rebuild.
+
+Hole edits and offsets run in source order. A hole added before a resize
+uses its original entry plane. A hole added afterwards uses the new plane.
+A sloped transition, an overlapping feature or a split rim can prevent a
+safe section even if the requested volume looks plausible. Pick another
+face or revise the nearby feature first. Resolve source and authored PMI
+separately before resizing. The compiler refuses to carry those dimensions
+silently onto a resized part.

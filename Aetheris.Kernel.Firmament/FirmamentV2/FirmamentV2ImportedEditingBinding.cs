@@ -301,6 +301,29 @@ public static partial class FirmamentV2Parser
             diagnostics.Add($"{CanonicalDeclarationUnknown}:{type}:header");
         return FirmamentSyntaxFields.Object(obj.Type is null ? obj with { Type = new ReferenceSyntax(new(type, obj.Span), obj.Span) } : obj, null, diagnostics);
     }
+
+    private static ImportedFaceOffset? BindImportedOffset(FirmamentSyntaxFields fields, List<string> diagnostics, FirmamentV2SolidBinding solid)
+    {
+        var d = fields.Declaration;
+        var on = fields.Take("On");
+        var size = fields.Take("Size");
+        var offset = fields.Take("Offset");
+        var clearance = fields.Number("Clearance", "mm", .1);
+        if (!double.IsFinite(clearance) || clearance <= 0)
+            diagnostics.Add("firmament-imported-offset: Specify a positive clearance in mm.");
+        if (d.Modifiers.Count != 0 || d.Name is null || d.Type.Arguments.Count != 0 ||
+            on is not CallSyntax { Target: MemberSyntax { Target: ReferenceSyntax owner, Member.Text: "Face" or "face" },
+                Arguments: [{ Name: null, Default: null } selector] } || owner.Name.Text != solid.Name ||
+            StringValue(selector.Value) is not { } entity || !solid.InlineStep!.TopologyMap.TryResolveFaceEntity(entity, out _) ||
+            solid.InlineStep.SourceHashPin is null || (size is null) == (offset is null) ||
+            !FirmamentSyntaxValues.TryMeasure(size ?? offset!, "mm", out var value) || !double.IsFinite(value))
+        {
+            diagnostics.Add("firmament-imported-offset: Pin the STEP, select its outside face and specify either size (finished span) or offset (positive outward) in mm.");
+            return null;
+        }
+        return new(d.Name.Text, entity, value, size is not null, clearance, d.Span);
+    }
+
     private static ImportedDrill? BindImportedDrill(FirmamentSyntaxFields fields, List<string> diagnostics, FirmamentV2SolidBinding solid)
     {
         var d = fields.Declaration;

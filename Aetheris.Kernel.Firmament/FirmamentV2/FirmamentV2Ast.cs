@@ -240,9 +240,11 @@ public sealed record FirmamentV2ModifyBlock(
     IReadOnlyList<FirmamentV2EdgeFinishDecl>? EdgeFinishes = null,
     IReadOnlyList<FirmamentV2PerforationDecl>? Perforations = null)
 {
+    internal IReadOnlyList<ImportedFaceOffset> ImportedOffsets { get; init; } = [];
     internal IReadOnlyList<ImportedDrill> ImportedDrills { get; init; } = [];
     public FirmamentV2ModifyBlock(string TargetSolid, IReadOnlyList<FirmamentV2RegionDecl> Regions) : this(TargetSolid, Regions, []) { }
 }
+internal sealed record ImportedFaceOffset(string Name, string Entry, double Value, bool FinalSize, double Clearance, FirmamentV2SourceSpan Span);
 internal sealed record ImportedDrill(string Name, string Entry, Point3D Center, double Diameter, double Clearance, FirmamentV2SourceSpan Span, Aetheris.Kernel.Core.Brep.Features.BoreProfile Profile);
 public sealed record FirmamentV2EdgeFinishDecl(
     string Name,

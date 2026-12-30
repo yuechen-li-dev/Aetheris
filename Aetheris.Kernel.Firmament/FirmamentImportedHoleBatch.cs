@@ -32,11 +32,30 @@ public static partial class FirmamentBuildAndExport
         FaceId? Original(string entity) => imported.TopologyMap.TryResolveFaceEntity(entity, out var id) &&
             int.TryParse(id.AsSpan("face-".Length), out var number) ? new(number) : null;
 
+        var offsets = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedOffsets).ToArray();
+        if (offsets.Length != 0 && (document.Pmi is { Count: > 0 } || document.PmiBlock?.Records.Count > 0))
+            return Fail("Resize before adding annotations. Existing dimensions or datum references need review.");
         var operations = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedDrills).Select(d => (d.Span.Start, Edit: (object)d))
+            .Concat(offsets.Select(o => (o.Span.Start, (object)o)))
             .Concat((document.Replacements ?? []).Select(r => (r.SourceSpan!.Start, (object)r)))
             .Concat(document.Removals.Select(r => (r.SourceSpan.Start, (object)r))).OrderBy(p => p.Item1);
         foreach (var (_, operation) in operations)
         {
+            if (operation is ImportedFaceOffset offset)
+            {
+                if (!names.Add(offset.Name) || Original(offset.Entry) is not { } target || !faces.TryGetValue(target, out var selectedFace))
+                    return Fail("Choose an existing outside face and a unique offset name.");
+                var resized = BrepThroughHoleRevision.OffsetFace(body, selectedFace, offset.Value, offset.FinalSize, tolerance, offset.Clearance);
+                if (!resized.IsSuccess) return Fail(resized.Diagnostics[0].Message);
+                body = resized.Value.Body;
+                for (int i = 0; i < generated.Count; i++)
+                {
+                    var hole = generated[i];
+                    if (hole.GeometricFaceIds.Any(id => resized.Value.ExtendedWalls.Contains(new(id))))
+                        generated[i] = hole with { Depth = hole.Depth + resized.Value.Offset };
+                }
+                continue;
+            }
             if (operation is ImportedDrill drill)
             {
                 if (!names.Add(drill.Name) || Original(drill.Entry) is not { } support || !faces.TryGetValue(support, out var entry))
@@ -110,6 +129,8 @@ public static partial class FirmamentBuildAndExport
 
         var carried = CarrySourcePmi(document, imported, original, body, faces, edited, solid.SourceSpan);
         if (!carried.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(carried.Diagnostics);
+        if (offsets.Length != 0 && carried.Value.Items.Count > 0)
+            return Fail("The input has semantic annotations. Review and explicitly exclude the source PMI before resizing, then reapply the requirements.");
         if (carried.Value.Transfer?.Consequences.Any(c => c.Kind == "DIMENSIONAL_SIZE") == true)
             return Fail("A source size governs an edited hole. Keep this edit in a separate revision to verify its size.");
         var map = imported.TopologyMap.FaceEntityToFaceId.Keys.Where(k => Original(k) is { } id && faces.ContainsKey(id))
@@ -133,13 +154,15 @@ public static partial class FirmamentBuildAndExport
         var reopened = Step242Importer.ImportBody(step.Value, new ImportPolicy(PcurveQualificationToleranceMillimetres: tolerance));
         if (!reopened.IsSuccess || reopened.Value.ImportQualification?.GeometryStatus != ImportQualificationStatus.Qualified)
             return Fail("The drilled solid failed qualified STEP reimport.");
-        return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, solid.Name, 0, "inline-step", "through-hole-batch",
-            InlineStepMigration: InlineStepMigrationReportBuilder.Build(bound, solid, emissionStrategy: "through-hole-batch", residualSurgery: true))
+        var strategy = offsets.Length > 0 ? "planar-face-offset" : "through-hole-batch";
+        return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, solid.Name, 0, "inline-step", strategy,
+            InlineStepMigration: InlineStepMigrationReportBuilder.Build(bound, solid, emissionStrategy: strategy, residualSurgery: true))
         {
             RevisedStepQualification = reopened.Value.ImportQualification,
             RuntimeBody = body, RuntimeBodySourceName = solid.Name, RuntimeAdmissionDocument = bound, DocumentName = document.ModelName,
             RuntimeStepPmi = pmi, GeneratedSemanticPmi = [.. generated, .. recessSizes], RetainedPmi = carried.Value.Items,
-            MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "Hole", generated.Select(g => g.Name!).ToArray())
+            MaterializedFeatures = [.. FirmamentFeatureAccounting.Receipts(solid.Name, "Hole", generated.Select(g => g.Name!).ToArray()),
+                .. FirmamentFeatureAccounting.Receipts(solid.Name, "OffsetFace", offsets.Select(o => o.Name).ToArray())]
         }, [.. step.Diagnostics, .. SourcePmiWarnings(carried.Value, solid.Name, solid.SourceSpan)]);
     }
 }

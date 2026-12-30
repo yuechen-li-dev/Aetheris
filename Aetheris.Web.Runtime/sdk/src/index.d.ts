@@ -187,7 +187,13 @@ export interface StepHole {
   readonly id: string; readonly walls: readonly number[]; readonly entry: number;
   readonly center: readonly number[]; readonly axis: number; readonly diameter: number; readonly depth: number;
 }
+export interface StepOffsetGuide {
+  readonly axis: number; readonly sign: number; readonly size: number; readonly minimumSize: number; readonly clearance: number;
+  readonly through: number; readonly recesses: number; readonly blind: number; readonly limit: string; readonly anchor: readonly number[];
+}
+export interface StepOffsetChoice { readonly face: number; readonly entity: number; readonly guide?: StepOffsetGuide | null; readonly reason?: string | null }
 export interface StepAsset {
+  readonly offsets?: readonly StepOffsetChoice[];
   readonly holes?: readonly StepHole[]; readonly importTolerance?: number;
   readonly path: string; readonly sha256: string; readonly evidence: string;
   readonly originatingSystem?: string | null; readonly exporter?: string | null; readonly organization?: string | null;

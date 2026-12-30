@@ -26,14 +26,14 @@ public static partial class FirmamentBuildAndExport
     {
         var solid = document.Solids.First(s => s.InlineStep?.SourceHashPin is not null);
         var blocks = document.ModifyBlocks ?? [];
-        if (document.Solids.Count != 1 || blocks.Any(m => m.TargetSolid != solid.Name || m.ImportedDrills.Count == 0
+        if (document.Solids.Count != 1 || blocks.Any(m => m.TargetSolid != solid.Name || m.ImportedDrills.Count + m.ImportedOffsets.Count == 0
                 || m.SemanticHoles.Count != 0 || m.Regions.Count != 0 || m.Perforations is { Count: > 0 } || m.EdgeFinishes is { Count: > 0 })
             || document.Panels is { Count: > 0 } || document.LatticeFills is { Count: > 0 }
             || document.StandaloneLatticeFills is { Count: > 0 } || document.Threads is { Count: > 0 }
             || document.Replacements?.Any(r => r.Within is null) == true)
             return KernelResult<FirmamentStepExportResult>.Failure([new(KernelDiagnosticCode.ValidationFailed,
                 KernelDiagnosticSeverity.Error,
-                "firmament-inline-step-revision-required: Use bounded hole replacements, removals or through drills on one pinned STEP solid. No imported geometry was emitted.", "FirmamentV2.InlineStep")
+                "firmament-inline-step-revision-required: Use bounded hole edits or planar face offsets on one pinned STEP solid. No imported geometry was emitted.", "FirmamentV2.InlineStep")
                 { SourceSpan = solid.SourceSpan is { } span ? new(span.Start, span.Length) : null }]);
         if (blocks.Count > 0 || (document.Replacements?.Count ?? 0) + document.Removals.Count > 1 ||
             document.Removals.Any(r => document.RecognizedRegions!.Any(x => x.RegionName == r.RecognizedRegionName && x.Kind == "Bore")))

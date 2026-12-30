@@ -184,7 +184,11 @@ export class TelosHost {
   }
   private get selectionColor() { return this.presentation?.lighting.selection ?? [1, 0.75, 0.2]; }
   private strokes(items: readonly TelosLine[], kind: "line" | "overlay-line"): StrokeEntry[] {
-    return items.map((item) => ({ item, pipeline: telosPipeline(this.owner, kind, undefined, item.depthMode) }));
+    return items.map((item) => {
+      if (item.segments && item.points.length % 6) throw new Error("telos-incomplete-segment");
+      return { item, segments: item.segments ? item.points : undefined,
+        pipeline: telosPipeline(this.owner, kind, undefined, item.depthMode) };
+    });
   }
   private strokeLeaders() {
     // Callers may edit points in place between frames, so segments are always rewritten.

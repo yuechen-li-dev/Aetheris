@@ -1,5 +1,7 @@
 # Large assemblies in Aetheris and Helios
 
+**L3 update.** The [real STEP results](../reports/2026-12/large-assembly-step.md) separate inspection performance from editable project admission. [L3b](../reports/2026-12/large-assembly-step-inspection.md) measures the progressive browser viewer. [L3c](../reports/2026-12/large-assembly-workers.md) covers parallel definitions, work stealing and interactive priority.
+
 **L0 and L1 measured.** See the [post-merge baseline](../reports/2026-12/large-assembly-baseline.md) for actual coverage, timings and the first limits. The rest of this document preserves the proposed workload and acceptance goals.
 
 ## The demo we want to earn

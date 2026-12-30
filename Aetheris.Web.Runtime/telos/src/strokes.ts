@@ -5,7 +5,7 @@ import { GrowingBuffer, telosLayouts } from "./frameState.js";
 
 const STROKE_FLOATS = 24, SEGMENT_FLOATS = 7;
 /** `segments` are loose start/end pairs, for grids; otherwise the line's points form one polyline. */
-export type StrokeEntry = { item: TelosLine; pipeline: GPURenderPipeline; segments?: readonly number[] };
+export type StrokeEntry = { item: TelosLine; pipeline: GPURenderPipeline; segments?: NumericArray };
 
 /** Many lines, few draws: consecutive lines with the same depth behaviour go out together, in scene order. */
 export class StrokeBatch {

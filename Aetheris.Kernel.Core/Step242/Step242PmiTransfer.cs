@@ -268,18 +268,9 @@ public sealed partial class Step242PmiTransfer
         Step242TypedValue t when t.Name is "LENGTH_MEASURE" or "POSITIVE_LENGTH_MEASURE" or "AREA_MEASURE" or "VOLUME_MEASURE" && t.Arguments.Count == 1 => t with { Arguments = [ScaleMeasure(t.Arguments[0], scale)] },
         _ => throw new PmiTransferException("Length-valued PMI measure is malformed or incompatible with its unit.")
     };
-    private static string Serialize(Step242Value value, Dictionary<int, string> mapping) => value switch
-    {
-        Step242EntityReference r => mapping.TryGetValue(r.TargetId, out var id) ? id : throw new PmiTransferException($"Missing transfer mapping for #{r.TargetId}."),
-        Step242StringValue s => Step242TextWriter.String(s.Value),
-        Step242NumberValue n => n.Value.ToString("R", CultureInfo.InvariantCulture),
-        Step242EnumValue e => Step242TextWriter.Enum(e.Value),
-        Step242BooleanValue b => Step242TextWriter.BooleanLogical(b.Value),
-        Step242OmittedValue omitted => omitted.IsDerived ? "*" : "$",
-        Step242ListValue list => "(" + string.Join(",", list.Items.Select(item => Serialize(item, mapping))) + ")",
-        Step242TypedValue t => t.Name + "(" + string.Join(",", t.Arguments.Select(item => Serialize(item, mapping))) + ")",
-        _ => throw new PmiTransferException("Unsupported STEP annotation value.")
-    };
+    private static string Serialize(Step242Value value, Dictionary<int, string> mapping) =>
+        Step242TextWriter.Serialize(value, key => mapping.TryGetValue(key, out var id) ? id
+            : throw new PmiTransferException($"Missing transfer mapping for #{key}."));
     private sealed class PmiTransferException(string message) : Exception(message);
     private static KernelResult<T> Failure<T>(string code, string message) => KernelResult<T>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error, $"{code}: {message}", "Step242.Pmi")]);
 }

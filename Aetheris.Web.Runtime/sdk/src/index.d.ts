@@ -35,6 +35,16 @@ export interface DisplayEdgePolyline { readonly edgeId: string; readonly points:
 export interface CirRetention { readonly schema: 'aetheris/cir-retention/1'; readonly definitionId: string; readonly qualification: 'cir-qualified' | 'mesh'; readonly fallbackReason: string | null; readonly structuralIdentity: string | null; readonly fieldSource: string | null; readonly parameters?: readonly number[] | null; readonly minimumMm: readonly number[] | null; readonly maximumMm: readonly number[] | null }
 export interface ResolvedDisplayMaterial { readonly baseColor: readonly number[]; readonly roughness: number; readonly metallic: number; readonly opacity: number; readonly emissive: readonly number[] }
 export interface DisplayShaderArtifact { readonly schema: 'aetheris/display-shader/1'; readonly shaderId: string; readonly wgsl: string; readonly vertexEntryPoint: string; readonly fragmentEntryPoint: string; readonly bindings: readonly { readonly group: number; readonly binding: number; readonly kind: 'uniform' | 'rgba32float' | 'non-filtering'; readonly byteSize: number }[]; readonly capabilities: readonly string[]; readonly sourceIdentity: string; readonly compilerVersion: string }
+/** Opaque, normalized geometry for another worker running this same SDK build. */
+export interface StepInspectionPacket { readonly id: string; readonly root: number; readonly entities: string; readonly millimetresPerUnit: number; readonly accuracyMillimetres: number | null; readonly angleScale: number }
+export interface StepInspectionPart {
+  readonly id: string; readonly name: string; readonly root: number | null;
+  readonly lines: Float64Array | readonly number[]; readonly faces: number;
+}
+export interface StepInspection {
+  readonly sessionId: string; readonly parts: readonly StepInspectionPart[];
+  readonly occurrences: readonly DisplayMeshOccurrence[]; readonly warnings: readonly string[];
+}
 export interface DisplayCamera { readonly name: string; readonly transform: readonly number[]; readonly lookAtMm?: readonly number[]; readonly fovDegrees: number }
 export interface ConceptDisplayWire { readonly id: string; readonly owner: string; readonly kind: string; readonly points: readonly number[]; readonly provenance: string }
 export interface DisplayMeshDefinition { readonly deferredMesh?: boolean; readonly concepts?: readonly ConceptDisplayWire[]; readonly id: string; readonly identity: string; readonly positions: Float64Array; readonly normals: Float64Array; readonly indices: Uint32Array; readonly ranges: readonly MeshRange[]; readonly edges?: readonly DisplayEdgePolyline[]; readonly cir?: CirRetention | null; readonly displayPath?: 'mesh' | 'cir'; readonly fallbackReason?: string | null; readonly shader?: { readonly artifact: DisplayShaderArtifact | null; readonly status: string; readonly reason: string | null; readonly cacheHit: boolean; readonly generationMilliseconds: number }; readonly geometryRevision?: string | null; readonly diagnostics?: readonly { readonly code: string; readonly message: string; readonly faceId?: string | null }[] }
@@ -417,6 +427,12 @@ export class Aetheris {
     patterns(source: string, options: LanguageOptions): Promise<PatternProjection>; sketch(source: string, node: string | null, options: LanguageOptions): Promise<SketchProjection>; sketchEdit(source: string, edit: SketchEditRequest, options: LanguageOptions): Promise<LanguageEdit>; complete(source: string, offset: number, options: LanguageOptions): Promise<LanguageCompletion>; analyze(source: string, options: LanguageOptions): Promise<LanguageAnalysis>; outline(source: string, options: LanguageOptions): Promise<LanguageOutline>; edit(source: string, operations: readonly LanguageEditOperation[], options: LanguageOptions): Promise<LanguageEdit>; palette(): Promise<LanguagePalette>; hover(source: string, offset: number, options: LanguageOptions): Promise<LanguageHover | null>; definition(source: string, offset: number, options: LanguageOptions): Promise<SourceReference | null>; format(source: string, options: LanguageOptions): Promise<LanguageFormat>; schema(): Promise<SemanticSchema> };
   info(): Promise<RuntimeInfo>;
   capabilities(): Promise<RuntimeCapabilities>;
+  /** Read-only topology index. Returns null for a single part. Release with closeStepInspection or terminate the worker. */
+  inspectStep(source: string | Blob): Promise<StepInspection | null>;
+  stepInspectionPacket(sessionId: string, part: string): Promise<StepInspectionPacket>;
+  inspectStepPacket(packet: StepInspectionPacket): Promise<DisplayMeshDefinition>;
+  inspectStepPart(sessionId: string, part: string): Promise<DisplayMeshDefinition>;
+  closeStepInspection(sessionId: string): Promise<boolean>;
   prepareStepAssembly(source: string | Blob, sourceName: string): Promise<StepAssemblyWorkspace | null>;
   compile(source: string, options?: CompileOptions): Promise<{ model: ModelSession | null; diagnostics: readonly Diagnostic[] }>;
   dispose(): Promise<void>;

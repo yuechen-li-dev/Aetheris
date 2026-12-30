@@ -157,6 +157,25 @@ export class Aetheris {
   buildCnc(projectRoot, projectDocuments, options = {}) {
     return this.transport.request({ operation: 'buildCnc', projectRoot, projectDocuments, target: options.post, stockPreview: options.stockPreview });
   }
+  async inspectStep(source) {
+    if (typeof source !== 'string' && this.transport instanceof WorkerTransport)
+      return this.transport.request({ operation: 'inspectStep', sourceFile: source });
+    return this.transport.request({ operation: 'inspectStep', source: typeof source === 'string' ? source : await source.text() });
+  }
+  stepInspectionPacket(sessionId, part) {
+    return this.transport.request({ operation: 'stepInspectionPacket', sessionId, part });
+  }
+  async inspectStepPacket(packet) {
+    const { mesh } = await this.transport.request({ operation: 'inspectStepPart', packet, part: packet.id });
+    return mesh.definitions[0];
+  }
+  async inspectStepPart(sessionId, part) {
+    const { mesh } = await this.transport.request({ operation: 'inspectStepPart', sessionId, part });
+    return mesh.definitions[0];
+  }
+  closeStepInspection(sessionId) {
+    return this.transport.request({ operation: 'closeStepInspection', sessionId });
+  }
   async prepareStepAssembly(source, sourceName) {
     if (typeof source !== 'string' && this.transport instanceof WorkerTransport)
       return this.transport.request({ operation: 'prepareStepAssembly', sourceFile: source, sourceName });

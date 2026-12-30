@@ -6,6 +6,60 @@ namespace Aetheris.Kernel.Core.Tests.Step242;
 
 public sealed class Step242AssemblyProductStructureTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LinkedBrep_PreservesLocalSolidAndPlacedChildren(bool reverse)
+    {
+        double[] identity = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
+        double[] moved = [1,0,0,0, 0,1,0,0, 0,0,1,0, 7,0,0,1];
+        var source = Step242AssemblyExporter.Export(new("Root", "root",
+            [new("base", "Base", BrepPrimitives.CreateBox(3,4,5).Value),
+             new("pin", "Pin", BrepPrimitives.CreateBox(1,1,1).Value)], [
+            new("root", "Root", null, null, identity),
+            new("base-use", "Carrier", "root", "base", identity),
+            new("pin-use", "Peg", "base-use", "pin", moved)
+        ])).Value;
+        var last = Regex.Matches(source, @"#(\d+)=").Max(m => int.Parse(m.Groups[1].Value));
+        // Keep each shape frame. Move only its geometry into a related representation.
+        var linked = Regex.Replace(source, @"#(\d+)=SHAPE_REPRESENTATION\(([^\r\n]*?),\((#\d+)\),(#\d+)\);", match =>
+        {
+            var frame = int.Parse(match.Groups[1].Value);
+            var solid = ++last;
+            var pair = reverse ? $"#{solid},#{frame}" : $"#{frame},#{solid}";
+            return $"#{frame}=SHAPE_REPRESENTATION({match.Groups[2].Value},(),{match.Groups[4].Value});\r\n" +
+                $"#{solid}=ADVANCED_BREP_SHAPE_REPRESENTATION('',({match.Groups[3].Value}),{match.Groups[4].Value});\r\n" +
+                $"#{++last}=SHAPE_REPRESENTATION_RELATIONSHIP('','',{pair});";
+        });
+        Assert.NotEqual(source, linked);
+        linked = linked.Insert(linked.LastIndexOf("ENDSEC;", StringComparison.Ordinal), $"#{++last}=SHELL_BASED_SURFACE_MODEL('',());\r\n");
+        var imported = Step242AssemblyImporter.ImportForWorkspace(linked);
+        Assert.True(imported.IsSuccess, string.Join("; ", imported.Diagnostics.Select(d => d.Message)));
+        Assert.Contains(imported.Diagnostics, d => d.Source == "Importer.Assembly.SurfaceModelsNotImported");
+        var structure = imported.Value;
+        Assert.Equal(2, structure.Definitions.Count(d => d.Geometry is not null));
+        Assert.Null(structure.Definitions.Single(d => d.StableId == "base").Geometry);
+        var children = structure.Occurrences.Where(o => o.ParentStableId == "base-use").ToArray();
+        Assert.Equal(2, children.Length);
+        Assert.Equal(identity, children.Single(o => o.DefinitionStableId.StartsWith("base/body:", StringComparison.Ordinal)).LocalTransform);
+        Assert.Equal(moved, children.Single(o => o.DefinitionStableId == "pin").LocalTransform);
+
+        var inspection = Step242AssemblyImporter.OpenInspection(linked);
+        Assert.True(inspection.IsSuccess);
+        Assert.Equal(2, inspection.Value.Parts.Count);
+        Assert.Equal(3, inspection.Value.Occurrences.Count);
+        Assert.Equal(moved, inspection.Value.Occurrences.Single(o => o.DefinitionStableId == "pin").LocalTransform);
+        foreach (var part in inspection.Value.Parts)
+        {
+            Assert.Equal(6, part.Faces);
+            Assert.Equal(12 * 6, part.Lines.Length);
+            Assert.Equal(6, inspection.Value.Materialize(part.Id).Value.Topology.Faces.Count());
+            var packet = inspection.Value.Packet(part.Id);
+            Assert.DoesNotContain("PRODUCT_DEFINITION", packet.Entities);
+            Assert.Equal(6, packet.Materialize().Value.Topology.Faces.Count());
+        }
+    }
+
     [Fact]
     public void ProductWithTwoRigidRoots_PromotesBodiesUnderEachRepeatedOccurrence()
     {
@@ -37,6 +91,33 @@ public sealed class Step242AssemblyProductStructureTests
             occurrence => Assert.Contains(imported.Value.Occurrences, parent => parent.StableId == occurrence.ParentStableId));
         Assert.Equal(2, imported.Value.Occurrences.Where(item => item.DefinitionStableId.StartsWith("multi/body:", StringComparison.Ordinal))
             .Select(item => item.DefinitionStableId).Distinct().Count());
+    }
+
+    [Fact]
+    public void IsolatedPacketsPreserveSourceUnitsAndStableBodyOrder()
+    {
+        var step = Step242Exporter.ExportBody(BrepPrimitives.CreateBox(2, 3, 4).Value).Value
+            .Replace("SI_UNIT(.MILLI.,.METRE.)", "SI_UNIT($,.METRE.)", StringComparison.Ordinal);
+        var shell = Regex.Match(step, @"MANIFOLD_SOLID_BREP\('[^']*',#(?<shell>\d+)\)").Groups["shell"].Value;
+        var extra = $"#90003=MANIFOLD_SOLID_BREP('Third',#{shell});\n#90002=MANIFOLD_SOLID_BREP('Second',#{shell});\n";
+        step = step.Insert(step.LastIndexOf("ENDSEC;", StringComparison.Ordinal), extra);
+        var assembly = Step242AssemblyImporter.Import(step).Value;
+        Assert.Equal("Second", assembly.Definitions[1].Name);
+        Assert.Equal("Third", assembly.Definitions[2].Name);
+        var index = Step242AssemblyImporter.OpenInspection(step).Value;
+        foreach (var definition in assembly.Definitions)
+        {
+            var packet = index.Packet(definition.StableId);
+            Assert.Equal(1000d, packet.MillimetresPerUnit);
+            Assert.Equal(definition.RigidRootEntityId, packet.Root);
+            Assert.Equal(Step242Exporter.ExportBody(definition.Geometry!).Value,
+                Step242Exporter.ExportBody(packet.Materialize().Value).Value);
+        }
+        var invalid = step.Replace($"'Second',#{shell}", "'Second',#98765", StringComparison.Ordinal)
+            .Replace($"'Third',#{shell}", "'Third',#98766", StringComparison.Ordinal);
+        var refused = Step242AssemblyImporter.Import(invalid);
+        Assert.False(refused.IsSuccess);
+        Assert.Contains("#90002", refused.Diagnostics[0].Message);
     }
 
     [Fact]

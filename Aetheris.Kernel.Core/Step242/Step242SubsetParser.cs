@@ -6,7 +6,9 @@ namespace Aetheris.Kernel.Core.Step242;
 
 internal static class Step242SubsetParser
 {
-    public static KernelResult<Step242ParsedDocument> Parse(string stepText)
+    public static KernelResult<Step242ParsedDocument> Parse(string stepText) => Parse(stepText, null);
+
+    internal static KernelResult<Step242ParsedDocument> Parse(string stepText, StepInspectionPacket? packet)
     {
         if (string.IsNullOrWhiteSpace(stepText))
         {
@@ -69,6 +71,12 @@ internal static class Step242SubsetParser
         {
             return Failure($"Duplicate entity id #{duplicateId.Key} detected.", "Parser.Semantics");
         }
+
+        // A private inspection packet contains the normalized entity graph. Running unit
+        // conversion or equivalent-form rewrites twice would change the imported body.
+        if (packet is not null)
+            return KernelResult<Step242ParsedDocument>.Success(new Step242ParsedDocument(entities,
+                packet.MillimetresPerUnit, packet.AccuracyMillimetres, packet.AngleScale));
 
         var explicitEntities = Step242EquivalentForms.Normalize(Step242ImplicitKnots.Normalize(entities), notes, out var orientedAway);
         var millimetresPerUnit = Step242LengthUnitNormalizer.ResolveMillimetresPerUnit(explicitEntities, out var unitDeclared);
@@ -777,13 +785,14 @@ internal sealed class Step242ParsedDocument
     public Step242ParsedDocument(
         IReadOnlyList<Step242ParsedEntity> entities,
         double sourceMillimetresPerUnit = 1d,
-        double? sourceDistanceAccuracyMillimetres = null)
+        double? sourceDistanceAccuracyMillimetres = null,
+        double? angleScale = null)
     {
         Entities = entities;
         SourceMillimetresPerUnit = sourceMillimetresPerUnit;
         SourceDistanceAccuracyMillimetres = sourceDistanceAccuracyMillimetres;
         _entitiesById = entities.ToDictionary(e => e.Id);
-        PlaneAngleToRadiansScale = ResolvePlaneAngleToRadiansScale();
+        PlaneAngleToRadiansScale = angleScale ?? ResolvePlaneAngleToRadiansScale();
     }
 
     public IReadOnlyList<Step242ParsedEntity> Entities { get; }

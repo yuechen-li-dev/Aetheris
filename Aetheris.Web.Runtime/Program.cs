@@ -54,6 +54,10 @@ public static partial class Program
             object? result = request.Operation switch
             {
                 "info" => Info(),
+                "inspectStep" => InspectStep(request),
+                "inspectStepPart" => InspectStepPart(request),
+                "stepInspectionPacket" => Inspection(request).Packet(request.Part!),
+                "closeStepInspection" => Inspections.Remove(request.SessionId ?? ""),
                 "prepareStepAssembly" => PrepareStepAssembly(request),
                 "readDxf" => ReadDxf(request),
                 "draftFea" => DraftFea(request),
@@ -385,7 +389,7 @@ public static partial class Program
 
     private sealed record WebDrawing(string Text, string Name, double Thickness, string? Layer = null, double? MillimetresPerUnit = null,
         string? GeneralTolerance = null, string? BackDatum = null);
-    private sealed record WebRequest(string Operation, string? Candidate = null, string? CamScope = null, string? SessionId = null, string? Source = null, string? Part = null,
+    private sealed record WebRequest(string Operation, string? Candidate = null, string? CamScope = null, string? SessionId = null, string? Source = null, string? Part = null, StepInspectionPacket? Packet = null,
         string? SourceName = null, string? PropertyId = null, WebPropertyValue? Value = null,
         string? SourceRevision = null, int? Offset = null, string? ConstructSemanticId = null,
         string? FieldId = null, FirmamentProjectedValue? FieldValue = null, int? BuildRevision = null,

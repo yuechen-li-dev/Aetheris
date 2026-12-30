@@ -83,4 +83,18 @@ internal sealed class Step242TextWriter
     public static string List(params string[] values) => $"({string.Join(",", values)})";
 
     private static string EscapeString(string value) => value.Replace("'", "''", StringComparison.Ordinal);
+
+    internal static string Serialize(Step242Value value, Func<int, string> reference) => value switch
+    {
+        Step242EntityReference r => reference(r.TargetId),
+        Step242StringValue s => Step242TextWriter.String(s.Value),
+        Step242NumberValue n => n.Value.ToString("R", CultureInfo.InvariantCulture),
+        Step242EnumValue e => Step242TextWriter.Enum(e.Value),
+        Step242BooleanValue b => Step242TextWriter.BooleanLogical(b.Value),
+        Step242OmittedValue omitted => omitted.IsDerived ? "*" : "$",
+        Step242ListValue list => "(" + string.Join(",", list.Items.Select(item => Serialize(item, reference))) + ")",
+        Step242TypedValue t => t.Name + "(" + string.Join(",", t.Arguments.Select(item => Serialize(item, reference))) + ")",
+        Step242BinaryValue binary => "\"" + binary.Digits + "\"",
+        _ => throw new InvalidOperationException("Unsupported STEP value.")
+    };
 }

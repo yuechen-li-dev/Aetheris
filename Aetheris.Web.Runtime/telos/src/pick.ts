@@ -133,7 +133,8 @@ export class TelosPick {
       ]),
     );
     this.proxies = [];
-    const boxes = new Map<TelosGeometry, Box3>();
+    // Progressive scene updates retain immutable definitions and their pick buffers.
+    const boxes = this.bounds;
     this.lines = scene.lines ?? [];
     this.runs = edgeRuns(this.lines);
     for (const item of [
@@ -241,7 +242,7 @@ export class TelosPick {
         : line.identity.overlayId
           ? 1
           : 0;
-      for (let i = 3; i < points.length; i += 3) {
+      for (let i = 3; i < points.length; i += line.segments ? 6 : 3) {
         const a = new Vector3(
           points[i - 3],
           points[i - 2],

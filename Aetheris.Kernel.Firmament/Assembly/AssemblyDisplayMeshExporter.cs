@@ -207,39 +207,60 @@ public static class AssemblyDisplayMeshExporter
                 : BrepDisplayTessellator.TessellateBounded(body, effectiveOptions, executionTimeout);
             if (!tessellation.IsSuccess || tessellation.Value.FacePatches.Count != body.Topology.Faces.Count())
                 throw new InvalidOperationException($"assembly-mesh-definition-failed:{identity}:" + string.Join(";", tessellation.Diagnostics.Select(d => d.Message)));
-            var positions = new List<double>(); var normals = new List<double>(); var indices = new List<int>();
-            var ranges = new List<AssemblyDisplayMeshRange>();
-            var diagnostics = tessellation.Diagnostics.Select(d => new DisplayProjectionDiagnostic(d.Source ?? d.Code.ToString(), d.Message)).ToList();
-            foreach (var rawFace in tessellation.Value.FacePatches.OrderBy(p => p.FaceId.Value))
+            return Pack(id, identity, body, tessellation.Value, externalStep,
+                tessellation.Diagnostics.Select(d => new DisplayProjectionDiagnostic(d.Source ?? d.Code.ToString(), d.Message)).ToList());
+    }
+
+    /// <summary>Inspection only. Preserve the identity of every unmeshed STEP face
+    /// as a zero-length range with a diagnostic. Never substitute this for a build.</summary>
+    public static AssemblyDisplayMeshDefinition PreparePartialStepPreview(string id, Aetheris.Kernel.Core.Brep.BrepBody body,
+        TimeSpan? executionTimeout = null)
+    {
+        var mesh = BrepDisplayTessellator.TessellateBoundedPartial(body, BoundedOptions, executionTimeout);
+        var patches = mesh.FacePatches.ToDictionary(p => p.FaceId);
+        var faces = body.Topology.Faces.Select(f =>
+            patches.TryGetValue(f.Id, out var patch) && patch.TriangleIndices.Count > 0
+                ? patch : new DisplayFaceMeshPatch(f.Id, [], [], [])).ToArray();
+        var diagnostics = (mesh.FaceDiagnostics ?? []).Select(d => new DisplayProjectionDiagnostic(
+            d.Code, d.Message, d.FaceId is { } face ? $"face:{face.Value}" : null)).ToList();
+        return Pack(id, id, body, mesh with { FacePatches = faces }, true, diagnostics);
+    }
+
+    private static AssemblyDisplayMeshDefinition Pack(string id, string identity, Aetheris.Kernel.Core.Brep.BrepBody body,
+        DisplayTessellationResult mesh, bool externalStep, List<DisplayProjectionDiagnostic> diagnostics)
+    {
+        var positions = new List<double>(); var normals = new List<double>(); var indices = new List<int>();
+        var ranges = new List<AssemblyDisplayMeshRange>();
+        foreach (var rawFace in mesh.FacePatches.OrderBy(p => p.FaceId.Value))
+        {
+            // Both tessellation paths emit canonically oriented patches. Assembly placement transforms
+            // positions and normals but never reinterprets interchange orientation evidence.
+            var face = rawFace;
+            if (externalStep && face.Positions.Count == 0 && face.Normals.Count == 0 && face.TriangleIndices.Count == 0)
             {
-                // Both tessellation paths emit canonically oriented patches. Assembly placement transforms
-                // positions and normals but never reinterprets interchange orientation evidence.
-                var face = rawFace;
-                if (externalStep && face.Positions.Count == 0 && face.Normals.Count == 0 && face.TriangleIndices.Count == 0)
-                {
-                    var faceId = $"face:{face.FaceId.Value}";
-                    ranges.Add(new(indices.Count / 3, 0, faceId, null));
-                    diagnostics.Add(new("display-external-face-unmeshed", "The bounded importer display route supplied no triangles for this face; engineering BRep remains retained.", faceId));
-                    continue;
-                }
-                if (face.Positions.Count == 0 || face.Normals.Count != face.Positions.Count || face.TriangleIndices.Count == 0
-                    || face.TriangleIndices.Count % 3 != 0 || face.TriangleIndices.Any(i => i < 0 || i >= face.Positions.Count))
-                    throw new InvalidOperationException($"assembly-mesh-face-invalid:{identity}:{face.FaceId}:positions={face.Positions.Count};normals={face.Normals.Count};indices={face.TriangleIndices.Count};" + string.Join(";", tessellation.Diagnostics.Select(d => d.Message)));
-                var offset = positions.Count / 3;
-                var startTriangle = indices.Count / 3;
-                positions.AddRange(face.Positions.SelectMany(p => new[] { p.X, p.Y, p.Z }));
-                normals.AddRange(face.Normals.SelectMany(p => new[] { p.X, p.Y, p.Z }));
-                indices.AddRange(face.TriangleIndices.Select(i => i + offset));
-                // Shared faces own topology, not one occurrence's semantic node.
-                // The SDK resolves an unbound range through the selected occurrence.
-                ranges.Add(new(startTriangle, face.TriangleIndices.Count / 3, $"face:{face.FaceId.Value}", null));
+                var faceId = $"face:{face.FaceId.Value}";
+                ranges.Add(new(indices.Count / 3, 0, faceId, null));
+                diagnostics.Add(new("display-external-face-unmeshed", "The bounded importer display route supplied no triangles for this face; engineering BRep remains retained.", faceId));
+                continue;
             }
-            if (positions.Concat(normals).Any(v => !double.IsFinite(v)))
-                throw new InvalidOperationException($"assembly-mesh-nonfinite:{identity}");
-            return new(id, identity, positions.ToArray(), normals.ToArray(), indices.ToArray(),
-                tessellation.Value.MeshPipeline.ToString(), ranges) { Diagnostics = diagnostics, ImportedStep = externalStep,
-                    Edges = DisplayEdgeVisibility.Visible(body, tessellation.Value.EdgePolylines).Select(e=>new DisplayProjectionEdge($"edge:{e.EdgeId.Value}",
-                        e.Points.Select(p=>new[]{p.X,p.Y,p.Z}).ToArray(),e.IsClosed)).ToArray() };
+            if (face.Positions.Count == 0 || face.Normals.Count != face.Positions.Count || face.TriangleIndices.Count == 0
+                || face.TriangleIndices.Count % 3 != 0 || face.TriangleIndices.Any(i => i < 0 || i >= face.Positions.Count))
+                throw new InvalidOperationException($"assembly-mesh-face-invalid:{identity}:{face.FaceId}:positions={face.Positions.Count};normals={face.Normals.Count};indices={face.TriangleIndices.Count};" + string.Join(";", diagnostics.Select(d => d.Message)));
+            var offset = positions.Count / 3;
+            var startTriangle = indices.Count / 3;
+            positions.AddRange(face.Positions.SelectMany(p => new[] { p.X, p.Y, p.Z }));
+            normals.AddRange(face.Normals.SelectMany(p => new[] { p.X, p.Y, p.Z }));
+            indices.AddRange(face.TriangleIndices.Select(i => i + offset));
+            // Shared faces own topology, not one occurrence's semantic node.
+            // The SDK resolves an unbound range through the selected occurrence.
+            ranges.Add(new(startTriangle, face.TriangleIndices.Count / 3, $"face:{face.FaceId.Value}", null));
+        }
+        if (positions.Concat(normals).Any(v => !double.IsFinite(v)))
+            throw new InvalidOperationException($"assembly-mesh-nonfinite:{identity}");
+        return new(id, identity, positions.ToArray(), normals.ToArray(), indices.ToArray(),
+            mesh.MeshPipeline.ToString(), ranges) { Diagnostics = diagnostics, ImportedStep = externalStep,
+                Edges = DisplayEdgeVisibility.Visible(body, mesh.EdgePolylines).Select(e=>new DisplayProjectionEdge($"edge:{e.EdgeId.Value}",
+                    e.Points.Select(p=>new[]{p.X,p.Y,p.Z}).ToArray(),e.IsClosed)).ToArray() };
     }
 
     public static string Serialize(AssemblyDisplayMeshDocument document)

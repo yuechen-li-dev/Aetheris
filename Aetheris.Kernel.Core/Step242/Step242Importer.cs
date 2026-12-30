@@ -2210,7 +2210,10 @@ public static class Step242Importer
             return FailureCircleTrimAngle($"Unable to project circular trim point: radial deviation {double.Abs(inPlaneLength - circle.Radius):G17} exceeds tolerance {tolerance:G17}.", "Importer.Geometry.CircleTrim.OffRadius");
         }
 
-        if (inPlaneLength <= tolerance)
+        // A file can declare an accuracy larger than a small fillet. That
+        // allowance gates endpoint error above, not whether the measured
+        // direction exists. Retain the geometric radius cap used for trims.
+        if (inPlaneLength <= double.Min(tolerance, circle.Radius * 0.01d))
         {
             return FailureCircleTrimAngle("Unable to project circular trim point: projected in-plane radius is degenerate.", "Importer.Geometry.CircleTrim.DegeneratePoint");
         }

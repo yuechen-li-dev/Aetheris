@@ -59,6 +59,8 @@ export interface TelosMesh {
   triangleRange?: { startTriangle: number; triangleCount: number };
 }
 export interface TelosLine {
+  /** Independent start/end pairs, with no connector between unrelated segments. */
+  segments?: boolean;
   /** Finite annotations participate in whole-model framing; reference grids do not. */
   includeInFit?: boolean;
   /** Presentation-only guides must not intercept engineering picks. */

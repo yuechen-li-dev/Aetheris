@@ -17,6 +17,15 @@ public sealed class AssemblyDisplayMeshTests
             "part", "sleeve", body, externalStep: true, executionTimeout: TimeSpan.Zero));
         Assert.Contains("assembly-mesh-definition-failed:sleeve:", error.Message);
         Assert.Contains("bounded execution budget", error.Message);
+
+        var preview = AssemblyDisplayMeshExporter.PreparePartialStepPreview("part", body, TimeSpan.Zero);
+        Assert.Equal(body.Topology.Faces.Count(), preview.Ranges!.Count);
+        Assert.Empty(preview.Indices);
+        Assert.All(preview.Ranges, range =>
+        {
+            Assert.Equal(0, range.TriangleCount);
+            Assert.Contains(preview.Diagnostics, d => d.Code == "display-external-face-unmeshed" && d.FaceId == range.FaceId);
+        });
     }
 
     [Fact]

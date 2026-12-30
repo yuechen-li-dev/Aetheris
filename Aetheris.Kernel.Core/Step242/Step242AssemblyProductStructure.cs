@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Import;
+using Aetheris.Kernel.Core.Execution;
 using Aetheris.Kernel.Core.Diagnostics;
 using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Core.Results;
@@ -254,6 +255,25 @@ public static class Step242AssemblyImporter
                 policy.RecoveryToleranceMillimetres);
             document.AllowBoundedNearCoincidentInnerLoop = policy.AllowBoundedNearCoincidentInnerLoop;
         }
+        return ReadStructure(document, started, parsedAt, allowSinglePartFallback, deferBodies: false);
+    }
+
+    /// <summary>Index an exchange file without qualifying or exporting all of its solids.
+    /// Deferred definitions are confined to inspection and never enter the project writer.</summary>
+    public static KernelResult<StepInspection> OpenInspection(string stepText)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var parsed = Step242SubsetParser.Parse(stepText);
+        if (!parsed.IsSuccess) return KernelResult<StepInspection>.Failure(parsed.Diagnostics);
+        var structure = ReadStructure(parsed.Value, started, Stopwatch.GetTimestamp(), true, deferBodies: true);
+        return structure.IsSuccess
+            ? KernelResult<StepInspection>.Success(new StepInspection(parsed.Value, structure.Value), structure.Diagnostics)
+            : KernelResult<StepInspection>.Failure(structure.Diagnostics);
+    }
+
+    private static KernelResult<Step242ProductStructure> ReadStructure(Step242ParsedDocument document,
+        long started, long parsedAt, bool allowSinglePartFallback, bool deferBodies)
+    {
         if (allowSinglePartFallback
             && !document.Entities.Any(entity => entity.Name == "NEXT_ASSEMBLY_USAGE_OCCURRENCE")
             && Step242RigidRootClassifier.Classify(document).RigidRoots.Count <= 1)
@@ -269,24 +289,18 @@ public static class Step242AssemblyImporter
                 var flatOccurrences = new List<Step242ImportedProductOccurrence>();
                 foreach (var (root, index) in roots.Select((root, index) => (root, index)))
                 {
-                    var imported = Step242Importer.ImportExactBrepCore(document, root.Id);
-                    if (!imported.IsSuccess)
-                        return KernelResult<Step242ProductStructure>.Failure(imported.Diagnostics.Prepend(new(KernelDiagnosticCode.ValidationFailed,
-                            KernelDiagnosticSeverity.Error, $"Multibody component at STEP #{root.Id} could not import.", "Importer.Assembly.MultiBodyComponent")).ToArray());
                     var stableId = $"step-rigid-root:{root.Id}";
                     var sourceName = Text(root, 0);
                     var name = string.IsNullOrWhiteSpace(sourceName) ? $"Body {index + 1}" : sourceName;
-                    flatDefinitions.Add(new(stableId, name, root.Id, null, root.Id, imported.Value, null));
+                    flatDefinitions.Add(new(stableId, name, root.Id, null, root.Id, null, null));
                     flatOccurrences.Add(new($"step-occurrence:{root.Id}", name, null, stableId, Identity(), root.Id));
                 }
+                if (!deferBodies && MaterializeDefinitions(document, flatDefinitions, null) is { } failure)
+                    return KernelResult<Step242ProductStructure>.Failure(failure);
                 var importedAt = Stopwatch.GetTimestamp();
-                // Only solids are imported here. Surface models are not solids, and leaving them out is said, not silent.
-                var surfaceModels = document.Entities.Count(entity => entity.Name is "SHELL_BASED_SURFACE_MODEL" or "FACE_BASED_SURFACE_MODEL");
                 return KernelResult<Step242ProductStructure>.Success(new("aetheris:recovered-multibody-assembly", flatDefinitions,
                     flatOccurrences, "RecoveredMultiBodyAssembly", Timing(started, parsedAt, importedAt, importedAt)),
-                    surfaceModels == 0 ? null : [new(KernelDiagnosticCode.Unknown, KernelDiagnosticSeverity.Warning,
-                        $"{surfaceModels} surface model(s) (SHELL_BASED_SURFACE_MODEL/FACE_BASED_SURFACE_MODEL) were not imported: this import reads solids only.",
-                        "Importer.Assembly.SurfaceModelsNotImported")]);
+                    SurfaceWarnings());
             }
         }
         var products = document.Entities.Where(entity => entity.Name == "PRODUCT").ToDictionary(entity => entity.Id);
@@ -300,6 +314,39 @@ public static class Step242AssemblyImporter
             .GroupBy(entity => Ref(entity, 0)!.Value)
             .ToDictionary(group => group.Key, group => group.Select(entity => Ref(entity, 1)!.Value).Distinct().ToArray());
 
+        // A product can own a shape frame and a separate, unplaced BRep
+        // representation. A transformed relationship instead places an
+        // occurrence and must never donate its geometry to the parent.
+        var relatedBreps = new Dictionary<int, List<int>>();
+        foreach (var relation in document.Entities.Where(e => Has(e, "SHAPE_REPRESENTATION_RELATIONSHIP")
+            && !Has(e, "REPRESENTATION_RELATIONSHIP_WITH_TRANSFORMATION")))
+        {
+            var args = (Step242SubsetDecoder.TryGetConstructor(relation.Instance, "REPRESENTATION_RELATIONSHIP")
+                ?? relation.Instance.PrimaryConstructor).Arguments;
+            if (args.ElementAtOrDefault(2) is not Step242EntityReference left ||
+                args.ElementAtOrDefault(3) is not Step242EntityReference right) continue;
+            AddLink(left.TargetId, right.TargetId);
+            AddLink(right.TargetId, left.TargetId);
+        }
+
+        void AddLink(int frame, int brep)
+        {
+            if (document.TryGetEntity(frame) is not { IsSuccess: true, Value.Name: "SHAPE_REPRESENTATION" } ||
+                document.TryGetEntity(brep) is not { IsSuccess: true, Value.Name: "ADVANCED_BREP_SHAPE_REPRESENTATION" }) return;
+            if (!relatedBreps.TryGetValue(frame, out var links)) relatedBreps.Add(frame, links = []);
+            links.Add(brep);
+        }
+
+        IEnumerable<int> Solids(int repId)
+        {
+            if (document.TryGetEntity(repId) is { IsSuccess: true, Value: var rep } && rep.Arguments.ElementAtOrDefault(1) is Step242ListValue items)
+                foreach (var item in items.Items.OfType<Step242EntityReference>())
+                    if (document.TryGetEntity(item.TargetId) is { IsSuccess: true, Value.Name: "MANIFOLD_SOLID_BREP" or "BREP_WITH_VOIDS" })
+                        yield return item.TargetId;
+        }
+
+        var usages = document.Entities.Where(entity => entity.Name == "NEXT_ASSEMBLY_USAGE_OCCURRENCE").OrderBy(entity => entity.Id).ToArray();
+        var parents = usages.Select(usage => Ref(usage, 3)).ToHashSet();
         var importedDefinitions = new List<Step242ImportedProductDefinition>();
         var usedDefinitionIds = new HashSet<string>(StringComparer.Ordinal);
         var stableByPd = new Dictionary<int, string>();
@@ -314,27 +361,25 @@ public static class Step242AssemblyImporter
             var stableId = ReserveDefinitionId(productLabel, definition.Id);
             var name = Text(product, 1) ?? productLabel;
             stableByPd[definition.Id] = stableId;
-            int? representationId = shapeByDefinition.TryGetValue(definition.Id, out var shapeId) && representationsByShape.TryGetValue(shapeId, out var repIds)
-                ? repIds.FirstOrDefault(repId => document.TryGetEntity(repId).Value.Arguments.ElementAtOrDefault(1) is Step242ListValue items
-                    && items.Items.OfType<Step242EntityReference>().Any(item => document.TryGetEntity(item.TargetId).Value.Name is "MANIFOLD_SOLID_BREP" or "BREP_WITH_VOIDS")) is var selected && selected != 0 ? selected : repIds.FirstOrDefault()
-                : null;
-            int[] rigidRoots = [];
-            if (representationId is not null && document.TryGetEntity(representationId.Value).Value is { } representation && representation.Arguments.ElementAtOrDefault(1) is Step242ListValue items)
-                rigidRoots = items.Items.OfType<Step242EntityReference>().Select(item => item.TargetId)
-                    .Where(id => document.TryGetEntity(id).Value.Name is "MANIFOLD_SOLID_BREP" or "BREP_WITH_VOIDS").Distinct().ToArray();
-            if (rigidRoots.Length > 1)
+            int[] representations = shapeByDefinition.TryGetValue(definition.Id, out var shapeId)
+                ? representationsByShape.GetValueOrDefault(shapeId, []) : [];
+            var direct = representations.FirstOrDefault(id => Solids(id).Any());
+            int? representationId = direct != 0 ? direct : representations.Length > 0 ? representations[0] : null;
+            var rigidRoots = direct != 0 ? Solids(direct).Distinct().ToArray()
+                : representations.SelectMany(id => relatedBreps.GetValueOrDefault(id, []))
+                    .SelectMany(Solids).Distinct().ToArray();
+            // A product can contain its own material as well as child products.
+            // Emit even a single local body as an identity-placed child in this
+            // case, or the workspace writer treats the whole subtree as a part.
+            if (rigidRoots.Length > 1 || (rigidRoots.Length == 1 && parents.Contains(definition.Id)))
             {
                 var components = new List<Step242ImportedProductDefinition>();
                 foreach (var (rootId, index) in rigidRoots.Select((rootId, index) => (rootId, index)))
                 {
-                    var geometry = Step242Importer.ImportExactBrepCore(document, rootId);
-                    if (!geometry.IsSuccess)
-                        return KernelResult<Step242ProductStructure>.Failure(geometry.Diagnostics.Prepend(new(KernelDiagnosticCode.ValidationFailed,
-                            KernelDiagnosticSeverity.Error, $"Product '{name}' component #{rootId} could not import.", "Importer.Assembly.MultiBodyComponent")).ToArray());
                     var componentName = Text(document.TryGetEntity(rootId).Value, 0);
                     var componentId = ReserveDefinitionId($"{stableId}/body:{rootId}", rootId);
                     components.Add(new(componentId, string.IsNullOrWhiteSpace(componentName) ? $"{name} Body {index + 1}" : componentName,
-                        definition.Id, representationId, rootId, geometry.Value, null));
+                        definition.Id, representationId, rootId, null, null));
                 }
                 splitDefinitionsByPd[definition.Id] = components.ToArray();
                 importedDefinitions.Add(new(stableId, name, definition.Id, representationId, null, null, null));
@@ -342,22 +387,15 @@ public static class Step242AssemblyImporter
                 continue;
             }
             int? rigidRoot = rigidRoots.Length == 1 ? rigidRoots[0] : null;
-            BrepBody? body = null; string? hash = null;
-            if (rigidRoot is not null)
-            {
-                var geometry = Step242Importer.ImportExactBrepCore(document, rigidRoot.Value);
-                if (!geometry.IsSuccess) return KernelResult<Step242ProductStructure>.Failure(geometry.Diagnostics);
-                body = geometry.Value;
-                hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Step242Exporter.ExportBody(body).Value)));
-            }
-            importedDefinitions.Add(new(stableId, name, definition.Id, representationId, rigidRoot, body, hash));
+            importedDefinitions.Add(new(stableId, name, definition.Id, representationId, rigidRoot, null, null));
         }
+        if (!deferBodies && MaterializeDefinitions(document, importedDefinitions, splitDefinitionsByPd) is { } errors)
+            return KernelResult<Step242ProductStructure>.Failure(errors);
         var geometryAt = Stopwatch.GetTimestamp();
 
-        var usages = document.Entities.Where(entity => entity.Name == "NEXT_ASSEMBLY_USAGE_OCCURRENCE").OrderBy(entity => entity.Id).ToArray();
         if (usages.Length == 0)
         {
-            var geometricDefinitions = importedDefinitions.Where(definition => definition.Geometry is not null).OrderBy(definition => definition.ProductDefinitionEntityId).ToArray();
+            var geometricDefinitions = importedDefinitions.Where(definition => definition.RigidRootEntityId is not null).OrderBy(definition => definition.ProductDefinitionEntityId).ToArray();
             if (geometricDefinitions.Length <= 1)
                 return KernelResult<Step242ProductStructure>.Failure([new(KernelDiagnosticCode.NotImplemented, KernelDiagnosticSeverity.Error, "STEP contains neither an admitted AP242 occurrence hierarchy nor ambiguous multipart multiplicity; retain the ordinary single-part import path.", "Importer.Assembly.ProductStructure")]);
             var flat = geometricDefinitions.Select((definition, index) => new Step242ImportedProductOccurrence(
@@ -365,7 +403,8 @@ public static class Step242AssemblyImporter
             return KernelResult<Step242ProductStructure>.Success(new("aetheris:normalized-multipart-assembly", importedDefinitions, flat,
                 "RecoveredMultiBodyAssembly", Timing(started, parsedAt, geometryAt, Stopwatch.GetTimestamp())), [
                 new(KernelDiagnosticCode.NotImplemented, KernelDiagnosticSeverity.Info,
-                    "Incoming STEP provides multiple independent rigid products without trustworthy hierarchy; Aetheris normalized multiplicity to a flat Assembly.", "Importer.Assembly.MultiplicityNormalization")]);
+                    "Incoming STEP provides multiple independent rigid products without trustworthy hierarchy; Aetheris normalized multiplicity to a flat Assembly.", "Importer.Assembly.MultiplicityNormalization"),
+                .. SurfaceWarnings()]);
         }
         var occurrenceStableByUsage = usages.ToDictionary(entity => entity.Id, entity => Text(entity, 0) ?? $"step-occurrence:{entity.Id}");
         var usageByShape = document.Entities.Where(entity => entity.Name == "PRODUCT_DEFINITION_SHAPE").Where(entity => Ref(entity, 2) is { } id && occurrenceStableByUsage.ContainsKey(id)).ToDictionary(entity => entity.Id, entity => Ref(entity, 2)!.Value);
@@ -406,13 +445,16 @@ public static class Step242AssemblyImporter
             foreach (var component in rootComponents)
                 occurrences.Add(new($"root-solid:{component.RigidRootEntityId}", component.Name, null, component.StableId,
                     Identity(), component.RigidRootEntityId!.Value));
-        if (usages.Any(usage => occurrences.All(occurrence => occurrence.StepEntityId != usage.Id)))
+        var reached = occurrences.Select(o => o.StepEntityId).ToHashSet();
+        if (usages.Any(usage => !reached.Contains(usage.Id)))
             return KernelResult<Step242ProductStructure>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
                 "One or more STEP occurrence relationships were not reachable from the root product.", "Importer.Assembly.DisconnectedOccurrences")]);
+        var byId = importedDefinitions.ToDictionary(item => item.StableId, StringComparer.Ordinal);
+        var withChildren = occurrences.Select(item => item.ParentStableId).ToHashSet(StringComparer.Ordinal);
         foreach (var occurrence in occurrences)
         {
-            var definition = importedDefinitions.Single(item => item.StableId == occurrence.DefinitionStableId);
-            if (definition.Geometry is null && occurrences.All(item => item.ParentStableId != occurrence.StableId))
+            var definition = byId[occurrence.DefinitionStableId];
+            if (definition.RigidRootEntityId is null && !withChildren.Contains(occurrence.StableId) && !deferBodies)
                 return KernelResult<Step242ProductStructure>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
                     $"STEP occurrence '{occurrence.Name}' (#{occurrence.StepEntityId}) has no imported body and no child occurrences; product definition #{definition.ProductDefinitionEntityId} cannot be represented without dropping a component.",
                     "Importer.Assembly.MissingComponentGeometry")]);
@@ -433,7 +475,15 @@ public static class Step242AssemblyImporter
             foreach (var childUsage in usagesByParentDefinition.GetValueOrDefault(childPd, [])) Expand(childUsage, stableId, depth + 1);
         }
         return KernelResult<Step242ProductStructure>.Success(new(stableByPd[rootPd], importedDefinitions, occurrences,
-            "SourceAssembly", Timing(started, parsedAt, geometryAt, Stopwatch.GetTimestamp())));
+            "SourceAssembly", Timing(started, parsedAt, geometryAt, Stopwatch.GetTimestamp())), SurfaceWarnings());
+
+        KernelDiagnostic[] SurfaceWarnings()
+        {
+            var count = document.Entities.Count(entity => entity.Name is "SHELL_BASED_SURFACE_MODEL" or "FACE_BASED_SURFACE_MODEL");
+            return count == 0 ? [] : [new(KernelDiagnosticCode.Unknown, KernelDiagnosticSeverity.Warning,
+                $"{count} surface model(s) (SHELL_BASED_SURFACE_MODEL/FACE_BASED_SURFACE_MODEL) were not imported: this import reads solids only.",
+                "Importer.Assembly.SurfaceModelsNotImported")];
+        }
 
         string ReserveDefinitionId(string preferred, int entityId)
         {
@@ -445,6 +495,53 @@ public static class Step242AssemblyImporter
                 fallback = $"step-definition:{entityId}:{suffix}";
             return fallback;
         }
+    }
+
+    // Plan stable identities and product relationships once. Only exact, independent root
+    // imports and their fingerprints may execute concurrently. Publish in source order.
+    private static IReadOnlyList<KernelDiagnostic>? MaterializeDefinitions(Step242ParsedDocument document,
+        List<Step242ImportedProductDefinition> definitions, Dictionary<int, Step242ImportedProductDefinition[]>? splits)
+    {
+        var jobs = definitions.Select((definition, index) => (definition, index))
+            .Where(item => item.definition.RigidRootEntityId.HasValue).ToArray();
+        var names = splits is null ? null : definitions.Where(d => d.RigidRootEntityId is null)
+            .ToDictionary(d => d.ProductDefinitionEntityId, d => d.Name);
+
+        KernelResult<Step242ImportedProductDefinition> Build((Step242ImportedProductDefinition definition, int index) job)
+        {
+            var item = job.definition;
+            int root = item.RigidRootEntityId!.Value;
+            bool split = splits is null || splits.ContainsKey(item.ProductDefinitionEntityId);
+            var result = Step242Importer.ImportExactBrepCore(document, root);
+            if (!result.IsSuccess)
+            {
+                var message = names is null ? $"Multibody component at STEP #{root} could not import."
+                    : $"Product '{names.GetValueOrDefault(item.ProductDefinitionEntityId, item.Name)}' component #{root} could not import.";
+                return KernelResult<Step242ImportedProductDefinition>.Failure(result.Diagnostics.Prepend(
+                    new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error, message,
+                        split ? "Importer.Assembly.MultiBodyComponent" : "Importer.Assembly.ComponentGeometry")));
+            }
+            string? hash = null;
+            if (!split)
+            {
+                var export = Step242Exporter.ExportBody(result.Value);
+                if (!export.IsSuccess) return KernelResult<Step242ImportedProductDefinition>.Failure(export.Diagnostics);
+                hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(export.Value)));
+            }
+            return KernelResult<Step242ImportedProductDefinition>.Success(item with { Geometry = result.Value, GeometrySha256 = hash });
+        }
+
+        // Keep diagnostic sinks and small/serial imports fail-fast. In parallel the parsed
+        // document is immutable and only the caller commits geometry to definitions.
+        var batch = !OperatingSystem.IsBrowser() && Step242Importer.CanShareImports && KernelParallel.MaxDegree > 1 && jobs.Length >= 3
+            ? KernelParallel.Map(jobs, Build, estimatedWork: TimeSpan.FromMilliseconds(jobs.Length)) : null;
+        for (int i = 0; i < jobs.Length; i++)
+        {
+            var result = batch is null ? Build(jobs[i]) : batch[i];
+            if (!result.IsSuccess) return result.Diagnostics;
+            definitions[jobs[i].index] = result.Value;
+        }
+        return null;
     }
 
     private static IReadOnlyDictionary<string, double> Timing(long started, long parsedAt, long geometryAt, long completed) =>

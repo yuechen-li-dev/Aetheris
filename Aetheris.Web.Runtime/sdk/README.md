@@ -417,3 +417,35 @@ member names from that lowerer's own member map and retains authored source
 provenance. A single `wholeLoop` trace entry can consume any projected closed
 shape. Workspace visibility is a client presentation choice; it never rewrites
 source or changes engineering admission.
+
+## Read-only assembly inspection
+
+Use a dedicated worker so closing a preview can interrupt even a slow part.
+Pass a STEP Blob to `cad.inspectStep(file)`. A null result indicates a single
+part. Otherwise, join the returned occurrences to parts by definition ID.
+Occurrence transforms already include their parents. A part's lines are
+independent pairs of endpoint coordinates in definition-local millimetres.
+They approximate topology for navigation. Curved edges and seams make them
+unsuitable for measurement, bounds or interference tests.
+
+Request `await cad.inspectStepPart(index.sessionId, part.id)` once per
+definition in display priority order. A null root indicates an unsupported
+leaf. Inspect diagnostics and zero-triangle ranges even on a successful
+response. Call `await cad.closeStepInspection(index.sessionId)` to release the
+parsed document or `cad.terminate()` to discard the entire dedicated worker.
+Use `prepareStepAssembly` separately for editable import.
+
+For parallel inspection, keep the parsed document in one worker. For each
+distinct solid, send its geometry to an idle worker using the same SDK build.
+
+```js
+const packet = await cad.stepInspectionPacket(index.sessionId, part.id);
+const mesh = await worker.inspectStepPacket(packet);
+```
+
+The packet holds the normalized entity graph reachable from the selected root,
+including shared references and cycles. Lengths are already in mm. The packet
+also carries the source accuracy and angle scale. Keep it transient and local
+to this inspection. Use a bounded number of workers and release each with
+`terminate()` on cancellation or completion. Keep the placement graph on the
+caller and reuse the mesh for every occurrence of that definition.

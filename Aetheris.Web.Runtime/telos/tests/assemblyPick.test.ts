@@ -77,3 +77,16 @@ test("field scissors include the projected box, clip offscreen and retain eye-pl
   camera.update();
   assert.deepEqual(fieldRect(bounds, camera.viewProjection, 600, 400), { x: 0, y: 0, width: 600, height: 400 });
 });
+
+test("independent loading chords never pick an imaginary connecting segment", () => {
+  const picker = new TelosPick(top());
+  const line: TelosLine = {
+    id: "chords", identity: { occurrenceId: "panel" }, segments: true,
+    points: new Float64Array([-30,-10,0,-30,10,0, 30,-10,0,30,10,0]),
+  };
+  picker.setScene({ meshes: [], lines: [line], fields: [] });
+  assert.equal(picker.pick([150,100],"auto"), null);
+  assert.equal(picker.pick([120,100],"auto")?.occurrenceId, "panel");
+  assert.equal(picker.pick([180,100],"auto")?.occurrenceId, "panel");
+  picker.dispose();
+});

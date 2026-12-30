@@ -28,6 +28,21 @@ public sealed class Step242CircleTrimTests
     }
 
     [Fact]
+    public void LooseSourceAccuracy_DoesNotEraseDirectionOfSmallRound()
+    {
+        var circle = CircleAt(0.005);
+        var trim = Step242Importer.ComputeCircleTrim(circle, OnCircle(0.005, 0), OnCircle(0.005, double.Pi/2),
+            edgeSameSense: true, sourceAccuracy: 0.01);
+        Assert.True(trim.IsSuccess);
+        Assert.Equal(double.Pi/2, trim.Value.End - trim.Value.Start, 10);
+
+        var centered = Step242Importer.ComputeCircleTrim(circle, Point3D.Origin, OnCircle(0.005, 0),
+            edgeSameSense: true, sourceAccuracy: 0.01);
+        Assert.False(centered.IsSuccess);
+        Assert.Contains(centered.Diagnostics, d => d.Source == "Importer.Geometry.CircleTrim.DegeneratePoint");
+    }
+
+    [Fact]
     public void ClosedCircle_StartsAtItsSeamVertex()
     {
         var seam = OnCircle(35d, double.Pi);

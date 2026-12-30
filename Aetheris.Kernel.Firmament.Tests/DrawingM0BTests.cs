@@ -31,7 +31,7 @@ public sealed class DrawingM0BTests
         Assert.Contains(views.Single(view => view.Identity == "Front").Primitives, item => item.Kind == DrawingPrimitiveKind.Hidden);
 
         var bom = drawing.Pages.Single(page => page.Bom is not null).Bom!;
-        Assert.Equal("Flattened leaf parts; aggregate identical definition identities; deterministic lexical ordering.", bom.FlatteningPolicy);
+        Assert.Equal("Flattened leaf parts; aggregate matching definitions, materials, part numbers and revisions; deterministic lexical ordering.", bom.FlatteningPolicy);
         Assert.Equal([3, 2, 4], bom.Items.Select(item => item.Quantity));
         Assert.Equal(DrawingTableKind.BillOfMaterials, bom.Table.Kind);
         Assert.Equal(9, bom.Items.Sum(item => item.Quantity));

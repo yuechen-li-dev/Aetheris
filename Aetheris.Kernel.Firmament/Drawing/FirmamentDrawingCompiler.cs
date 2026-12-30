@@ -283,19 +283,14 @@ public static partial class FirmamentDrawingCompiler
 
     private static DrawingBomIr NormalizeBom(AssemblyIr assembly)
     {
-        var groups = assembly.Instances.Where(instance => instance.Kind == AssemblyInstanceKind.Part)
-            .GroupBy(instance => instance.DefinitionIdentity, StringComparer.Ordinal).OrderBy(group => assembly.DefinitionName(group.Key), StringComparer.Ordinal).ThenBy(group => group.Key, StringComparer.Ordinal).ToArray();
-        var items = groups.Select((group, index) => new DrawingBomItemIr(index + 1, group.Key, FriendlyDefinition(assembly.DefinitionName(group.Key)), group.Count(), null, null,
-            group.Select(instance => instance.Path.ToString()).Order(StringComparer.Ordinal).ToArray())).ToArray();
+        var bill = AssemblyBillOfMaterials.Of(assembly);
+        var paths = bill.Structure.ToDictionary(o => o.Id, o => o.Path, StringComparer.Ordinal);
+        var items = bill.Items.Select(i => new DrawingBomItemIr(i.Item, i.Definition, i.Description,
+            i.Quantity, i.PartNumber, i.Revision, i.Occurrences.Select(id => paths[id]).ToArray())).ToArray();
         var rows = items.Select(item => (IReadOnlyList<string>)[item.Item.ToString(CultureInfo.InvariantCulture), assembly.DefinitionName(item.DefinitionIdentity), item.Description, item.Quantity.ToString(CultureInfo.InvariantCulture), item.PartNumber ?? "-", item.Revision ?? "-"]).ToArray();
         var table = new DrawingTableIr("BOM", ["ITEM", "DEFINITION", "DESCRIPTION", "QTY", "PART NO.", "REV"], rows, assembly.StableId,
-            "AssemblyIR flattened leaf-part occurrences aggregated by definition identity", DrawingTableKind.BillOfMaterials);
-        return new("BOM", "Flattened leaf parts; aggregate identical definition identities; deterministic lexical ordering.", items, table);
-    }
-
-    private static string FriendlyDefinition(string identity)
-    {
-        var generic = identity.IndexOf('<'); return generic > 0 ? identity[..generic] : identity;
+            "AssemblyIR leaf parts grouped by definition, material, part number and revision", DrawingTableKind.BillOfMaterials);
+        return new("BOM", "Flattened leaf parts; aggregate matching definitions, materials, part numbers and revisions; deterministic lexical ordering.", items, table);
     }
 
     private static void NormalizeAssemblyPmi(AssemblyIr assembly, Dictionary<string, PmiPresentation> result)

@@ -37,6 +37,8 @@ public sealed record AssemblyDisplayMeshDocument(string Schema, string Name, str
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public AssemblyRemovalResult? RemovalPlan { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AssemblyBillOfMaterials? Bom { get; init; }
     /// <summary>Producer's sampling budget for downstream surface witnesses. Presentation
     /// bookkeeping only; excluded from the serialized display-mesh contract.</summary>
     [System.Text.Json.Serialization.JsonIgnore]

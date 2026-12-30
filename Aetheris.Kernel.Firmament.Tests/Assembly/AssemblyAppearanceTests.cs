@@ -40,6 +40,24 @@ public sealed class AssemblyAppearanceTests
     }
 
     [Fact]
+    public void BomCountsPlacementsAndSeparatesMaterialVariantsWithoutSplittingPaint()
+    {
+        var bill = AssemblyBillOfMaterials.Of(new AssemblyM1Pipeline().Compile(Source).Ir!);
+        var pad = Assert.Single(bill.Items);
+        Assert.Equal(2, pad.Quantity);
+        Assert.Equal("Steel", pad.Material);
+        Assert.Equal(3, bill.Structure.Count);
+        Assert.Equal(bill.Structure.Where(o => o.IsPart).Select(o => o.Id), pad.Occurrences);
+        var changed = Source.Replace("Material Steel", "Material Brass { Identity: \"brass\"; Appearance: Bare; } Material Steel")
+            .Replace("Steel with", "Brass with");
+        var variants = AssemblyBillOfMaterials.Of(new AssemblyM1Pipeline().Compile(changed).Ir!);
+        Assert.Equal(2, variants.Items.Count);
+        Assert.All(variants.Items, row => Assert.Equal(1, row.Quantity));
+        var dangerous = bill with { Items = [pad with { PartNumber = "=1+1" }] };
+        Assert.Contains("'=1+1", dangerous.ToCsv());
+    }
+
+    [Fact]
     public void LookOnlyEditOfDifferentLengthReusesGeometryAndRefreshesBinding()
     {
         using var session = new FirmamentCompilationSession();

@@ -42,7 +42,14 @@ export interface StepInspectionPart {
   readonly id: string; readonly name: string; readonly root: number | null;
   readonly lines: Float64Array | readonly number[]; readonly faces: number;
 }
+export interface AssemblyBom {
+  readonly name: string; readonly provisional: boolean; readonly schema: 'aetheris/bom/1';
+  readonly structure: readonly {id:string;parentId?:string|null;name:string;path:string;definition:string;definitionName:string;isPart:boolean;material?:string|null;partNumber?:string|null;revision?:string|null;unsupported:boolean}[];
+  readonly items: readonly {item:number;definition:string;definitionName:string;description:string;material?:string|null;partNumber?:string|null;revision?:string|null;quantity:number;occurrences:readonly string[];unsupported:boolean}[];
+}
+export interface DisplayMesh { readonly bom?: AssemblyBom }
 export interface StepInspection {
+  readonly bom?: AssemblyBom;
   readonly sessionId: string; readonly parts: readonly StepInspectionPart[];
   readonly occurrences: readonly DisplayMeshOccurrence[]; readonly warnings: readonly string[];
 }

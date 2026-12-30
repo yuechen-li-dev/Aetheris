@@ -154,6 +154,7 @@ public static class CliRunner
     private const string CanonUsage = "Usage: aetheris canon <file.step> --out <canonical.step> [--mode deterministic|production] [--json]";
     private const string AsmExecUsage = "Usage: aetheris asm exec <file.firmasm> [--json]";
     private const string AsmExportUsage = "Usage: aetheris asm export <file.firmasm> --out <directory> [--json]";
+    private const string BomUsage = "Usage: aetheris asm bom <file.firmasm|file.firmament|file.step> [--json|--csv]";
     private const string AsmInspectUsage = "Usage: aetheris asm inspect <assembly.firmament|assembly.firmasm> [--json] [--profile] [--repeat <1..16>] [--out <report.json>]";
     private const string AsmImportStepUsage = "Usage: aetheris asm import-step <assembly.step> --out <directory> [--json]";
     private const string AsmExportAp242Usage = "Usage: aetheris asm export-ap242 <assembly.firmament|assembly.firmasm> --out <assembly.step> [--json]";
@@ -4660,6 +4661,27 @@ Model CanonicalPanel {
             return args.Length == 0 ? 1 : 0;
         }
 
+        if (args[0] == "bom")
+        {
+            if (args.Length is < 2 or > 3 || args.Length == 3 && args[2] is not ("--json" or "--csv"))
+            { stderr.WriteLine(BomUsage); return 1; }
+            var format = args.ElementAtOrDefault(2) ?? "--json";
+            var file = args[1];
+            if (!File.Exists(file)) { stderr.WriteLine(BomUsage); return 1; }
+            if (Path.GetExtension(file).ToLowerInvariant() is ".step" or ".stp")
+            {
+                var index = Step242AssemblyImporter.OpenInspection(File.ReadAllText(file));
+                if (!index.IsSuccess)
+                {
+                    foreach (var d in index.Diagnostics) stderr.WriteLine(d.Message);
+                    return 1;
+                }
+                foreach (var d in index.Diagnostics) stderr.WriteLine(d.Message);
+                return WriteBom(AssemblyBillOfMaterials.FromInspection(index.Value), format, stdout);
+            }
+            return RunAsmInspect([file], stdout, stderr, format);
+        }
+
         if (string.Equals(args[0], "exec", StringComparison.Ordinal))
         {
             return RunAsmExec(args.Skip(1).ToArray(), stdout, stderr);
@@ -4781,7 +4803,14 @@ Model CanonicalPanel {
         return 0;
     }
 
-    private static int RunAsmInspect(string[] args, TextWriter stdout, TextWriter stderr)
+    private static int WriteBom(AssemblyBillOfMaterials bill, string format, TextWriter stdout)
+    {
+        if (format == "--csv") stdout.Write(bill.ToCsv());
+        else stdout.WriteLine(JsonSerializer.Serialize(bill, JsonOptions));
+        return 0;
+    }
+
+    private static int RunAsmInspect(string[] args, TextWriter stdout, TextWriter stderr, string? bomFormat = null)
     {
         if (args.Length == 0 || IsHelpFlag(args[0]))
         {
@@ -4860,6 +4889,12 @@ Model CanonicalPanel {
             assemblyDiagnostics = m0.Diagnostics;
             assemblyPerformance = m0.Performance;
             success = m0.IsSuccess;
+        }
+        if (bomFormat != null)
+        {
+            if (success && assemblyIr != null) return WriteBom(AssemblyBillOfMaterials.Of(assemblyIr), bomFormat, stdout);
+            foreach (var d in assemblyDiagnostics) stderr.WriteLine(d.Message);
+            return 1;
         }
         var reportJson = JsonSerializer.Serialize(new { success, assemblyIr, geometryArtifact, diagnostics = assemblyDiagnostics, performance = profile ? assemblyPerformance : null, builds }, JsonOptions);
         if (outputPath is not null)
@@ -4949,8 +4984,10 @@ Model CanonicalPanel {
                 foreach (var residual in geometryArtifact.MateResiduals)
                     stdout.WriteLine($"- residual {residual.ConstraintStableId}: position={residual.PositionResidualMm:G6}mm angle={residual.AngularResidualRadians:G6}rad {(residual.Passed ? "passed" : "failed")}");
                 stdout.WriteLine("BOM:");
-                foreach (var group in ir.Instances.Where(x => x.Kind == AssemblyInstanceKind.Part).GroupBy(x => x.DefinitionIdentity, StringComparer.Ordinal).OrderBy(x => x.Key, StringComparer.Ordinal))
-                    stdout.WriteLine($"- {ir.DefinitionName(group.Key)}: quantity={group.Count()} instances=[{string.Join(",", group.Select(x => x.Path))}]");
+                var bill = AssemblyBillOfMaterials.Of(ir);
+                var paths = bill.Structure.ToDictionary(o => o.Id, o => o.Path, StringComparer.Ordinal);
+                foreach (var item in bill.Items)
+                    stdout.WriteLine($"- {item.DefinitionName}: quantity={item.Quantity} instances=[{string.Join(",", item.Occurrences.Select(id => paths[id]))}]");
             }
             stdout.WriteLine("Tolerance stackups:");
             foreach (var stack in ir.ToleranceStackups)
@@ -6498,6 +6535,7 @@ Model CanonicalPanel {
         stdout.WriteLine(AsmExecUsage);
         stdout.WriteLine($"   or: {AsmExportUsage[7..]}");
         stdout.WriteLine($"   or: {AsmInspectUsage[7..]}");
+        stdout.WriteLine($"   or: {BomUsage[7..]}");
         stdout.WriteLine($"   or: {AsmImportStepUsage[7..]}");
         stdout.WriteLine($"   or: {AsmExportAp242Usage[7..]}");
         stdout.WriteLine($"   or: {AssemblyUsdCommand.Usage}");

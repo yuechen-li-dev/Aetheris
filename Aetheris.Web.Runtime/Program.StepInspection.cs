@@ -34,7 +34,7 @@ public static partial class Program
         }
         var sessionId = $"inspection-{++_nextSession}";
         Inspections.Add(sessionId, index);
-        return new { sessionId, index.Parts, occurrences, warnings = indexed.Diagnostics.Select(d => d.Message).ToArray() };
+        return new { sessionId, index.Parts, occurrences, bom = AssemblyBillOfMaterials.FromInspection(index), warnings = indexed.Diagnostics.Select(d => d.Message).ToArray() };
     }
 
     private static StepInspection Inspection(WebRequest request)

@@ -170,3 +170,9 @@ A reusable definition publishes a movable coordinate with
 `Unit.Travel.translation`, according to the actual Mate family. Wrappers can
 re-export nested public channels. Private local Mate names remain developer
 state-query names and do not bypass this Motion authoring boundary.
+
+## Bill of materials
+
+Run `aetheris asm bom product.firmasm --json` for the hierarchy and flattened list or `aetheris asm bom product.firmasm --csv` for one purchasing worksheet. JSON schema `aetheris/bom/1` includes every placement in `structure`. Each row in `items` names the contributing occurrence IDs and a quantity for one assembly. Use definition identity and material, part number and revision to match items. The item number is an ordinal within this document. Appearance overrides alone do not split a row.
+
+For a supplier assembly use `aetheris asm bom product.step --json`. These counts are provisional. The placement index includes unsupported leaves even when a preview cannot be built. Check stderr for import warnings. A placement count cannot confirm a supplier catalog number, grouping of raw bodies into purchased units or material grade.

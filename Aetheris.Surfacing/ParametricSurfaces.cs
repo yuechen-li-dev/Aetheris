@@ -40,6 +40,8 @@ public sealed record ParametricMaterialization(BSplineSurfaceWithKnots Surface, 
 
 public static class ParametricSurfaceMaterializer
 {
+    // The legacy count arguments set the minimum inspection grid density.
+    // The proof and error budget determine the actual number of controls.
     public static ParametricMaterialization Materialize(ParametricSurfaceIr source, int controlCountU=9, int controlCountV=9, double tolerance=0.1)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -48,40 +50,10 @@ public static class ParametricSurfaceMaterializer
         if (!double.IsFinite(tolerance) || tolerance <= 0) throw new ArgumentOutOfRangeException(nameof(tolerance));
 
         var polynomial = SurfaceInterpolation.IsBicubic(source.PointExpression);
-        var bound = 0d;
-        BSplineSurfaceWithKnots spline;
-        if (polynomial)
-        {
-            spline = Hermite(source);
-            controlCountU = controlCountV = 4;
-        }
-        else
-        {
-            var (uu,vv) = SurfaceInterpolation.SecondDerivativeBounds(source.PointExpression,source.Domain);
-            while (true)
-            {
-                var eu = double.BitIncrement(uu / (8d * (controlCountU-1) * (controlCountU-1)));
-                var ev = double.BitIncrement(vv / (8d * (controlCountV-1) * (controlCountV-1)));
-                bound = double.BitIncrement(eu + ev);
-                if (bound <= tolerance) break;
-                if (controlCountU == 129 && controlCountV == 129)
-                    throw new InvalidOperationException($"Surface '{source.StableId}' cannot establish {tolerance:G6} mm within 129 x 129 controls (interpolation bound {bound:G6} mm). Narrow the domain or increase maxDeviation.");
-                if (controlCountV == 129 || controlCountU < 129 && eu >= ev)
-                    controlCountU = System.Math.Min(129,2*controlCountU - 1);
-                else controlCountV = System.Math.Min(129,2*controlCountV - 1);
-            }
-            var controls = new Point3D[controlCountU][];
-            for (var i=0; i<controlCountU; i++)
-            {
-                controls[i] = new Point3D[controlCountV];
-                var u = source.Domain.U.Map(i/(double)(controlCountU-1));
-                for (var j=0; j<controlCountV; j++)
-                    controls[i][j] = source.Evaluate(u,source.Domain.V.Map(j/(double)(controlCountV-1))).Point;
-            }
-            var ku = Knots(controlCountU);
-            var kv = Knots(controlCountV);
-            spline = new(1,1,controls,"UNSPECIFIED",false,false,false,ku.multiplicities,kv.multiplicities,ku.values,kv.values,"UNSPECIFIED");
-        }
+        var (us,vs,bound) = polynomial
+            ? (new double[] {0,1}, new double[] {0,1}, 0d)
+            : Refine(source,tolerance);
+        var spline = Hermite(source,us,vs);
 
         var residual = 0d;
         var maxNormal = 0d;
@@ -89,29 +61,29 @@ public static class ParametricSurfaceMaterializer
         var worstU = 0d;
         var worstV = 0d;
         // Check off-centre positions independently of the refinement decision.
-        // Stay inside a knot span for one-sided normal evidence on linear supports.
-        ReadOnlySpan<double> offsets = [.21132486540518713, .5, .7886751345948129];
-        for (var i=0; i<controlCountU-1; i++)
-        for (var j=0; j<controlCountV-1; j++)
-        foreach (var offset in offsets)
+        var vSamples = Samples(vs,controlCountV);
+        foreach (var u in Samples(us,controlCountU))
+        foreach (var v in vSamples)
         {
-            var u = (i+offset)/(controlCountU-1);
-            var v = (j+(i%2 == 0 ? 1-offset : offset))/(controlCountV-1);
             var exact = source.Evaluate(source.Domain.U.Map(u),source.Domain.V.Map(v));
             var error = (spline.Evaluate(u,v)-exact.Point).Length;
             if (!double.IsFinite(error) || error > tolerance)
                 throw new InvalidOperationException($"Surface '{source.StableId}' exceeds {tolerance:G6} mm at normalized ({u:G6}, {v:G6}).");
             if (error > residual) (residual,worstU,worstV) = (error,u,v);
-            const double h = 1e-5;
-            var du = (spline.Evaluate(u+h,v)-spline.Evaluate(u-h,v)) * (0.5/h);
-            var dv = (spline.Evaluate(u,v+h)-spline.Evaluate(u,v-h)) * (0.5/h);
+            const double h = 1e-6;
+            var u0 = double.Max(0,u-h);
+            var u1 = double.Min(1,u+h);
+            var v0 = double.Max(0,v-h);
+            var v1 = double.Min(1,v+h);
+            var du = (spline.Evaluate(u1,v)-spline.Evaluate(u0,v)) * (1/(u1-u0));
+            var dv = (spline.Evaluate(u,v1)-spline.Evaluate(u,v0)) * (1/(v1-v0));
             if (exact.IsSingular || !du.Cross(dv).TryNormalize(out var normal)) { singular++; continue; }
             var dot = System.Math.Clamp(exact.Normal!.Value.ToVector().Dot(normal),-1d,1d);
             maxNormal = double.Max(maxNormal,double.Acos(dot)*180d/double.Pi);
         }
-        var policy = polynomial ? "bicubic degree proof and corner jets" : "linear tensor interpolation, bounded directional second derivatives";
+        var policy = polynomial ? "bicubic degree proof and corner jets" : "adaptive bicubic Hermite, bounded fourth and mixed derivatives";
         var certificate = new ApproximationCertificate(tolerance,residual,singular == 0 ? maxNormal : null,
-            controlCountU,controlCountV,policy + "; centre and off-centre checks",source.StableId)
+            2*us.Length,2*vs.Length,policy + "; knots, centre and off-centre checks",source.StableId)
         {
             InterpolationErrorBound = bound, WorstNormalizedU = worstU, WorstNormalizedV = worstV, SingularSamples = singular
         };
@@ -119,29 +91,106 @@ public static class ParametricSurfaceMaterializer
             : SurfaceMaterializationKind.ApproximatedNonRationalBSpline);
     }
 
-    // Tensor cubic Hermite to Bernstein. Each corner owns its 2 x 2 block.
-    private static BSplineSurfaceWithKnots Hermite(ParametricSurfaceIr source)
+    private static double[] Samples(double[] knots, int requested)
     {
-        var net = Enumerable.Range(0,4).Select(_ => new Point3D[4]).ToArray();
-        var (u,v) = source.Domain;
-        foreach (var i in new[] {0,3})
-        foreach (var j in new[] {0,3})
+        var samples = new List<double> { knots[0] };
+        for (int i=1; i<knots.Length; i++)
         {
-            var jet = source.EvaluateJet2(i == 0 ? u.Minimum : u.Maximum, j == 0 ? v.Minimum : v.Maximum);
-            var a = i == 0 ? 1 : -1;
-            var b = j == 0 ? 1 : -1;
-            var du = a*(u.Maximum-u.Minimum)/3;
-            var dv = b*(v.Maximum-v.Minimum)/3;
-            net[i][j] = jet.Point;
-            net[i+a][j] = jet.Point + jet.Du*du;
-            net[i][j+b] = jet.Point + jet.Dv*dv;
-            net[i+a][j+b] = net[i+a][j] + jet.Dv*dv + jet.Duv*(du*dv);
+            var width = knots[i]-knots[i-1];
+            var subdivisions = (int)double.Ceiling(width*(requested-1)/3);
+            for (int j=0; j<subdivisions; j++)
+            foreach (var t in new[] {.21132486540518713,.5,.7886751345948129})
+                samples.Add(knots[i-1]+width*((j+t)/subdivisions));
+            samples.Add(knots[i]);
         }
-        return new(3,3,net,"UNSPECIFIED",false,false,false,[4,4],[4,4],[0,1],[0,1],"UNSPECIFIED");
+        return samples.ToArray();
     }
 
-    private static (int[] multiplicities,double[] values) Knots(int count)
-    {var values=Enumerable.Range(0,count).Select(i=>i/(double)(count-1)).ToArray();var multiplicities=Enumerable.Repeat(1,count).ToArray();multiplicities[0]=2;multiplicities[^1]=2;return(multiplicities,values);}
+    private sealed record Strip(double Start, double End, double Error, double Transverse);
+
+    private static (double[] U, double[] V, double Bound) Refine(ParametricSurfaceIr source, double tolerance)
+    {
+        Strip Measure(bool u, double start, double end)
+        {
+            var domain = source.Domain;
+            var axis = u ? domain.U : domain.V;
+            var interval = new ParameterInterval2(axis.Map(start),axis.Map(end));
+            var (error,cross) = SurfaceInterpolation.CubicErrorBounds(source.PointExpression,
+                u ? domain with { U = interval } : domain with { V = interval },u);
+            return new(start,end,error,cross);
+        }
+
+        // f - Hu Hv f = (f - Hu f) + Hu(f - Hv f). Hermite value weights are
+        // nonnegative and sum to one. Absolute derivative weights sum to <= h/4.
+        // Both orders produce the same tensor patch. Use the tighter bound.
+        var us = new List<Strip> { Measure(true,0,1) };
+        var vs = new List<Strip> { Measure(false,0,1) };
+        static double[] Knots(List<Strip> strips) => [.. strips.Select(x => x.Start),1d];
+        while (true)
+        {
+            double worst = 0;
+            Strip? split = null;
+            bool alongU = false;
+            foreach (var u in us)
+            foreach (var v in vs)
+            {
+                var cross = double.Min(u.Transverse*(v.End-v.Start),v.Transverse*(u.End-u.Start))/4;
+                var bound = double.BitIncrement(double.BitIncrement(u.Error+v.Error)+double.BitIncrement(cross));
+                if (bound <= worst) continue;
+                worst = bound;
+                alongU = u.Error >= v.Error;
+                // If one axis is full, the other may still reduce the combined error.
+                if (us.Count == 64 && u.Error < tolerance) alongU = false;
+                if (vs.Count == 64 && v.Error < tolerance) alongU = true;
+                split = alongU ? u : v;
+            }
+            if (worst <= tolerance) return (Knots(us),Knots(vs),worst);
+            var strips = alongU ? us : vs;
+            if (strips.Count >= 64)
+                throw new InvalidOperationException($"Surface '{source.StableId}' cannot establish {tolerance:G6} mm within 64 spans per direction (interpolation bound {worst:G6} mm). Narrow the domain or increase maxDeviation.");
+            var index = strips.IndexOf(split!);
+            var mid = (split!.Start+split.End)/2;
+            strips[index] = Measure(alongU,split.Start,mid);
+            strips.Insert(index+1,Measure(alongU,mid,split.End));
+        }
+    }
+
+    // At a double knot the two neighbouring Bezier handles determine the shared
+    // point by linear interpolation. Omit that redundant point, even for uneven spans.
+    private static (double At, double Scale)[] Handles(double[] knots, ParameterInterval2 axis)
+    {
+        var handles = new (double,double)[2*knots.Length];
+        handles[0] = (axis.Minimum,0);
+        for (var i=1; i<knots.Length; i++)
+        {
+            var a = axis.Map(knots[i-1]);
+            var b = axis.Map(knots[i]);
+            handles[2*i-1] = (a,(b-a)/3);
+            handles[2*i] = (b,(a-b)/3);
+        }
+        handles[^1] = (axis.Maximum,0);
+        return handles;
+    }
+
+    private static BSplineSurfaceWithKnots Hermite(ParametricSurfaceIr source, double[] us, double[] vs)
+    {
+        var u = Handles(us,source.Domain.U);
+        var v = Handles(vs,source.Domain.V);
+        var net = new Point3D[u.Length][];
+        for (int i=0; i<u.Length; i++)
+        {
+            net[i] = new Point3D[v.Length];
+            for (int j=0; j<v.Length; j++)
+            {
+                var jet = source.EvaluateJet2(u[i].At,v[j].At);
+                var du = u[i].Scale;
+                var dv = v[j].Scale;
+                net[i][j] = jet.Point + jet.Du*du + jet.Dv*dv + jet.Duv*(du*dv);
+            }
+        }
+        static int[] Multiplicities(double[] knots) => [4,.. Enumerable.Repeat(2,knots.Length-2),4];
+        return new(3,3,net,"UNSPECIFIED",false,false,false,Multiplicities(us),Multiplicities(vs),us,vs,"UNSPECIFIED");
+    }
 }
 
 public static class MathematicalSurfaces

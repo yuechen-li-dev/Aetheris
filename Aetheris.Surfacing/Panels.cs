@@ -321,7 +321,7 @@ public static class PanelFactory
                 item.curve.Direction, item.sourceId, provenance, semantic);
         }).ToArray();
 
-        ValidateBoundary(construction, edges, diagnostics);
+        ValidateBoundary(construction, edges, diagnostics, extracted: explicitCurves is null);
         if (diagnostics.Count > 0) return new(null, diagnostics);
 
         var cornerPoints = new Dictionary<string, Point3D>(StringComparer.Ordinal)
@@ -346,7 +346,8 @@ public static class PanelFactory
         return diagnostics.Count == 0 ? new(panel, []) : new(null, diagnostics);
     }
 
-    private static void ValidateBoundary(PanelConstruction construction, IReadOnlyList<PanelEdgeIr> edges, ICollection<SurfacingDiagnostic> diagnostics)
+    private static void ValidateBoundary(PanelConstruction construction, IReadOnlyList<PanelEdgeIr> edges,
+        ICollection<SurfacingDiagnostic> diagnostics, bool extracted)
     {
         const double tolerance = 1e-6;
         if (edges.Select(edge => edge.StableId).Distinct(StringComparer.Ordinal).Count() != edges.Count)
@@ -356,14 +357,30 @@ public static class PanelFactory
         for (var i = 0; i < edges.Count; i++)
             if ((edges[i].End - edges[(i + 1) % edges.Count].Start).Length > tolerance)
                 diagnostics.Add(new("panel-boundary-orientation-inconsistent", $"Boundary edge '{edges[i].Name}' does not end at '{edges[(i + 1) % edges.Count].Name}' within {tolerance:G} mm."));
-        foreach(var edge in edges)
+        // A fitted edge lies exactly on its spline, while the law may be up to
+        // maxDeviation away. Keep the trim check at modelling precision.
+        Func<double,double,Point3D> boundaryPoint = construction.Evaluate;
+        if (extracted && construction.MaterializationKind == SurfaceMaterializationKind.ApproximatedNonRationalBSpline
+            && construction.Support.BSplineSurfaceWithKnots is { } spline)
+            boundaryPoint = (u,v) => spline.Evaluate(
+                spline.DomainStartU + u*(spline.DomainEndU-spline.DomainStartU),
+                spline.DomainStartV + v*(spline.DomainEndV-spline.DomainStartV));
+
+        foreach (var edge in edges)
         {
-            for(var i=0;i<=8;i++)
+            Point3D Expected(double t) => edge.Name switch
             {
-                var t=i/8d;var expected=edge.Name switch{"South"=>construction.Evaluate(t,0),"North"=>construction.Evaluate(t,1),"West"=>construction.Evaluate(0,t),"East"=>construction.Evaluate(1,t),_=>edge.Evaluate(t)};
-                var reversed=edge.Name switch{"South"=>construction.Evaluate(1-t,0),"North"=>construction.Evaluate(1-t,1),"West"=>construction.Evaluate(0,1-t),"East"=>construction.Evaluate(1,1-t),_=>edge.Evaluate(t)};
-                if(Math.Min((edge.Evaluate(t)-expected).Length,(edge.Evaluate(t)-reversed).Length)>tolerance)
-                {diagnostics.Add(new("panel-surface-boundary-mismatch",$"Boundary edge '{edge.Name}' does not lie on the corresponding support-domain boundary."));break;}
+                "South" => boundaryPoint(t,0), "North" => boundaryPoint(t,1),
+                "West" => boundaryPoint(0,t), "East" => boundaryPoint(1,t),
+                _ => edge.Evaluate(t)
+            };
+            for (var i=0; i<=8; i++)
+            {
+                var t = i/8d;
+                var point = edge.Evaluate(t);
+                if (Math.Min((point-Expected(t)).Length,(point-Expected(1-t)).Length) <= tolerance) continue;
+                diagnostics.Add(new("panel-surface-boundary-mismatch",$"Boundary edge '{edge.Name}' does not lie on the corresponding support-domain boundary."));
+                break;
             }
         }
         foreach(var pair in new[]{(edges.Single(edge=>edge.Name=="South"),edges.Single(edge=>edge.Name=="North")),(edges.Single(edge=>edge.Name=="East"),edges.Single(edge=>edge.Name=="West"))})

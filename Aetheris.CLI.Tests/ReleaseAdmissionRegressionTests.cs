@@ -83,7 +83,15 @@ public sealed class ReleaseAdmissionRegressionTests
         try
         {
             var path = Path.Combine(directory,"tight.firmament");
+            // This exhausted the old bilinear fit. Cubic refinement now meets it.
             File.WriteAllText(path,File.ReadAllText(source).Replace("0.05mm","0.00001mm"));
+            var tight = Run("inspect",path);
+            Assert.Equal(0,tight.Exit);
+            using var refined = JsonDocument.Parse(tight.Output);
+            var certificate = refined.RootElement.GetProperty("equationSurfaces")[0].GetProperty("certificate");
+            Assert.InRange(certificate.GetProperty("interpolationErrorBound").GetDouble(),
+                certificate.GetProperty("maximumSampledPositionResidual").GetDouble(),.00001);
+            File.WriteAllText(path,File.ReadAllText(source).Replace("0.05mm","0.000000001mm"));
             var refused = Run("inspect",path);
             Assert.NotEqual(0,refused.Exit);
             Assert.Contains("Layout.Skin",refused.Output);

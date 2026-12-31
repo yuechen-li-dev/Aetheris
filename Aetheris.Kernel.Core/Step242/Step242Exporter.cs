@@ -184,7 +184,7 @@ public static class Step242Exporter
             : null;
 
         var orientationDiagnostics = new List<KernelDiagnostic>();
-        var outerClosedShellId = BuildClosedShell(writer, body, model, shellRepresentation.OuterShellId, vertexPoints, cartesianPointIds, vertexPointIds, edgeCurveIds, orientedEdgeIds, lineIds, circleIds, bsplineIds, ellipseIds, hyperbolaIds, surfaceIds, advancedFaceIds, pcurveContextId, orientationDiagnostics);
+        var outerClosedShellId = BuildShell(writer, body, model, shellRepresentation.OuterShellId, vertexPoints, cartesianPointIds, vertexPointIds, edgeCurveIds, orientedEdgeIds, lineIds, circleIds, bsplineIds, ellipseIds, hyperbolaIds, surfaceIds, advancedFaceIds, pcurveContextId, orientationDiagnostics);
         EmitAuxiliaryVertexPointForVertexlessAnalyticBody(writer, body, model);
         if (outerClosedShellId is null)
         {
@@ -207,7 +207,7 @@ public static class Step242Exporter
                 var reverseVoid = reportedVolume is { } signedVolume ? signedVolume < 0d
                     : shellRepresentation.InnerFacesPointIntoVoid
                       || BrepBoundaryVolume.TryVolume(body, innerShell.FaceIds, out var volume, out var error, out _) && volume < -100d * error;
-                var innerClosedShellId = BuildClosedShell(writer, body, model, innerShellId, vertexPoints, cartesianPointIds, vertexPointIds, edgeCurveIds, orientedEdgeIds, lineIds, circleIds, bsplineIds, ellipseIds, hyperbolaIds, surfaceIds, advancedFaceIds, pcurveContextId, orientationDiagnostics, reverseVoid);
+                var innerClosedShellId = BuildShell(writer, body, model, innerShellId, vertexPoints, cartesianPointIds, vertexPointIds, edgeCurveIds, orientedEdgeIds, lineIds, circleIds, bsplineIds, ellipseIds, hyperbolaIds, surfaceIds, advancedFaceIds, pcurveContextId, orientationDiagnostics, reverseVoid);
                 if (innerClosedShellId is null)
                 {
                     return Failure($"Shell {innerShellId.Value} could not be exported.", $"Shell:{innerShellId.Value}");
@@ -230,40 +230,16 @@ public static class Step242Exporter
                 Step242TextWriter.List(orientedVoidShellIds.ToArray()));
         }
 
-        var appContextId = writer.AddEntity("APPLICATION_CONTEXT", Step242TextWriter.String("mechanical design"));
-        var productContextId = writer.AddEntity("PRODUCT_CONTEXT", Step242TextWriter.String(""), Step242TextWriter.Ref(appContextId), Step242TextWriter.String("mechanical"));
-        var productId = writer.AddEntity("PRODUCT", Step242TextWriter.String(options.ProductId), Step242TextWriter.String(options.ProductName), Step242TextWriter.String(options.ProductDescription), Step242TextWriter.List(productContextId));
-        var formationId = writer.AddEntity("PRODUCT_DEFINITION_FORMATION", Step242TextWriter.String(""), Step242TextWriter.String(""), Step242TextWriter.Ref(productId));
-        var definitionContextId = writer.AddEntity("PRODUCT_DEFINITION_CONTEXT", Step242TextWriter.String("design"), Step242TextWriter.Ref(appContextId), Step242TextWriter.String("design"));
-        var definitionId = writer.AddEntity("PRODUCT_DEFINITION", Step242TextWriter.String(""), Step242TextWriter.String(""), Step242TextWriter.Ref(formationId), Step242TextWriter.Ref(definitionContextId));
-        var shapeId = writer.AddEntity("PRODUCT_DEFINITION_SHAPE", Step242TextWriter.String(""), Step242TextWriter.String(""), Step242TextWriter.Ref(definitionId));
-        var lengthUnitId = writer.AddRawEntity("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
-        var planeAngleUnitId = writer.AddRawEntity("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))");
-        var solidAngleUnitId = writer.AddRawEntity("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())");
-        var contextRecords = new List<string>
-        {
-            "GEOMETRIC_REPRESENTATION_CONTEXT(3)",
-            $"GLOBAL_UNIT_ASSIGNED_CONTEXT(({lengthUnitId},{planeAngleUnitId},{solidAngleUnitId}))",
-            "REPRESENTATION_CONTEXT('3','3D')"
-        };
         // A body with tolerant edges must not claim more precision than its worst measured gap.
         var tolerantFloor = body.Bindings.PcurveBindings
             .Where(b => b.Qualification?.RecoveryMethod.StartsWith(BrepPcurveRecovery.SourceTolerantMethod, StringComparison.Ordinal) == true)
             .Select(b => b.Qualification!.QualificationToleranceMillimetres).DefaultIfEmpty(0d).Max();
         if (preserveBoundary is not null) tolerantFloor = double.Max(tolerantFloor, preserveBoundary.ExportFloor);
         var declaredAccuracy = tolerantFloor > 0d ? double.Max(options.DistanceAccuracyMillimetres ?? 0d, tolerantFloor) : options.DistanceAccuracyMillimetres;
-        if (declaredAccuracy is { } accuracy)
-        {
-            if (!double.IsFinite(accuracy) || accuracy <= 0)
-                return Failure("DistanceAccuracyMillimetres must be positive and finite.", "Exporter.DistanceAccuracy");
-            var uncertainty = writer.AddEntity("UNCERTAINTY_MEASURE_WITH_UNIT",
-                "LENGTH_MEASURE(" + accuracy.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ")",
-                lengthUnitId, "'distance_accuracy_value'", "'Declared accuracy of retained source geometry'");
-            contextRecords.Add($"GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT(({uncertainty}))");
-        }
-        var repContextId = writer.AddComplexEntity([.. contextRecords]);
-        var shapeRepresentationId = writer.AddEntity("SHAPE_REPRESENTATION", Step242TextWriter.String(options.ProductName), Step242TextWriter.List(brepId), Step242TextWriter.Ref(repContextId));
-        writer.AddEntity("SHAPE_DEFINITION_REPRESENTATION", Step242TextWriter.Ref(shapeId), Step242TextWriter.Ref(shapeRepresentationId));
+        if (declaredAccuracy is { } accuracy && (!double.IsFinite(accuracy) || accuracy <= 0))
+            return Failure("DistanceAccuracyMillimetres must be positive and finite.", "Exporter.DistanceAccuracy");
+        var (shapeId,shapeRepresentationId,repContextId,lengthUnitId) =
+            WriteProduct(writer,options,brepId,"SHAPE_REPRESENTATION",declaredAccuracy);
         IReadOnlyList<KernelDiagnostic> importedPmiDiagnostics = [];
         IReadOnlyDictionary<string, string>? importedDatumEntities = null;
         if (options.ImportedPmi is { } importedPmi)
@@ -290,6 +266,68 @@ public static class Step242Exporter
             normalizationDiagnostics.Concat(orientationDiagnostics).Concat(importedPmiDiagnostics).Concat(repairDiagnostics).Concat(trimDiagnostics).Concat(preflight is null ? [] : ToKernelDiagnostics(preflight, errorsAsWarnings: true)).ToArray());
     }
 
+    // The caller constructs each sheet from a single full-domain clamped spline.
+    // Never route closed-solid failures here or capture a sheet as a solid.
+    internal static KernelResult<string> ExportSheets(string productName,
+        IReadOnlyList<(BrepBody Body, bool SameSense)> sheets)
+    {
+        if (sheets.Count == 0) return Failure("Expected at least one sheet.", "Step242.Sheets");
+        var writer = new Step242TextWriter();
+        var diagnostics = new List<KernelDiagnostic>();
+        var shells = new List<string>();
+        var context = writer.AddEntity("REPRESENTATION_CONTEXT", "'2D'", "'parameter space'");
+        foreach (var (body,sameSense) in sheets)
+        {
+            var bindings = BrepBindingValidator.Validate(body);
+            if (!bindings.IsSuccess) return KernelResult<string>.Failure(bindings.Diagnostics);
+            if (!BrepPcurveValidator.Validate(body,1e-6).IsValid)
+                return Failure("Sheet boundary does not match its spline support.", "Step242.Sheets");
+            var model = body.Topology;
+            var shell = BuildShell(writer,body,model,model.Bodies.Single().ShellIds.Single(),
+                new VertexPointCache(),new(),new(),new(),new(),new(),new(),new(),new(),new(),new(),new(),
+                context,diagnostics,reverseShell: !sameSense,open: true);
+            if (shell is null) return Failure("Cannot write the bounded sheet.", "Step242.Sheets");
+            shells.Add(shell);
+        }
+        var surfaceModel = writer.AddEntity("SHELL_BASED_SURFACE_MODEL", Step242TextWriter.String(productName),
+            Step242TextWriter.List(shells.ToArray()));
+        var options = new Step242ExportOptions { ProductName = productName, ProductId = productName };
+        WriteProduct(writer,options,surfaceModel,"MANIFOLD_SURFACE_SHAPE_REPRESENTATION",null);
+        return KernelResult<string>.Success(writer.Build(options.HeaderMetadata),diagnostics);
+    }
+
+    private static (string Shape, string Representation, string Context, string LengthUnit) WriteProduct(
+        Step242TextWriter writer, Step242ExportOptions options, string itemId, string representation, double? declaredAccuracy)
+    {
+        var appContextId = writer.AddEntity("APPLICATION_CONTEXT", Step242TextWriter.String("mechanical design"));
+        var productContextId = writer.AddEntity("PRODUCT_CONTEXT", Step242TextWriter.String(""), Step242TextWriter.Ref(appContextId), Step242TextWriter.String("mechanical"));
+        var productId = writer.AddEntity("PRODUCT", Step242TextWriter.String(options.ProductId), Step242TextWriter.String(options.ProductName), Step242TextWriter.String(options.ProductDescription), Step242TextWriter.List(productContextId));
+        var formationId = writer.AddEntity("PRODUCT_DEFINITION_FORMATION", Step242TextWriter.String(""), Step242TextWriter.String(""), Step242TextWriter.Ref(productId));
+        var definitionContextId = writer.AddEntity("PRODUCT_DEFINITION_CONTEXT", Step242TextWriter.String("design"), Step242TextWriter.Ref(appContextId), Step242TextWriter.String("design"));
+        var definitionId = writer.AddEntity("PRODUCT_DEFINITION", Step242TextWriter.String(""), Step242TextWriter.String(""), Step242TextWriter.Ref(formationId), Step242TextWriter.Ref(definitionContextId));
+        var shapeId = writer.AddEntity("PRODUCT_DEFINITION_SHAPE", Step242TextWriter.String(""), Step242TextWriter.String(""), Step242TextWriter.Ref(definitionId));
+        var lengthUnitId = writer.AddRawEntity("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))");
+        var planeAngleUnitId = writer.AddRawEntity("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))");
+        var solidAngleUnitId = writer.AddRawEntity("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())");
+        var contextRecords = new List<string>
+        {
+            "GEOMETRIC_REPRESENTATION_CONTEXT(3)",
+            $"GLOBAL_UNIT_ASSIGNED_CONTEXT(({lengthUnitId},{planeAngleUnitId},{solidAngleUnitId}))",
+            "REPRESENTATION_CONTEXT('3','3D')"
+        };
+        if (declaredAccuracy is { } accuracy)
+        {
+            var uncertainty = writer.AddEntity("UNCERTAINTY_MEASURE_WITH_UNIT",
+                "LENGTH_MEASURE(" + accuracy.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + ")",
+                lengthUnitId, "'distance_accuracy_value'", "'Declared accuracy of retained source geometry'");
+            contextRecords.Add($"GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT(({uncertainty}))");
+        }
+        var repContextId = writer.AddComplexEntity([.. contextRecords]);
+        var shapeRepresentationId = writer.AddEntity(representation, Step242TextWriter.String(options.ProductName), Step242TextWriter.List(itemId), Step242TextWriter.Ref(repContextId));
+        writer.AddEntity("SHAPE_DEFINITION_REPRESENTATION", Step242TextWriter.Ref(shapeId), Step242TextWriter.Ref(shapeRepresentationId));
+        return (shapeId,shapeRepresentationId,repContextId,lengthUnitId);
+    }
+
     private static void EmitAuxiliaryVertexPointForVertexlessAnalyticBody(Step242TextWriter writer, BrepBody body, TopologyModel model)
     {
         if (model.Vertices.Any()) return;
@@ -310,7 +348,7 @@ public static class Step242Exporter
         }
     }
 
-    private static string? BuildClosedShell(
+    private static string? BuildShell(
         Step242TextWriter writer,
         BrepBody body,
         TopologyModel model,
@@ -329,7 +367,7 @@ public static class Step242Exporter
         Dictionary<FaceId, string> advancedFaceIds,
         string? pcurveContextId,
         List<KernelDiagnostic> orientationDiagnostics,
-        bool reverseShell = false)
+        bool reverseShell = false, bool open = false)
     {
         if (!model.TryGetShell(shellId, out var shell) || shell is null)
         {
@@ -457,7 +495,7 @@ public static class Step242Exporter
             faceIds.Add(advancedFaceId);
         }
 
-        return writer.AddEntity("CLOSED_SHELL", "$", Step242TextWriter.List(faceIds.ToArray()));
+        return writer.AddEntity(open ? "OPEN_SHELL" : "CLOSED_SHELL", open ? "''" : "$", Step242TextWriter.List(faceIds.ToArray()));
     }
 
     internal static IReadOnlyList<StepLoopUse> ResolveConnectedLoopUses(BrepBody body, TopologyModel model, Loop loop)

@@ -17,7 +17,7 @@ contract before transfer to engineering geometry.
 | --- | --- | --- |
 | S0 | Structural exactness, bounded approximation, independent position and normal checks | Flat impostor from sin(16πu) over [-1,1], polynomial saddle, exhausted refinement |
 | S1 | Two-variable typed laws, reusable Concept surfaces, domain queries and Panel consumption | Crown driven by Record and Function, twisted strip, rejected units and invalid domains |
-| S2 | Adaptive cubic/quintic fitting, sheet STEP product contract and independent reimport | Blade with specified airfoil, chord, twist and stacking. Compare sections, normals and thickness against the laws |
+| S2 | Adaptive cubic fitting, sheet STEP product contract and independent reimport | Blade with specified airfoil, chord, twist and stacking. Compare sections, normals and thickness against the laws |
 | S3 | Zebra, combs, curvature, deviation and join evidence in a consistent review sheet | Blade and deliberately damaged patches, locate the worst witness |
 | S4 | CIR targets and constrained two-support G2 transitions | Blade root and isolated hood-to-flank strip. Compare second jets geometrically along both boundaries |
 | S5 | Projected outlines, pcurves, trimming, persistent attachments and gaps | Door, glazing and wheel arch after width and rake changes |
@@ -42,4 +42,49 @@ A low sampled residual alone never proves exactness. Separate algebraic
 representation, interpolation bounds, sampled errors, singularities, and visual
 review. Inspect seams and knots on each side. Report units, budgets, parameter
 location and failure reason. A successful open sheet does not establish a
-watertight body or Class A sign-off. Keep standalone sheet export in S2.
+watertight body or Class A sign-off. Consider quintics when a second-derivative
+contract needs them.
+
+## Adaptive cubic construction
+
+Use the source position, two tangents and mixed derivative at each knot crossing.
+Each interval contributes two Bezier handles. At an interior knot the shared
+value is implicit in the adjacent handles, so a clamped cubic with double interior
+knots represents the C1 interpolant in a single tensor net.
+
+For each candidate strip, normalize the varying interval to unit length.
+Bound the fourth derivative in that direction and its derivative across the
+strip by truncated absolute Taylor arithmetic. Divide the derivative bounds
+by 384 to bound the scalar Hermite value and transverse derivative errors,
+combining coordinates in Euclidean norm. For strip errors Eu, Ev and transverse
+errors Tu, Tv, the cell bound is `Eu + Ev + min(hv Tu, hu Tv)/4`. Here hu and
+hv are the normalized knot widths. This follows by applying the two commuting
+interpolants in either order. The absolute tangent weights sum to at most 1/4
+on a unit span. Split the larger directional contributor at the worst crossing.
+Fail on exhausted budget. Use separate interior samples for normals.
+
+Run the [blade check](../../public/firmament/equation-surfaces.md#check-a-twisted-blade)
+on the exported sheet. Inspect the same law at 0.005 and 0.0005 mm. The optional
+FreeCAD checker includes knot lines and edges as well as independent samples.
+Keep the equation, fitted representation and file readback as distinct evidence.
+
+### Twisted blade readback
+
+The synthetic benchmark uses a 120 mm span, quarter-chord stacking, 35° twist
+and an 80 to 45 mm chord taper. It tests geometric fidelity only. FreeCAD 1.0.2
+read each STEP as one valid open shell with four spline edges. The independent
+checker evaluated 135 sections including every knot row. Values below are
+maxima over the samples except for the compiler's interpolation bound.
+
+| Budget (µm) | Net | Bound (µm) | Position (µm) | Section thickness (µm) | Normal (°) |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 | 34 × 18 | 2.6862 | 0.6375 | 0.5914 | 0.02650 |
+| 2.2 | 50 × 18 | 2.1146 | 0.4790 | 0.2756 | 0.02650 |
+| 0.5 | 66 × 18 | 0.4401 | 0.0405 | 0.0382 | 0.00346 |
+
+To reproduce, change only `maxDeviation` in a copy and pass the same budget in
+millimetres to the checker. The middle run halves the U intervals in the two
+outer quarters. That improves the trailing edge but leaves the peak normal
+error near the nose unchanged. A position budget alone cannot control highlight
+quality. As a negative control, omit `orientation: Back`. The pointwise errors
+stay small while the oriented normal check fails by 180°.

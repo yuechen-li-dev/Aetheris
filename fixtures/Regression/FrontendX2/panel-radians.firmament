@@ -1,5 +1,4 @@
-// Compatibility surface witness. Panel admission succeeds; the existing
-// panel-only STEP materialization capability remains a separate limitation.
+// Compatibility witness. The ruled cylinder binds, but is outside the standalone spline sheet exporter.
 Model RadianSurface {
     units: mm
     Panel patch {

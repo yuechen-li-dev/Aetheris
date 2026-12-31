@@ -77,15 +77,46 @@ public sealed class SurfacingM1Tests
         var result = ParametricSurfaceMaterializer.Materialize(surface,17,17,.1);
         Assert.Equal(SurfaceMaterializationKind.ApproximatedNonRationalBSpline,result.Kind);
         var cert = result.Certificate;
-        Assert.Equal((129,17),(cert.ControlCountU,cert.ControlCountV));
+        Assert.Equal((130,4),(cert.ControlCountU,cert.ControlCountV));
         Assert.Equal(1,result.Surface.Evaluate(.515625,.5).Z,10);
         Assert.InRange(cert.InterpolationErrorBound!.Value,cert.MaximumSampledPositionResidual,.1);
-        Assert.InRange(cert.MaximumNormalDeviationDegrees!.Value,.1,90);
+        Assert.InRange(cert.MaximumNormalDeviationDegrees!.Value,.1,5);
         Assert.Throws<InvalidOperationException>(() => ParametricSurfaceMaterializer.Materialize(surface,17,17,.001));
         for (int i=0; i<=1024; i++)
         {
             var u = i/1024d;
             Assert.InRange(double.Abs(result.Surface.Evaluate(u,.3).Z - surface.Evaluate(2*u-1,-.4).Point.Z),0,cert.InterpolationErrorBound.Value);
+        }
+    }
+
+    [Fact]
+    public void CubicFitRefinesLocallyAndPreservesMixedTangentsAtUnevenKnots()
+    {
+        var u = SurfaceExpression.U;
+        var v = SurfaceExpression.V;
+        var length = SurfaceExpression.Length(20);
+        var height = SurfaceExpression.Multiply(SurfaceExpression.Power(u,8),SurfaceExpression.Power(v,4));
+        var surface = new ParametricSurfaceIr("steep",SurfaceConstructionKind.ParametricSurface,new(new(0,1),new(0,1)),
+            new(SurfaceExpression.Multiply(length,u), SurfaceExpression.Multiply(length,v),
+                SurfaceExpression.Multiply(length,height)),"test");
+        var fit = ParametricSurfaceMaterializer.Materialize(surface,tolerance: .01);
+        var knots = fit.Surface.KnotValuesU;
+        Assert.True(knots[1]-knots[0] > knots[^1]-knots[^2]);
+        foreach (var knot in knots.Skip(1).SkipLast(1))
+        {
+            const double h = 1e-6;
+            var expected = 160*double.Pow(knot,7)*double.Pow(.75,4);
+            var z = fit.Surface.Evaluate(knot,.75).Z;
+            foreach (var d in new[] {-h,h})
+                Assert.InRange(double.Abs((fit.Surface.Evaluate(knot+d,.75).Z-z)/d-expected),0,.001);
+        }
+        for (int i=0; i<=89; i++)
+        for (int j=0; j<=47; j++)
+        {
+            var x = i/89d;
+            var y = j/47d;
+            var delta = (fit.Surface.Evaluate(x,y)-surface.Evaluate(x,y).Point).Length;
+            Assert.InRange(delta,0,fit.Certificate.InterpolationErrorBound!.Value);
         }
     }
 

@@ -20,7 +20,7 @@ public sealed class FirmamentFrontendX2Tests
         Assert.Equal(10 * Math.Cos(0.75), end.X, 10); Assert.Equal(10 * Math.Sin(0.75), end.Y, 10); Assert.Equal(5, end.Z, 10);
         var build = FirmamentBuildAndExport.CompileSource(source);
         Assert.False(build.IsSuccess);
-        Assert.Contains(build.Diagnostics, d => d.Message.Contains("firmament-panel-only-step-materialization-unsupported"));
+        Assert.Contains(build.Diagnostics, d => d.Message.Contains("firmament-sheet-support"));
     }
 
     [Fact]

@@ -957,11 +957,24 @@ public static partial class FirmamentBuildAndExport
         {
             if (v2Parse.Document.Solids.Count == 0 && v2Parse.Document.Panels is { Count: > 0 })
             {
-                return KernelResult<FirmamentStepExportResult>.Failure([new Kernel.Core.Diagnostics.KernelDiagnostic(
-                    Kernel.Core.Diagnostics.KernelDiagnosticCode.NotImplemented,
-                    Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error,
-                    "firmament-panel-only-step-materialization-unsupported: the document contains authored Panels but no solid body. Panel geometry remains available to public pre-realization predicates; the ordinary STEP build route does not yet define a shell/product export contract.",
-                    "FirmamentV2.Panel")]);
+                var sheets = new List<(BrepBody Body, bool SameSense)>();
+                foreach (var panel in v2Parse.Document.Panels)
+                {
+                    if (panel.SurfaceConstruction.Support.BSplineSurfaceWithKnots is not { IsRational: false } spline
+                        || panel.ApproximationStatus is { SingularSamples: > 0 }
+                        || panel.SurfaceConstruction.MaterializationKind == Surfacing.SurfaceMaterializationKind.ApproximatedNonRationalBSpline
+                            && panel.ApproximationStatus?.InterpolationErrorBound is null)
+                        return KernelResult<FirmamentStepExportResult>.Failure([new KernelDiagnostic(
+                            KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
+                            $"firmament-sheet-support: Panel '{panel.StableId}' requires a regular rectangular polynomial spline with exact or bounded approximation evidence.",
+                            "FirmamentV2.Panel")]);
+                    sheets.Add((Surfacing.SurfacePatchBrepMaterializer.MaterializeSheet(spline),panel.Orientation.SameSense));
+                }
+                var stepSheet = Step242Exporter.ExportSheets(v2Parse.Document.ModelName,sheets);
+                if (!stepSheet.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(stepSheet.Diagnostics);
+                return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(
+                    stepSheet.Value,v2Parse.Document.ModelName,0,"Sheet","Panel","StandalonePanels",
+                    "All standalone panels as open sheets"),stepSheet.Diagnostics);
             }
 
             var dfm = FirmamentV2DfmEnforcement.Validate(v2Parse.Document);

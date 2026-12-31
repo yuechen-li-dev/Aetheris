@@ -54,8 +54,34 @@ aetheris inspect fixtures/Canonical/EquationSurfaces/twist.firmament --json
 ```
 
 Read `equationSurfaces` for the parameter names, domain, equation, representation
-and certificate. `inspect` binds the sheet. Ordinary solid validation and STEP
-build reject a Panel-only document. Thickness on a Panel is metadata.
+and certificate. To write sheets, put the Panels in a model with no solids.
+Each bounded polynomial spline Panel produces one open shell in an AP242
+shell-based surface model. This preserves face orientation and writes the four
+spline edges with their parameter curves. Multiple Panels remain separate.
+Thickness is metadata. To make a solid, supply a separate solid construction.
+The solid-only STEP importer cannot reopen free sheets. Analytic ruled cylinders
+and rational or trimmed patches are outside this export path.
+
+## Check a twisted blade
+
+The [blade example](../../../fixtures/Canonical/EquationSurfaces/blade.firmament)
+is a synthetic test of taper, camber, thickness, twist and stacking. The signed
+section coordinate `r` sweeps the two sides through a smooth nose at `r = 0`.
+The chord fraction is `r * r`. A small gap separates the two trailing edges.
+`t` runs from root to tip. The face uses `Back` so its leading-edge normal points
+out of the section. The inspection script needs Python with FreeCAD and Part.
+
+```sh
+aetheris inspect fixtures/Canonical/EquationSurfaces/blade.firmament --json
+aetheris build fixtures/Canonical/EquationSurfaces/blade.firmament --output artifacts/local/blade.step
+python scripts/check-equation-blade.py artifacts/local/blade.step
+```
+
+The checker reads the STEP and compares it with an independent implementation
+of the reference design. It measures paired section thickness at equal chord
+fractions, the chord and angle from nose to mean trailing edge, the quarter-chord
+stacking point and the oriented normal. Changing the design requires updating
+that reference. Change `--budget-mm` when testing a different fit tolerance.
 
 ## Fields and limits
 
@@ -73,9 +99,11 @@ build reject a Panel-only document. Thickness on a Panel is metadata.
   net from corner positions and derivatives. Unsupported exact laws are refused.
 - `Approximate` requires a positive `maxDeviation` length. A polynomial with an
   exact lowering can still use it. Otherwise the compiler bounds the position
-  error of bilinear interpolation using directional second derivatives. It refines
-  each direction up to 129 controls and refuses if the bound exceeds the budget
-  or the denominator cannot be separated from zero. Try a smaller domain.
+  error of bicubic Hermite interpolation using fourth derivatives and their
+  transverse derivatives. It splits individual knot spans up to 64 per direction
+  and refuses if the bound exceeds the budget or a denominator can approach
+  zero. Try a smaller domain. Interior double knots preserve first derivatives.
+  Curvature can jump across them.
 - `interpolationErrorBound` covers interpolation in the mathematical model,
   excluding floating-point roundoff. `maximumSampledPositionResidual` is the
   largest observed position error in mm. Its witness uses normalized U and V.

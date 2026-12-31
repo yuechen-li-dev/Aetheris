@@ -209,9 +209,9 @@ aetheris surface-review fixtures/Canonical/EquationSurfaces/wheel-arch.firmament
 aetheris build fixtures/Canonical/EquationSurfaces/wheel-arch.firmament --output arch.step
 ```
 
-- Use one exact circle or axis-aligned ellipse on `XY`, `XZ` or `YZ`.
-  Its interior is removed. The outline must cross one panel side twice and
-  stay clear of the other three. Move it away from tangencies or corners.
+- An exact circle or axis-aligned ellipse on `XY`, `XZ` or `YZ` removes
+  its interior. Keep it inside the sheet for a hole, or cross one side
+  twice for an opening. Move it away from tangencies or corners.
   A circular `trimOffset` changes the radius in the sketch plane and defaults
   to zero. It does not measure clearance along the curved skin.
 - The surface must project to the sketch plane with increasing affine U and V.
@@ -228,6 +228,64 @@ aetheris build fixtures/Canonical/EquationSurfaces/wheel-arch.firmament --output
 - Read `trim` in the review JSON for sampled projection and lift errors.
   The support review alone cannot say how closely a fitted net reproduces
   the original measurements. Check those independently.
+
+## Project a closed outline across panels
+
+Use the same named sketch for the [door](../../../fixtures/Canonical/EquationSurfaces/coupe-door.firmament)
+and the [opening](../../../fixtures/Canonical/EquationSurfaces/coupe-frame.firmament).
+The door keeps the inside across two supports. The opening keeps the outside
+on a single support, so the cut becomes an inner wire. The
+[side glass](../../../fixtures/Canonical/EquationSurfaces/coupe-glazing.firmament)
+uses the same method on the cabin.
+
+```firmament
+Model Insert {
+    units: mm
+    Concept Struct Body {
+        Outline2 Perimeter {
+            on: XY
+            vertices: [[10mm,10mm], [90mm,20mm], [85mm,55mm], [15mm,50mm]]
+        }
+        Surface Left {
+            parameters: [u,v]
+            domainU: [0,1]
+            domainV: [0,1]
+            from: Point3(50mm*u, 60mm*v, 10mm*u*v)
+        }
+        Surface Right {
+            parameters: [u,v]
+            domainU: [0,1]
+            domainV: [0,1]
+            from: Point3(50mm+50mm*u, 60mm*v, 10mm*v+10mm*u*v)
+        }
+    }
+    Panel A { surface: Body.Left; projectTrim: Body.Perimeter; retain: Inside; stitch: Pair }
+    Panel B { surface: Body.Right; projectTrim: Body.Perimeter; retain: Inside; stitch: Pair }
+}
+```
+
+`Outline2` connects 3–4096 length pairs with straight segments and closes
+automatically. Use either winding. Omit the repeated final point. For a
+smooth design law, supply a closed `Curve2` with `representation: Approximate`
+and an explicit `maxDeviation`. The panel follows its bounded polyline.
+That sketch error is separate from the reported edge-to-surface error.
+
+`retain` selects `Inside` or `Outside` (default) for a polyline. Each support
+must meet the outline and leave one connected region. Concave contours work.
+Use one simple outline per panel. Separate self-intersections, remove short or
+backtracking edges and shift seams away from vertices, tangencies and corners.
+The projection must be an increasing affine graph as for the wheel opening.
+
+Give adjacent panels the same `stitch` name to export one open shell. Match
+orientation, sketch, retained side and the entire common edge. The shared edge
+has a different parameter-space trace on each face. The compiler checks
+position along that edge. Check tangent and curvature continuity separately.
+Omit `stitch` to keep sheets independent.
+
+```sh
+aetheris build fixtures/Canonical/EquationSurfaces/coupe-glazing.firmament --output glazing.step
+aetheris surface-review fixtures/Canonical/EquationSurfaces/coupe-glazing.firmament --panel ForwardGlazing --svg glass.svg --json
+```
 
 ## Fields and limits
 

@@ -27,9 +27,10 @@ internal static partial class ConceptPointAuthoring
         }
         math = new MathCatalog(Error, scalars); source = math.Parse(source);
         if (diagnostics.Any(d => d.StartsWith(Prefix, StringComparison.Ordinal))) return null;
-        if (source.Contains("Surface", StringComparison.Ordinal))
+        var outlines=new List<FirmamentEquationCurve>();
+        if (source.Contains("Surface", StringComparison.Ordinal) || source.Contains("Outline2", StringComparison.Ordinal))
         {
-            source = ExpandSurfaces(source, math, scalars, Error);
+            source = ExpandSurfaces(source, math, scalars, Error, outlines);
             math.SourceContext = source;
             if (diagnostics.Any(d => d.StartsWith(Prefix, StringComparison.Ordinal))) return null;
         }
@@ -333,7 +334,7 @@ internal static partial class ConceptPointAuthoring
             else if (collections.Any(c => name.StartsWith(c.Name + ".", StringComparison.Ordinal)))
                 Error("point-member-unresolved", $"Unknown point/member '{name}'; Point2 has X/Y and Point3 has X/Y/Z.", e.Span);
         }
-        return diagnostics.Any(d => d.StartsWith(Prefix, StringComparison.Ordinal)) ? null : new(Apply(source, replacements), collections, math, curves.Curves.Select(c => c.Value).ToArray());
+        return diagnostics.Any(d => d.StartsWith(Prefix, StringComparison.Ordinal)) ? null : new(Apply(source, replacements), collections, math, curves.Curves.Select(c => c.Value).Concat(outlines).ToArray());
 
         Dictionary<string, FieldSyntax> Fields(DeclarationSyntax d, bool vocabulary = true)
         {

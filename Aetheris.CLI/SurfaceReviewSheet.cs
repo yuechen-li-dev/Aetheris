@@ -51,8 +51,9 @@ internal static class SurfaceReviewSheet
             Image(50,world);
             Image(510,uv);
             Image(970,curvature);
-            var trace=Enumerable.Range(0,801).Select(i=>trim.At(i/800d)).ToArray();
-            var path=string.Join(" L",trace.Select(p=>F(510+420*p.U)+","+F(530-330*p.V)));
+            var traces=trim.Traces(800).ToArray();
+            var trace=traces.SelectMany(x=>x).ToArray();
+            var path=string.Join(" M",traces.Select(line=>string.Join(" L",line.Select(p=>F(510+420*p.U)+","+F(530-330*p.V)))));
             svg.AppendLine($"""<path d="M{path}" fill="none" stroke="#d8631e" stroke-width="2.4"/>""");
             Text(50,562,"Zebra reflections    /    Orange marks the projected boundary in parameter space");
             Text(970,562,$"Retained UV   ·   |kV|   ·   0 to {Metric(limit)} /mm");
@@ -61,11 +62,14 @@ internal static class SurfaceReviewSheet
                 { "XY"=>p.Z, "XZ"=>p.Y, _=>p.X }).ToArray();
             double low=depth.Min(),high=depth.Max();
             Text(50,674,$"From {F(low)} to {F(high)} mm   /   increasing edge parameter");
-            var profile=string.Join(" L",depth.Select((z,i)=>F(52+685*i/800d)+","+F(840-125*(z-low)/Math.Max(1e-9,high-low))));
+            // A clip can leave several separate portions of the outline.
+            // Start a new stroke instead of implying a depth jump across a gap.
+            var profile=string.Concat(depth.Select((z,i)=>(i==0 ? "" : i%traces[0].Count==0 ? " M" : " L")+
+                F(52+685d*i/(trace.Length-1))+","+F(840-125*(z-low)/Math.Max(1e-9,high-low))));
             svg.AppendLine($"""<path d="M{profile}" fill="none" stroke="#00877c" stroke-width="3"/>""");
             Heading(820,639,"05    Boundary checks");
             Text(820,676,evidence.Outline,18,"#09695f",600);
-            Text(820,720,$"{evidence.SplitSide} split   /   {panel.BoundaryEdges.Count} edges   /   {evidence.Spans} trim spans");
+            Text(820,720,$"{evidence.RetainedSide} · {trim.LoopCount} wires   /   {panel.BoundaryEdges.Count} edges   /   {evidence.Spans} spans");
             Text(820,767,$"Peak projection error    {Metric(evidence.MaximumProjectionErrorMm)} mm");
             Text(820,813,$"Peak curve-to-surface gap    {Metric(evidence.MaximumLiftErrorMm)} mm");
             Text(50,921,"Trim errors are sampled on the realized spline. Check the fit to the design source separately.");

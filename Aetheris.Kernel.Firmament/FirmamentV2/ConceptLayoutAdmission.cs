@@ -12,7 +12,7 @@ public static class ConceptLayoutAdmission
     // everything the fixtures write.
     private static readonly string[] Known =
     [
-        "Point2", "Point3", "Points", "Line2", "Line3", "Arc2", "Circle3", "Curve2", "Curve3", "Surface", "CurveSet3", "Axis", "Axis2", "Plane", "DatumFrame", "Datum", "Path", "Path3", "Span",
+        "Point2", "Point3", "Points", "Line2", "Line3", "Arc2", "Circle3", "Curve2", "Curve3", "Outline2", "Surface", "CurveSet3", "Axis", "Axis2", "Plane", "DatumFrame", "Datum", "Path", "Path3", "Span",
         "Box", "Sphere", "Cylinder", "Cone", "Frustum", "Torus", "Ellipsoid", "EllipticCylinder", "Paraboloid", "Hyperboloid", "Coil", "Extrude", "Revolve",
         "Pattern", "Profile", "ProfileDelta", "CornerProfile", "EdgeProfile", "FigureFit", "Static", "Require", "Concept", "Record", "Derive",
         // The commonest closed shapes, so that a misspelling of one can be answered.

@@ -968,7 +968,14 @@ public static partial class FirmamentBuildAndExport
                             KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
                             $"firmament-sheet-support: Panel '{panel.StableId}' requires a regular rectangular polynomial spline with exact or bounded approximation evidence.",
                             "FirmamentV2.Panel")]);
-                    sheets.Add((Surfacing.SurfacePatchBrepMaterializer.MaterializeSheet(panel),panel.Orientation.SameSense));
+                    if (panel.Stitch==null)
+                        sheets.Add((Surfacing.SurfacePatchBrepMaterializer.MaterializeSheet(panel),panel.Orientation.SameSense));
+                    else
+                    {
+                        var group=v2Parse.Document.Panels.Where(p=>p.Stitch==panel.Stitch).ToArray();
+                        if (ReferenceEquals(group[0],panel))
+                            sheets.Add((Surfacing.SurfacePatchBrepMaterializer.Stitch(group),panel.Orientation.SameSense));
+                    }
                 }
                 var stepSheet = Step242Exporter.ExportSheets(v2Parse.Document.ModelName,sheets);
                 if (!stepSheet.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(stepSheet.Diagnostics);

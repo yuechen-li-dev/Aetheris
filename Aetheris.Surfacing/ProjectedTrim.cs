@@ -9,34 +9,62 @@ namespace Aetheris.Surfacing;
 public sealed record ProjectedOutline(string StableId,string Plane,double X,double Y,double RadiusX,double RadiusY);
 public sealed record TrimEvidence(string Outline,string Plane,string SplitSide,int Spans,
     double CenterU,double CenterV,double RadiusU,double RadiusV,
-    double StartFraction,double EndFraction,double MaximumProjectionErrorMm,double MaximumLiftErrorMm);
+    double StartFraction,double EndFraction,double MaximumProjectionErrorMm,double MaximumLiftErrorMm)
+{
+    public string OutlineKind { get; init; } = "Conic";
+    public string RetainedSide { get; init; } = "Outside";
+    public int WireCount { get; init; } = 1;
+}
 internal sealed record SheetSegment(string Name,BSpline3Curve Curve,PcurveGeometry Trace);
 
-/// <summary>Subtract one projected ellipse breaking through a single side of a graph.
-/// The counterclockwise outer wire takes the clockwise portion of the cut.</summary>
-public sealed class ProjectedTrim
+/// <summary>Directed outer and optional inner wires on a graph, with paired spatial and UV edges.</summary>
+public sealed partial class ProjectedTrim
 {
     public TrimEvidence Evidence { get; }
     internal IReadOnlyList<SheetSegment> Segments { get; }
     private ProjectedTrim(TrimEvidence evidence,IReadOnlyList<SheetSegment> segments)
         => (Evidence,Segments)=(evidence,segments);
 
+    internal int OuterCount { get; private init; }
+    internal IEnumerable<IReadOnlyList<SheetSegment>> Loops
+    {
+        get
+        {
+            yield return OuterCount == 0 ? Segments : Segments.Take(OuterCount).ToArray();
+            if (OuterCount > 0) yield return Segments.Skip(OuterCount).ToArray();
+        }
+    }
+    public int LoopCount => OuterCount == 0 ? 1 : 2;
+    internal Func<double,double,bool>? Mask { get; private init; }
     public bool Contains(double u,double v)
     {
+        if (Mask != null) return u>=0 && u<=1 && v>=0 && v<=1 && Mask(u,v);
         var x=(u-Evidence.CenterU)/Evidence.RadiusU;
         var y=(v-Evidence.CenterV)/Evidence.RadiusV;
         return u>=0 && u<=1 && v>=0 && v<=1 && x*x+y*y>=1;
     }
 
-    public SurfaceParameterPoint At(double t) => Segments.Single(e=>e.Name=="Trim").Trace.Evaluate(t);
+    public IEnumerable<IReadOnlyList<SurfaceParameterPoint>> Traces(int samples)
+    {
+        var cuts = Segments.Where(e=>e.Name.StartsWith("Trim",StringComparison.Ordinal)).ToArray();
+        var n = Math.Max(4,samples/cuts.Length);
+        foreach(var cut in cuts)
+            yield return Enumerable.Range(0,n+1).Select(i=>cut.Trace.Evaluate(i/(double)n)).ToArray();
+    }
+
+    public SurfaceParameterPoint At(double t)
+    {
+        var cuts=Segments.Where(e=>e.Name.StartsWith("Trim",StringComparison.Ordinal)).ToArray();
+        var index=Math.Clamp((int)(t*cuts.Length),0,cuts.Length-1);
+        return cuts[index].Trace.Evaluate(t*cuts.Length-index);
+    }
 
     private const double FitTolerance = 5e-8;
     private readonly record struct Sample(Point3D UV,Vector3D Duv,Point3D P,Vector3D Dp);
 
-    internal static ProjectedTrim Create(BSplineSurfaceWithKnots spline,ProjectedOutline outline)
+    private static (double X,double Y,double W,double H) Graph(BSplineSurfaceWithKnots spline,string plane)
     {
-        var jets = new CubicSurfaceJets(spline);
-        (double X,double Y) Project(Point3D p) => HeightSurface.Project(outline.Plane,p);
+        (double X,double Y) Project(Point3D p) => HeightSurface.Project(plane,p);
         var (x0,y0) = Project(spline.ControlPoints[0][0]);
         var (x1,y1) = Project(spline.ControlPoints[^1][^1]);
         double w=x1-x0, h=y1-y0;
@@ -52,6 +80,13 @@ public sealed class ProjectedTrim
             if (Math.Abs(x-x0-w*us[i])>1e-9 || Math.Abs(y-y0-h*vs[j])>1e-9)
                 throw new ArgumentException(graph);
         }
+        return (x0,y0,w,h);
+    }
+
+    internal static ProjectedTrim Create(BSplineSurfaceWithKnots spline,ProjectedOutline outline)
+    {
+        var jets = new CubicSurfaceJets(spline);
+        var (x0,y0,w,h)=Graph(spline,outline.Plane);
         double cx=(outline.X-x0)/w, cy=(outline.Y-y0)/h, rx=outline.RadiusX/w, ry=outline.RadiusY/h;
         if (!(rx>0 && ry>0 && double.IsFinite(cx+cy+rx+ry)))
             throw new ArgumentException("Supply finite coordinates and positive radii.");
@@ -60,12 +95,15 @@ public sealed class ProjectedTrim
             [(cx,cy,rx,ry),(cy,1-cx,ry,rx),(1-cx,1-cy,rx,ry),(1-cy,cx,ry,rx)];
         var side = Array.FindIndex(frames,f=>Math.Abs(f.In)<f.B);
         const string crossing = "The outline must cross one panel side twice. Keep it clear of the other sides and avoid tangencies.";
+        var interior=side<0 && cx>rx && cy>ry && cx+rx<1 && cy+ry<1;
+        if (interior) side=0;
         if (side<0) throw new ArgumentException(crossing);
         var (center,inset,a,b) = frames[side];
         var margin = Math.Max(1e-9,1e-5/Math.Min(w,h));
-        if (center-a<=margin || center+a>=1-margin || inset+b>=1-margin || b-Math.Abs(inset)<=margin)
+        if (interior && cy-ry<=margin) throw new ArgumentException(crossing);
+        if (center-a<=margin || center+a>=1-margin || inset+b>=1-margin || !interior && b-Math.Abs(inset)<=margin)
             throw new ArgumentException(crossing);
-        var angle = Math.Asin(-inset/b);
+        var angle = interior ? 0 : Math.Asin(-inset/b);
         var start = Math.PI-angle;
         var sweep = angle-start;
         var left = center-a*Math.Cos(angle);
@@ -84,13 +122,69 @@ public sealed class ProjectedTrim
         Sample Arc(double t)
         {
             var (sin,cos) = Math.SinCos(start+sweep*t);
-            return At(center+a*cos,t==0 || t==1 ? 0 : inset+b*sin,-sweep*a*sin,sweep*b*cos);
+            return At(center+a*cos,!interior && (t==0 || t==1) ? 0 : inset+b*sin,-sweep*a*sin,sweep*b*cos);
         }
 
         var segments = SurfacePatchBrepMaterializer.Rectangle(spline).ToList();
         var label = segments[side].Name;
-        double projection=0,lift=0;
+        var fit=new EdgeFit(jets);
         SheetSegment Fit(string name,Func<double,Sample> sample,bool conic=false)
+        {
+            // Seed at support breaks so a narrow span cannot hide between probes.
+            var cuts = new SortedSet<double>{0,1};
+            var first=sample(0).UV;
+            var last=sample(1).UV;
+            void Cut(double t)
+            {
+                if (t>1e-10 && t<1-1e-10) cuts.Add(t);
+            }
+            void Breaks(IReadOnlyList<double> values,double x,double y,double c,double radius,bool horizontal)
+            {
+                foreach (var k in values.Skip(1).SkipLast(1))
+                {
+                    if (!conic)
+                    {
+                        if (x!=y) Cut((k-x)/(y-x));
+                        continue;
+                    }
+                    var offset=(k-c)/radius;
+                    if (Math.Abs(offset)>1) continue;
+                    // Convert the U or V crossing into a station on the conic.
+                    var sign = horizontal ? (side is 0 or 3 ? 1 : -1) : (side is 0 or 1 ? 1 : -1);
+                    var cosine = horizontal == (side is 0 or 2);
+                    var theta = cosine ? Math.Acos(sign*offset) : Math.Asin(sign*offset);
+                    foreach (var root in new[]{theta,cosine ? -theta : Math.PI-theta})
+                    for (int shift=-1;shift<=1;shift++) Cut((root+shift*2*Math.PI-start)/sweep);
+                }
+            }
+            Breaks(spline.KnotValuesU,first.X,last.X,cx,rx,true);
+            Breaks(spline.KnotValuesV,first.Y,last.Y,cy,ry,false);
+            return fit.Fit(name,sample,cuts);
+        }
+        if (interior)
+        {
+            sweep=-Math.PI/2;
+            for(int i=0;i<4;i++)
+            {
+                start=-i*Math.PI/2;
+                segments.Add(Fit($"Trim{i+1}",Arc,true));
+            }
+            return new(new(outline.StableId,outline.Plane,"Interior",segments.Skip(4).Sum(e=>e.Curve.KnotValues.Count-1),
+                cx,cy,rx,ry,0,1,fit.Projection,fit.Lift) { WireCount=2 },segments) { OuterCount=4 };
+        }
+        var arch=Fit("Trim",Arc,conic:true);
+        segments.RemoveAt(side);
+        segments.InsertRange(side,[
+            Fit(label+"Start",t=>At(t*left,0,left,0)),arch,
+            Fit(label+"End",t=>At(right+t*(1-right),0,1-right,0))]);
+        return new(new(outline.StableId,outline.Plane,label,arch.Curve.KnotValues.Count-1,cx,cy,rx,ry,left,right,fit.Projection,fit.Lift),segments);
+    }
+
+    private sealed class EdgeFit(CubicSurfaceJets jets)
+    {
+        internal double Projection { get; private set; }
+        internal double Lift { get; private set; }
+        internal SheetSegment Fit(string name,Func<double,Sample> sample,SortedSet<double> cuts)
         {
             var knots = new List<double>{0};
             var world = new List<Point3D>();
@@ -135,35 +229,6 @@ public sealed class ProjectedTrim
                 plane.AddRange(Span(p.UV,p.Duv*dt,q.UV,q.Duv*dt,s1.UV,s2.UV)[begin..end]);
                 knots.Add(t1);
             }
-            // Seed at support breaks so a narrow span cannot hide between probes.
-            var cuts = new SortedSet<double>{0,1};
-            var first=sample(0).UV;
-            var last=sample(1).UV;
-            void Cut(double t)
-            {
-                if (t>1e-10 && t<1-1e-10) cuts.Add(t);
-            }
-            void Breaks(IReadOnlyList<double> values,double x,double y,double c,double radius,bool horizontal)
-            {
-                foreach (var k in values.Skip(1).SkipLast(1))
-                {
-                    if (!conic)
-                    {
-                        if (x!=y) Cut((k-x)/(y-x));
-                        continue;
-                    }
-                    var offset=(k-c)/radius;
-                    if (Math.Abs(offset)>1) continue;
-                    // Convert the U or V crossing into a station on the conic.
-                    var sign = horizontal ? (side is 0 or 3 ? 1 : -1) : (side is 0 or 1 ? 1 : -1);
-                    var cosine = horizontal == (side is 0 or 2);
-                    var theta = cosine ? Math.Acos(sign*offset) : Math.Asin(sign*offset);
-                    foreach (var root in new[]{theta,cosine ? -theta : Math.PI-theta})
-                    for (int shift=-1;shift<=1;shift++) Cut((root+shift*2*Math.PI-start)/sweep);
-                }
-            }
-            Breaks(spline.KnotValuesU,first.X,last.X,cx,rx,true);
-            Breaks(spline.KnotValuesV,first.Y,last.Y,cy,ry,false);
             var previous=0d;
             foreach (var t in cuts.Skip(1))
             {
@@ -186,18 +251,12 @@ public sealed class ProjectedTrim
                 if (uv.X is < -1e-12 or > 1.000000000001 || uv.Y is < -1e-12 or > 1.000000000001)
                     throw new ArgumentException("Projected trim leaves the panel domain. Increase clearance to the sides.");
                 var actual=jets.Evaluate(Math.Clamp(uv.X,0,1),Math.Clamp(uv.Y,0,1));
-                lift=Math.Max(lift,(actual.Point-p).Length);
-                projection=Math.Max(projection,(sample(t).P-p).Length);
+                Lift=Math.Max(Lift,(actual.Point-p).Length);
+                Projection=Math.Max(Projection,(sample(t).P-p).Length);
             }
-            if (!(lift<=2e-7 && projection<=2e-7))
+            if (!(Lift<=2e-7 && Projection<=2e-7))
                 throw new ArgumentException("Projected edge lost agreement with the support. Split the surface or simplify the outline.");
             return new(name,curve,PcurveGeometry.Polynomial(new(0,1),trace));
         }
-        var arch=Fit("Trim",Arc,conic:true);
-        segments.RemoveAt(side);
-        segments.InsertRange(side,[
-            Fit(label+"Start",t=>At(t*left,0,left,0)),arch,
-            Fit(label+"End",t=>At(right+t*(1-right),0,1-right,0))]);
-        return new(new(outline.StableId,outline.Plane,label,arch.Curve.KnotValues.Count-1,cx,cy,rx,ry,left,right,projection,lift),segments);
     }
 }

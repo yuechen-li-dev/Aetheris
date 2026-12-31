@@ -81,6 +81,7 @@ public sealed record PanelIr(
     string? Material,
     SemanticValue SemanticValue)
 {
+    public string? Stitch { get; init; }
     public ProjectedTrim? Trim { get; internal init; }
     public BoundedParametricPatch3 AuthoredPatch => SurfaceConstruction.AuthoredPatch;
     public ParametricDomain ParameterDomain => SurfaceConstruction.ParameterDomain;
@@ -151,10 +152,23 @@ public static class PanelFactory
         PanelOrientation orientation,double? thickness=null,string? material=null)
     {
         var spline=surface.Support.BSplineSurfaceWithKnots ?? throw new ArgumentException("Expected a spline support.");
-        var trim=ProjectedTrim.Create(spline,outline);
+        return Trimmed(name,surface,ProjectedTrim.Create(spline,outline),orientation,thickness,material);
+    }
+
+    public static PanelResult ProjectPath(string name,PanelConstruction surface,string id,string plane,
+        IReadOnlyList<OutlineVertex> vertices,bool inside,PanelOrientation orientation,double? thickness=null,string? material=null)
+    {
+        var spline=surface.Support.BSplineSurfaceWithKnots ?? throw new ArgumentException("Expected a spline support.");
+        return Trimmed(name,surface,ProjectedTrim.Clip(spline,id,plane,vertices,inside),orientation,thickness,material);
+    }
+
+    private static PanelResult Trimmed(string name,PanelConstruction surface,ProjectedTrim trim,
+        PanelOrientation orientation,double? thickness,string? material)
+    {
         return Create(surface with { StableId=name },orientation,thickness,material,
             trim.Segments.Select(segment=>Wrap(segment.Curve)).ToArray(),
-            trim.Segments.Select(segment=>segment.Name=="Trim" ? outline.StableId : name+":"+segment.Name).ToArray(),trim);
+            trim.Segments.Select(segment=>segment.Name=="Trim" ? trim.Evidence.Outline :
+                segment.Name.StartsWith("Trim",StringComparison.Ordinal) ? trim.Evidence.Outline+":"+segment.Name : name+":"+segment.Name).ToArray(),trim);
     }
 
     public static PanelConstruction ParametricConstruction(ParametricSurfaceIr source,
@@ -344,6 +358,9 @@ public static class PanelFactory
             ["SW"] = construction.Evaluate(0, 0), ["SE"] = construction.Evaluate(1, 0),
             ["NE"] = construction.Evaluate(1, 1), ["NW"] = construction.Evaluate(0, 1)
         };
+        if (trim != null)
+            foreach (var (key,point) in cornerPoints.ToArray())
+                if (!edges.Any(edge=>(edge.Start-point).Length<=1e-7)) cornerPoints.Remove(key);
         var corners = cornerPoints.ToDictionary(pair => pair.Key, pair =>
         {
             var id = $"panel:{construction.StableId}:corner:{pair.Key.ToLowerInvariant()}";
@@ -369,11 +386,16 @@ public static class PanelFactory
             diagnostics.Add(new("panel-duplicate-boundary-edge", "Panel boundary contains a duplicate semantic edge identity."));
         if(edges.Select(edge=>edge.SourceCurveStableId).Distinct(StringComparer.Ordinal).Count()!=edges.Count)
             diagnostics.Add(new("panel-duplicate-boundary-edge","Panel boundary reuses one source curve in multiple semantic edge roles."));
-        for (var i = 0; i < edges.Count; i++)
-            if ((edges[i].End - edges[(i + 1) % edges.Count].Start).Length > tolerance)
-                diagnostics.Add(new("panel-boundary-orientation-inconsistent", $"Boundary edge '{edges[i].Name}' does not end at '{edges[(i + 1) % edges.Count].Name}' within {tolerance:G} mm."));
-        // ProjectedTrim has checked the coupled 3D and UV curves on each span.
-        // The affine graph and strict single-side crossing give a simple loop.
+        // Reversal of a Back panel reverses the flattened order as well as each edge.
+        var loops = trim?.Loops.Select(loop=>loop.Select(s=>s.Name).ToHashSet()).ToArray();
+        foreach(var names in loops ?? [edges.Select(e=>e.Name).ToHashSet()])
+        {
+            var ring=edges.Where(e=>names.Contains(e.Name)).ToArray();
+            for(int i=0;i<ring.Length;i++)
+                if ((ring[i].End-ring[(i+1)%ring.Length].Start).Length>tolerance)
+                    diagnostics.Add(new("panel-boundary-orientation-inconsistent",$"Edge '{ring[i].Name}' does not meet the next edge in its loop."));
+        }
+        // ProjectedTrim checked the coupled 3D and UV curves on every span.
         if (trim != null) return;
         // A fitted edge lies exactly on its spline, while the law may be up to
         // maxDeviation away. Keep the trim check at modelling precision.

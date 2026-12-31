@@ -62,12 +62,24 @@ public static class FirmamentPanelCompiler
             try
             {
                 var fields = new FirmamentSyntaxFields(declaration, diagnostics);
+                var group=fields.Take("stitch");
                 var panel = CompilePanel(fields, diagnostics, surfaces, curves);
+                if (panel!=null && group!=null)
+                {
+                    if (group is not ReferenceSyntax key || panel.Trim==null)
+                        throw new ArgumentException("Use a stitch group name on projected panels.");
+                    panel=panel with { Stitch=key.Name.Text };
+                }
                 fields.Complete();
                 if (panel is not null) panels.Add(panel);
             }
             catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException or ArithmeticException)
             { diagnostics.Add($"{InvalidPanel}:{declaration.Name?.Text}:{exception.Message}"); }
+        }
+        foreach(var group in panels.Where(p=>p.Stitch!=null).GroupBy(p=>p.Stitch))
+        {
+            try { SurfacePatchBrepMaterializer.Stitch(group.ToArray()); }
+            catch (ArgumentException ex) { diagnostics.Add($"{InvalidPanel}:stitch:{group.Key}:{ex.Message}"); }
         }
         constructionWatch.Stop();
         return new(model?.Name?.Text ?? "InvalidPanelModel", panels,
@@ -124,8 +136,18 @@ public static class FirmamentPanelCompiler
             {
                 var curveName=FirmamentSyntaxValues.Reference(trim);
                 var source=curves?.SingleOrDefault(c=>c.Name==curveName);
+                if (source is {ElementType:"Point2",GeometryKind:"Polyline",Closed:true})
+                {
+                    var side=fields.Take("retain");
+                    var keep=side==null ? "Outside" : FirmamentSyntaxValues.Reference(side);
+                    if (keep is not ("Inside" or "Outside")) throw new ArgumentException("Use retain: Inside or Outside.");
+                    var vertices=source.Segments.Select(e=>new OutlineVertex(e.Controls[0][0],e.Controls[0][1])).ToArray();
+                    panel=PanelFactory.ProjectPath(name,law.Construction,source.StableId,source.Frame,vertices,keep=="Inside",orientation,thickness,material);
+                    foreach (var d in panel.Diagnostics) diagnostics.Add($"{d.Code}:{name}:{d.Message}");
+                    return panel.Panel;
+                }
                 if (source is not { ElementType:"Point2", GeometryKind:"Circle" or "Ellipse", Representation:"Exact" })
-                    throw new ArgumentException("projectTrim requires a named exact circle or ellipse Curve2 on a principal plane.");
+                    throw new ArgumentException("projectTrim requires a named exact circle or ellipse, closed polyline Curve2 or Outline2 on a principal plane.");
                 var geometry=source.Segments.Single().Controls;
                 var offset=fields.Take("trimOffset") is { } extra ? Measure(extra,"mm","trimOffset") : 0;
                 if (offset!=0 && source.GeometryKind!="Circle")

@@ -266,3 +266,64 @@ Repeat with `trimOffset: 4mm` in `Panel Fender`, new output names and
 `--radius 370`. The native importer still expects a solid. This experiment
 covers one open sheet and excludes the wheel return, liner, cuts across
 several supports and sewing into a complete body.
+
+### S5b — Door and side glass
+
+`Outline2` publishes a closed polyline in the ordinary curve catalog.
+An approximate closed `Curve2` supplies the same line segments with a
+separate sketch error budget. Clip directed segments against the rectangular
+graph, split its sides at the same crossings, classify the resulting arcs,
+then walk the retained wires. The outer loop has positive UV area and an
+optional inner loop has negative area. For an internal conic the inner loop
+uses four curved spans before adaptive subdivision. The sheet materializer
+assigns shared edges and opposite coedges within explicit stitch groups,
+and checks the union of both knot partitions before sharing a seam.
+The CLI review masks the kept region and draws each trim edge separately.
+
+The reference is the positive-Y side of `demos/cars/pipeline/build.py`.
+Keep its rounded door and side glass contours before groove and frit
+offsets. Close the lower door by a straight segment at Z = 895 mm where
+the front of the support still projects reliably. The glass represents
+the whole side aperture on the skin. Pillar, inset, reveal, thickness and
+the mirror copy are out of scope. These are separate studies. A single
+outline shared across two supports is distinct from sewing the full car.
+
+Use `scripts/fit-coupe-panels.py` with NumPy, SciPy, scikit-image and
+matplotlib to regenerate the sources. The default prints the door,
+`--frame` the surrounding skin and `--glass` the glazing. Sample the
+original field, fit a 47 × 83 door net and a 159 × 49 glazing net, then
+insert the central knot and share the boundary column. The two supports
+are mathematically subdivisions of a single fit. Only evaluate the glass
+fit on its retained region. The graph beyond the roofline is extended
+for fitting. A first 95 × 31 glazing fit missed the edge by 0.181 mm.
+The finer fit reduced that discrepancy to 0.01043 mm.
+
+From the repository root, build the three `coupe-*.firmament` examples
+under `fixtures/Canonical/EquationSurfaces` to `door.step`, `frame.step`
+and `glazing.step` in one local directory. Pass that directory to
+`scripts/check-coupe-panels.py` with FreeCAD Python (AP242 export),
+then to `scripts/fit-coupe-panels.py --compare` with scientific Python.
+
+| Reopened AP242 | Faces / edges | Shared seam (mm) | Peak spatial edge drift (mm) | Peak UV lift error (mm) | Peak Y error at cut (mm) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Door insert | 2 / 54 | 682.683 | 5.02e−10 | 1.42e−8 | 0.01061 |
+| Surround | 1 / 55 | — | 7.79e−10 | 1.42e−8 | 0.01061 |
+| Side glazing | 2 / 56 | 322.382 | 5.42e−10 | 4.05e−8 | 0.01043 |
+
+FreeCAD 1.0 (OCCT 7.8.1) classified all 24,095 grid samples as expected
+on each read. Both stitched seams remained single edges, each with two
+incident faces. The largest sampled normal change across either seam
+was 1.48e−6 degrees. The door boundary agrees with the independent frame
+support at the same XZ within 3.2e−8 mm. The sampled outline simplification
+error relative to the rounded design curves reaches 0.120 mm in projection.
+Direct comparison of both rewritten rims in both directions at 51
+stations per edge gave a maximum difference of 3.19e−8 mm. Translating
+both door and opening sketches by +10 mm in X without moving the supports
+kept the maximum below 3.2e−8 mm. The outline simplification error
+is larger than the spline fit and exchange errors. The three metrics
+measure separate stages and directions. None is a global bound.
+
+The retained region on each panel must be connected. Reject ambiguous
+crossings and disconnected seams. General spline silhouettes, several holes
+on one face, non-affine projection, tolerance-based healing, arbitrary patch
+junctions and native open-shell reimport remain separate work.

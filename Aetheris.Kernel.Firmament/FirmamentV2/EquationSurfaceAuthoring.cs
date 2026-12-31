@@ -21,11 +21,11 @@ public sealed record FirmamentEquationSurface(string Name, string ParameterU, st
 internal static partial class ConceptPointAuthoring
 {
     private static string ExpandSurfaces(string source, MathCatalog math, FirmamentCompileTimeValues? scalars,
-        Action<string,string,FirmamentV2SourceSpan> error)
+        Action<string,string,FirmamentV2SourceSpan> error, List<FirmamentEquationCurve> outlines)
     {
         var declarations = FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).ToArray();
         var changes = new List<(FirmamentV2SourceSpan Span, string Text)>();
-        foreach (var d in declarations.Where(d => d.Type.Name.Text == "Surface"))
+        foreach (var d in declarations.Where(d => d.Type.Name.Text is "Surface" or "Outline2"))
         {
             var owner = declarations.FirstOrDefault(o => o.Body?.Statements.Contains(d) == true);
             if (owner?.Name is null || owner.Type.Name.Text != "Struct" || owner.Modifiers.Count != 1 ||
@@ -68,6 +68,26 @@ internal static partial class ConceptPointAuthoring
                 {
                     var pair = Pair(key);
                     return new(Scalar(pair.Items[0].Value,""),Scalar(pair.Items[1].Value,""));
+                }
+                if (d.Type.Name.Text=="Outline2")
+                {
+                    var frame=Choice("on","XY");
+                    if (frame is not ("XY" or "XZ" or "YZ") || Take("vertices") is not SequenceSyntax
+                        { Kind: SequenceKind.List, Items.Count: >=3 and <=4096 } vertices || fields.Count!=0 ||
+                        outlines.Count>=128 || outlines.Any(c=>c.Name==id))
+                        throw new FormatException("Use a unique Outline2 on XY, XZ or YZ with 3 to 4096 vertices.");
+                    var xy=vertices.Items.Select(item=>
+                    {
+                        if (item.Name!=null || item.Default!=null || item.Value is not SequenceSyntax { Kind: SequenceKind.List, Items.Count:2 } pair ||
+                            pair.Items.Any(p=>p.Name!=null || p.Default!=null))
+                            throw new FormatException("Each outline vertex needs two length coordinates.");
+                        return pair.Items.Select(p=>Scalar(p.Value,"mm")).ToArray();
+                    }).ToArray();
+                    var lines=xy.Select((point,i)=>new FirmamentEquationCurveSegment(i,i+1,"Line",[point,xy[(i+1)%xy.Length]])).ToArray();
+                    outlines.Add(new("concept-curve:"+id,id,"Point2","t",0,xy.Length,frame,"Exact","Polyline",null,0,lines,true,false,
+                        FirmamentSyntaxWriter.Expression(vertices),scalars?.OriginalPointSpan(d.Span,source) ?? d.Span));
+                    changes.Add((d.Span,Blank(source.Substring(d.Span.Start,d.Span.Length))));
+                    continue;
                 }
                 if (Take("heightPoles") is { } poles)
                 {
@@ -171,7 +191,7 @@ internal static partial class ConceptPointAuthoring
             }
             catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidOperationException or ArithmeticException)
             {
-                error("surface-admission-failed",$"Surface '{id}': {ex.Message}",d.Span);
+                error("surface-admission-failed",$"{d.Type.Name.Text} '{id}': {ex.Message}",d.Span);
             }
         }
         return Apply(source,changes);

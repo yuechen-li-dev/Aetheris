@@ -28,47 +28,131 @@ public static class SurfacePatchBrepMaterializer
             PcurveGeometry.Line(new(curve.DomainStart,curve.DomainEnd),uv[i],uv[(i+1)%4]))).ToArray();
     }
 
-    private static BrepBody MaterializeSheet(BSplineSurfaceWithKnots spline, ProjectedTrim? trim)
+    private static BrepBody MaterializeSheet(BSplineSurfaceWithKnots spline, ProjectedTrim? trim) =>
+        BuildSheets([(spline,trim)]);
+
+    public static BrepBody Stitch(IReadOnlyList<PanelIr> panels)
     {
-        if (spline.IsRational || spline.KnotMultiplicitiesU[0] != spline.DegreeU + 1
-            || spline.KnotMultiplicitiesU[^1] != spline.DegreeU + 1
-            || spline.KnotMultiplicitiesV[0] != spline.DegreeV + 1
-            || spline.KnotMultiplicitiesV[^1] != spline.DegreeV + 1)
+        if (panels.Count<2 || panels.Any(p=>p.Trim==null || p.Orientation!=panels[0].Orientation ||
+            p.Trim.Evidence.Outline!=panels[0].Trim?.Evidence.Outline ||
+            p.Trim.Evidence.RetainedSide!=panels[0].Trim?.Evidence.RetainedSide))
+            throw new ArgumentException("Stitch two or more panels with the same outline, retained side and orientation.");
+        return BuildSheets(panels.Select(p=>(p.SurfaceConstruction.Support.BSplineSurfaceWithKnots!,p.Trim)).ToArray());
+    }
+
+    private static BrepBody BuildSheets(IReadOnlyList<(BSplineSurfaceWithKnots Surface, ProjectedTrim? Trim)> sheets)
+    {
+        var builder=new TopologyBuilder();
+        var geometry=new BrepGeometryStore();
+        var bindings=new BrepBindingModel();
+        var vertices=new Dictionary<VertexId,Point3D>();
+        var faces=new List<FaceId>();
+        var seams=new Dictionary<(VertexId,VertexId),(EdgeId Edge,BSpline3Curve Curve,int Face)>();
+        var joins=new List<(int A,int B)>();
+        int edgeCount=0;
+        VertexId Vertex(Point3D p)
         {
-            throw new ArgumentException("spline-sheet-support: Require a clamped polynomial support.");
+            if (sheets.Count>1)
+                foreach(var (id,point) in vertices)
+                    if ((point-p).Length<=1e-7) return id;
+            var vertex=builder.AddVertex();
+            vertices.Add(vertex,p);
+            return vertex;
         }
-        var builder = new TopologyBuilder();
-        var boundary = trim?.Segments ?? Rectangle(spline);
-        var count = boundary.Count;
-        var corners = boundary.Select(edge=>edge.Curve.Evaluate(edge.Curve.DomainStart)).ToArray();
-        var vertices = corners.Select(_ => builder.AddVertex()).ToArray();
-        var edges = Enumerable.Range(0, count).Select(index => builder.AddEdge(vertices[index], vertices[(index + 1) % count])).ToArray();
-        var loop = builder.AllocateLoopId();
-        var uses = Enumerable.Range(0, count).Select(_ => builder.AllocateCoedgeId()).ToArray();
-        for (int index = 0; index < count; index++)
+        foreach(var (spline,trim) in sheets)
         {
-            builder.AddCoedge(new(uses[index], edges[index], loop, uses[(index + 1) % count], uses[(index + count - 1) % count], false));
+            if (spline.IsRational || spline.KnotMultiplicitiesU[0]!=spline.DegreeU+1
+                || spline.KnotMultiplicitiesU[^1]!=spline.DegreeU+1 || spline.KnotMultiplicitiesV[0]!=spline.DegreeV+1
+                || spline.KnotMultiplicitiesV[^1]!=spline.DegreeV+1)
+                throw new ArgumentException("spline-sheet-support: Require a clamped polynomial support.");
+            var support=new SurfaceGeometryId(faces.Count+1);
+            geometry.AddSurface(support,SurfaceGeometry.FromBSplineSurfaceWithKnots(spline));
+            var loops=new List<LoopId>();
+            var traces=new List<(CoedgeId Use,PcurveGeometry Trace)>();
+            foreach(var boundary in trim?.Loops ?? [Rectangle(spline)])
+            {
+                var count=boundary.Count;
+                var ids=boundary.Select(e=>Vertex(e.Curve.Evaluate(e.Curve.DomainStart))).ToArray();
+                var loop=builder.AllocateLoopId();
+                var uses=Enumerable.Range(0,count).Select(_=>builder.AllocateCoedgeId()).ToArray();
+                for(int i=0;i<count;i++)
+                {
+                    var (name,curve,trace)=boundary[i];
+                    var start=ids[i]; var end=ids[(i+1)%count];
+                    bool rim=sheets.Count>1 && !name.StartsWith("Trim",StringComparison.Ordinal);
+                    if(start==end || rim && seams.ContainsKey((start,end)))
+                        throw new ArgumentException("A seam collapsed or runs in the same direction on both panels.");
+                    EdgeId edge;
+                    bool reversed=false;
+                    if (rim && seams.TryGetValue((end,start),out var peer))
+                    {
+                        if (peer.Face<0 || peer.Face==faces.Count)
+                            throw new ArgumentException("A seam requires exactly two different incident panels.");
+                        // Each UV seam is straight and affine in t. Compare both spatial
+                        // curves on the union of their knot partitions before sharing.
+                        var breaks=curve.KnotValues.Concat(peer.Curve.KnotValues.Select(k=>1-k)).Distinct().Order().ToArray();
+                        for(int k=1;k<breaks.Length;k++)
+                        for(int j=0;j<=12;j++)
+                        {
+                            var t=breaks[k-1]+(breaks[k]-breaks[k-1])*j/12;
+                            if ((curve.Evaluate(t)-peer.Curve.Evaluate(1-t)).Length>2e-7)
+                                throw new ArgumentException("The support heights disagree along the seam. Match their boundary curves.");
+                        }
+                        edge=peer.Edge;
+                        reversed=true;
+                        trace=PcurveGeometry.Line(new(0,1),trace.Evaluate(1),trace.Evaluate(0));
+                        joins.Add((peer.Face,faces.Count));
+                        seams[(end,start)]=(edge,peer.Curve,-1);
+                    }
+                    else
+                    {
+                        edge=builder.AddEdge(start,end);
+                        if (rim) seams.Add((start,end),(edge,curve,faces.Count));
+                        var id=new CurveGeometryId(++edgeCount);
+                        geometry.AddCurve(id,CurveGeometry.FromBSpline(curve));
+                        bindings.AddEdgeBinding(new(edge,id,new(curve.DomainStart,curve.DomainEnd)));
+                    }
+                    builder.AddCoedge(new(uses[i],edge,loop,uses[(i+1)%count],uses[(i+count-1)%count],reversed));
+                    traces.Add((uses[i],trace));
+                }
+                builder.AddLoop(new Loop(loop,uses));
+                loops.Add(loop);
+            }
+            var face=builder.AddFace(loops);
+            bindings.AddFaceBinding(new(face,support));
+            foreach(var (use,trace) in traces) bindings.AddPcurveBinding(new(use,face,support,trace));
+            faces.Add(face);
         }
-        builder.AddLoop(new Loop(loop, uses));
-        var face = builder.AddFace([loop]);
-        builder.AddBody([builder.AddShell([face])]);
-        var geometry = new BrepGeometryStore();
-        var bindings = new BrepBindingModel();
-        var supportId = new SurfaceGeometryId(1);
-        geometry.AddSurface(supportId, SurfaceGeometry.FromBSplineSurfaceWithKnots(spline));
-        bindings.AddFaceBinding(new(face, supportId));
-        for (int index = 0; index < count; index++)
+        var connected=new HashSet<int>{0};
+        for(int i=0;i<faces.Count;i++)
+            foreach(var (a,b) in joins)
+                if (connected.Contains(a) || connected.Contains(b)) { connected.Add(a); connected.Add(b); }
+        if (connected.Count!=faces.Count)
+            throw new ArgumentException("Stitch group is disconnected. Align matching support edges and the retained sides of the cut.");
+        // A partial match on an outside cut can hide a crack in the second
+        // half of a seam. Every rim incident on the same cut across the seam
+        // must be accounted for, even when the faces are already connected.
+        if (sheets.Count>1)
         {
-            var curve = boundary[index].Curve;
-            var id = new CurveGeometryId(index + 1);
-            var interval = new ParameterInterval(curve.DomainStart, curve.DomainEnd);
-            geometry.AddCurve(id, CurveGeometry.FromBSpline(curve));
-            bindings.AddEdgeBinding(new(edges[index], id, interval));
-            bindings.AddPcurveBinding(new(uses[index], face, supportId,
-                boundary[index].Trace));
+            var unmatched=seams.Where(s=>s.Value.Face>=0).ToArray();
+            foreach(var (key,value) in unmatched)
+            foreach(var (other,peer) in unmatched)
+            {
+                if (value.Face>=peer.Face) continue;
+                var plane=sheets[value.Face].Trim!.Evidence.Plane;
+                var a=HeightSurface.Project(plane,vertices[key.Item1]);
+                var b=HeightSurface.Project(plane,vertices[key.Item2]);
+                var c=HeightSurface.Project(plane,vertices[other.Item1]);
+                var d=HeightSurface.Project(plane,vertices[other.Item2]);
+                static bool Overlap(double a,double b,double c,double d) =>
+                    Math.Min(Math.Max(a,b),Math.Max(c,d))-Math.Max(Math.Min(a,b),Math.Min(c,d))>1e-7;
+                if (Math.Abs(a.X-b.X)<1e-7 && Math.Abs(c.X-d.X)<1e-7 && Math.Abs(a.X-c.X)<1e-7 && Overlap(a.Y,b.Y,c.Y,d.Y)
+                    || Math.Abs(a.Y-b.Y)<1e-7 && Math.Abs(c.Y-d.Y)<1e-7 && Math.Abs(a.Y-c.Y)<1e-7 && Overlap(a.X,b.X,c.X,d.X))
+                    throw new ArgumentException("A projected seam is only partly matched. Align the full support boundaries.");
+            }
         }
-        return new(builder.Model, geometry, bindings, vertices.Select((id, index) => (id, index))
-            .ToDictionary(pair => pair.id, pair => corners[pair.index]));
+        builder.AddBody([builder.AddShell(faces)]);
+        return new(builder.Model,geometry,bindings,vertices);
     }
 
     public static (BrepBody? Body,IReadOnlyList<SurfacingDiagnostic> Diagnostics) Materialize(

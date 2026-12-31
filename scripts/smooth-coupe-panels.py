@@ -156,7 +156,12 @@ def formed(name):
         return text[:stop]+"}\n"
     properties = "stitch: Door\n        thickness: 0.8mm\n        form: Solid"
     if name!="thin":
-        properties += f"\n        returnDepth: {6 if name=='door' else 10}mm"
+        depth={"deep":10,"tight":3.2}.get(name,6)
+        properties += f"\n        returnDepth: {depth}mm"
+    if name in ("round","hem","tight"):
+        properties += "\n        bendRadius: 0.8mm"
+    if name in ("hem","tight"):
+        properties += "\n        hemLength: 6mm"
     return (text[:start]+text[stop:]).replace("stitch: Door",properties)
 
 
@@ -167,7 +172,7 @@ if __name__=="__main__":
     mode.add_argument("--compare",type=Path)
     mode.add_argument("--gap-mode",choices=["Projected","PhysicalClearance","SurfaceDistance"],
                       help="Print a door variant using the checked-in centre spline and skin")
-    mode.add_argument("--form",choices=["frame","thin","door","deep","glass"],
+    mode.add_argument("--form",choices=["frame","thin","door","deep","glass","round","hem","tight"],
                       help="Print a solid panel or the adjacent reference surround")
     args = parser.parse_args()
     if args.compare:

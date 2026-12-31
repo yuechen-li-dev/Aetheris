@@ -375,7 +375,7 @@ Panel ForwardGlazing {
 Use `form: Solid` to give a trimmed panel an inside face and close its
 perimeter. The authored face remains the exterior. Thickness grows inward,
 opposite the oriented normal. Add `returnDepth` to turn the free edge
-inward. This is an ideal sharp return with a closed end strip.
+inward. The return is sharp unless you specify an inside `bendRadius`.
 
 ```firmament
 Model Cover {
@@ -423,6 +423,43 @@ Model Cover {
   Check the resulting STEP independently for self-intersections and fit.
   A valid solid does not establish bend allowance, minimum bend radius,
   forming feasibility or a flat pattern.
+
+### Round the return or fold an open hem
+
+For a rounded 90° return, add `bendRadius: 1mm` to `Panel Cap` above.
+The outside radius is the inside radius plus the thickness. The depth
+must exceed that outside radius. The compiler moves the skin contact
+line inboard to make room for the round.
+
+For a 180° open hem, replace the panel in that example with this one.
+
+```firmament
+Panel Cap {
+    surface: Layout.Skin
+    projectTrim: Layout.Edge
+    retain: Inside
+    form: Solid
+    thickness: 1mm
+    returnDepth: 4mm
+    bendRadius: 1mm
+    hemLength: 4mm
+}
+```
+
+- `hemLength` measures the straight folded leg from its tangent point to
+  its free edge. At tight corners the leg can run obliquely. Measure the
+  perpendicular overlap separately if the hem captures a second part.
+- Set `returnDepth` to twice the outside radius for a continuous U bend.
+  A greater depth leaves a straight section between two quarter bends.
+  The example has a nominal 2 mm clear opening between the flat faces.
+- For a gapped outline choose `gapMode: PhysicalClearance` and a common
+  `gapOn` skin. The gap is measured from the opening to the outside of
+  the bend. The original unbent cut line is no longer the trim edge.
+  Keep the same bend and hem values on each member of a stitch group.
+- These are polynomial approximations of circular sections. The compiler
+  checks local reversals and samples clearance to the inner skin. Check
+  the exported part for nonlocal contact. This construction does not
+  model a crushed hem, bend relief, a captured inner panel or forming strain.
 
 ## Fields and limits
 

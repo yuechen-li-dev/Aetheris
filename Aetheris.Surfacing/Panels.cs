@@ -86,6 +86,8 @@ public sealed record PanelIr(
     public string? Stitch { get; init; }
     // Null preserves sheet export, including legacy thickness metadata.
     public double? SolidReturnDepth { get; init; }
+    public double BendRadius { get; init; }
+    public double HemLength { get; init; }
     [System.Text.Json.Serialization.JsonIgnore]
     public BrepBody? FormedBody { get; init; }
     public ProjectedTrim? Trim { get; internal init; }

@@ -32,6 +32,80 @@ public sealed partial class PeriodicOutline
             GapOn ?? "Panel",plane,metric?.Skin.Support ?? local).Rim(true);
     }
 
+    // A sphere centred on the bend spine touches the opening at gap + outer radius.
+    // The centre is also on the inward normal offset of the trimmed skin. Solve
+    // for the skin contact point before clipping, so both halves use one locus.
+    internal PeriodicOutline BendContact(double radius,string plane,BSplineSurfaceWithKnots local,bool same)
+    {
+        if (GapMm==0) return Inset(radius,plane,local);
+        if (metric is not { Mode:"PhysicalClearance" } pair)
+            throw new ArgumentException("Choose PhysicalClearance and gapOn to hold a gapped rim through a bend.");
+        var skin=pair.Skin;
+        double offset=same ? -radius : radius;
+        double width=GapMm+radius;
+        Pair Contacts(double t)
+        {
+            var (q,d)=pair.Opening.At(t);
+            var p=skin.Contact(pair.Insert.At(t).P,q,d,width,offset);
+            return new(p,q);
+        }
+        var result=FitRims(skin,Contacts).Insert;
+        CheckClearance(skin,result,pair.Opening,width,offset);
+        return result;
+    }
+
+    // Average nearby rim tangents in world space, across clip boundaries.
+    // A compact radial weight avoids tying the lip direction to UV speed.
+    internal sealed record HemGuide(Func<Point3D,Vector3D> Direction,Action<Point3D> CheckInside);
+
+    internal HemGuide LipGuide(PeriodicOutline contact,string plane,BSplineSurfaceWithKnots local,double leg,
+        bool same,double gauge)
+    {
+        var skin=metric?.Skin ?? new GapSkin(plane,local);
+        var chords=new List<(Point3D Mid,Vector3D Delta)>();
+        Point3D Point(double t)=>skin.At(contact.At(t).P).Point;
+        void Divide(double a,double b,Point3D p,Point3D q,int level)
+        {
+            var d=q-p;
+            var mid=Point((a+b)*.5);
+            if (d.Length>Math.Max(.5,leg/2) || (mid-(p+d*.5)).Length>.02)
+            {
+                if (level>=20 || chords.Count>=32768)
+                    throw new ArgumentException("Hem guide sampling budget exceeded. Simplify the rim.");
+                Divide(a,(a+b)*.5,p,mid,level+1);
+                Divide((a+b)*.5,b,mid,q,level+1);
+            }
+            else chords.Add((p+d*.5,d));
+        }
+        foreach(var c in contact.Spans) Divide(c.Start,c.End,Point(c.Start),Point(c.End),0);
+        double width=4*leg;
+        var ordered=chords.OrderBy(c=>c.Mid.X).ToArray();
+        var xs=ordered.Select(c=>c.Mid.X).ToArray();
+        Vector3D Direction(Point3D p)
+        {
+            int first=Array.BinarySearch(xs,p.X-width);
+            Vector3D direction=default;
+            for(int i=first<0 ? ~first : first;i<xs.Length && xs[i]<p.X+width;i++)
+            {
+                var (mid,d)=ordered[i];
+                var diff=mid-p;
+                var w=1-diff.Dot(diff)/(width*width);
+                if(w>0) direction+=d*(w*w*w);
+            }
+            return direction;
+        }
+
+        void CheckInside(Point3D p)
+        {
+            var (x,y)=HeightSurface.Project(plane,p);
+            var j=skin.At(new(x,y,0));
+            if (!j.Du.Cross(j.Dv).TryNormalize(out var n) ||
+                (j.Point-p).Dot(n)*(same ? 1 : -1)<=gauge+.01)
+                throw new ArgumentException("The open hem approaches the inside skin. Shorten hemLength or increase returnDepth.");
+        }
+        return new(Direction,CheckInside);
+    }
+
     internal void CheckSupport(Vector3D p,Point3D actual)
     {
         if (metric!=null && (metric.Skin.At(p).Point-actual).Length>1e-5)
@@ -64,6 +138,39 @@ public sealed partial class PeriodicOutline
         }
 
         internal Vector3D Lift(PatchJet2 j,Vector3D a)=>j.Du*(a.X/w)+j.Dv*(a.Y/h);
+
+        internal Point3D Centre(Vector3D p,double offset)
+        {
+            var j=At(p);
+            if (!j.Du.Cross(j.Dv).TryNormalize(out var n))
+                throw new ArgumentException("Singular bend support.");
+            return j.Point+n*offset;
+        }
+
+        internal Vector3D Contact(Vector3D p,Vector3D q,Vector3D tangent,double width,double offset)
+        {
+            var edge=At(q);
+            var axis=Lift(edge,tangent);
+            axis*=1/axis.Length;
+            var initial=At(p).Point-edge.Point;
+            for(int i=0;i<10;i++)
+            {
+                var delta=Centre(p,offset)-edge.Point;
+                double f=(delta.Dot(delta)-width*width)*.5,g=delta.Dot(axis);
+                if (Math.Abs(f)<1e-9*width && Math.Abs(g)<1e-9 && delta.Dot(initial)>0) return p;
+                var j=At(p);
+                var cross=j.Du.Cross(j.Dv);
+                var n=cross*(1/cross.Length);
+                Vector3D D(Vector3D v,Vector3D dc)=>v+(dc-n*n.Dot(dc))*(offset/cross.Length);
+                var u=D(j.Du,j.Duu.Cross(j.Dv)+j.Du.Cross(j.Duv))*(1/w);
+                var v=D(j.Dv,j.Duv.Cross(j.Dv)+j.Du.Cross(j.Dvv))*(1/h);
+                double a=delta.Dot(u),b=delta.Dot(v),c=axis.Dot(u),d=axis.Dot(v);
+                double det=a*d-b*c;
+                if (Math.Abs(det)<1e-10) break;
+                p+=new Vector3D(b*g-d*f,c*f-a*g,0)*(1/det);
+            }
+            throw new ArgumentException("Cannot place a bend at this clearance. Reduce bendRadius or ease the corner.");
+        }
 
         // A geodesic's world acceleration is normal. Set both tangent
         // components to zero and solve for the two chart accelerations.
@@ -140,13 +247,14 @@ public sealed partial class PeriodicOutline
 
     // A solution of the local envelope equations may have a closer point
     // on a remote return. Check both directions against spatial chords.
-    private static void CheckClearance(GapSkin skin,PeriodicOutline insert,PeriodicOutline opening,double width)
+    private static void CheckClearance(GapSkin skin,PeriodicOutline insert,PeriodicOutline opening,double width,double offset=0)
     {
         const double tolerance=.0005;
         List<Point3D> Sample(PeriodicOutline rim)
         {
             var points=new List<Point3D>();
-            Point3D World(double t)=>skin.At(rim.At(t).P).Point;
+            Point3D World(double t)=>offset!=0 && rim==insert
+                ? skin.Centre(rim.At(t).P,offset) : skin.At(rim.At(t).P).Point;
             void Split(double a,Point3D p,double b,Point3D q,int depth)
             {
                 if (depth>20 || points.Count>32768)
@@ -208,6 +316,13 @@ public sealed partial class PeriodicOutline
             var (p,d)=At(t);
             return skin.Offset(p,d,half,mode=="PhysicalClearance");
         }
+        var (insert,opening,peak)=FitRims(skin,Rims);
+        if (mode=="PhysicalClearance") CheckClearance(skin,insert,opening,width);
+        return new(this,width,new(mode,name,skin,insert,opening,peak));
+    }
+
+    private (PeriodicOutline Insert,PeriodicOutline Opening,double Peak) FitRims(GapSkin skin,Func<double,Pair> Rims)
+    {
         // Fit both projected offsets on common stations. The resulting cubics
         // have analytic extrema, so the ordinary mask and seam clipper apply.
         var inner=new List<Cubic>();
@@ -268,9 +383,6 @@ public sealed partial class PeriodicOutline
             point=next;
             slope=d;
         }
-        var insert=new PeriodicOutline(inner.ToArray());
-        var opening=new PeriodicOutline(outer.ToArray());
-        if (mode=="PhysicalClearance") CheckClearance(skin,insert,opening,width);
-        return new(this,width,new(mode,name,skin,insert,opening,peak));
+        return (new(inner.ToArray()),new(outer.ToArray()),peak);
     }
 }

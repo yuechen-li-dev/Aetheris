@@ -26,14 +26,21 @@ public static partial class SurfacePatchBrepMaterializer
         if (panels.Count==0 || panels[0] is not { Thickness: >0, SolidReturnDepth: >=0 } first ||
             panels.Count>1 && first.Stitch==null ||
             panels.Any(p=>p.Stitch!=first.Stitch || p.SolidReturnDepth!=first.SolidReturnDepth ||
-                p.Thickness!=first.Thickness || p.Orientation!=first.Orientation || p.Material!=first.Material))
-            throw new ArgumentException("Build one solid panel or stitch group per model. Match form, thickness, returnDepth, material and orientation on every member.");
+                p.BendRadius!=first.BendRadius || p.HemLength!=first.HemLength || p.Thickness!=first.Thickness || p.Orientation!=first.Orientation || p.Material!=first.Material))
+            throw new ArgumentException("Build one solid panel or stitch group per model. Match form, thickness, returnDepth, bendRadius, hemLength, material and orientation on every member.");
         var gauge=first.Thickness.Value;
         var depth=first.SolidReturnDepth.Value;
         var same=first.Orientation.SameSense;
+        var radius=first.BendRadius;
+        var hem=first.HemLength;
+        var outerRadius=radius+gauge;
+        if (!(radius>=0 && hem>=0 && double.IsFinite(hem)) || (hem>0 && radius==0) ||
+            radius>0 && !(hem>0 ? depth>=2*outerRadius : depth>outerRadius))
+            throw new ArgumentException("Exceed the outside bend radius (bendRadius + thickness) for a return. Allow at least twice that radius for an open hem. Increase returnDepth or reduce bendRadius.");
         var patches=new List<(BSplineSurfaceWithKnots,ProjectedTrim?)>();
         var senses=new List<bool>();
         PeriodicOutline? inset=null;
+        PeriodicOutline.HemGuide? guide=null;
         var seams=panels.Count>1 ? new ProjectedTrim.OffsetSeams() : null;
         void Add(BSplineSurfaceWithKnots net,ProjectedTrim? trim,bool aligned)
         {
@@ -51,7 +58,11 @@ public static partial class SurfacePatchBrepMaterializer
             {
                 if (depth<=gauge || ev.RecessMm>0 || panels.Count>1 && source.GapOn==null)
                     throw new ArgumentException("A return needs a flush panel and depth greater than thickness. For stitched returns use a measured gap with a common gapOn skin.");
-                inset??=source.Inset(gauge,ev.Plane,master);
+                inset??=radius>0 ? source.BendContact(outerRadius,ev.Plane,master,same)
+                    : source.Inset(gauge,ev.Plane,master);
+                if (hem>0) guide??=source.LipGuide(inset,ev.Plane,master,hem,same,gauge);
+                if (radius>0)
+                    face=ProjectedTrim.Clip(master,ev.Outline,ev.Plane,[],true,inset);
             }
             ProjectedTrim Offset(PeriodicOutline path,double distance) =>
                 ProjectedTrim.Project(master,ev.Outline,ev.Plane,[],true,path,distance,same,seams);
@@ -73,6 +84,11 @@ public static partial class SurfacePatchBrepMaterializer
                 var inside=back.Segments[i];
                 if (depth==0)
                     Add(Bridge(outside.Curve,inside.Curve),null,!same);
+                else if (radius>0)
+                {
+                    foreach(var strip in BentRim(master,outside,inside,same,gauge,depth,radius,hem,guide))
+                        Add(strip,null,!same);
+                }
                 else
                 {
                     double distance=same ? -depth : depth;

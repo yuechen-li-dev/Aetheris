@@ -65,15 +65,23 @@ public static class FirmamentPanelCompiler
                 var group=fields.Take("stitch");
                 var form=fields.Take("form");
                 var depth=fields.Take("returnDepth");
+                var radius=fields.Take("bendRadius");
+                var hem=fields.Take("hemLength");
                 var panel = CompilePanel(fields, diagnostics, surfaces, curves);
-                if (form!=null || depth!=null)
+                if (form!=null || depth!=null || radius!=null || hem!=null)
                 {
                     if (FirmamentSyntaxValues.Reference(form)!="Solid" || panel?.Thickness is not >0)
                         throw new ArgumentException("Use form: Solid with a positive thickness for a solid panel or return.");
                     var length=depth==null ? 0 : Measure(depth,"mm","returnDepth");
                     if (depth!=null && !(length>panel.Thickness.Value && double.IsFinite(length)))
                         throw new ArgumentException("Measure returnDepth from the outer skin. Exceed the thickness or omit returnDepth.");
-                    panel=panel with { SolidReturnDepth=length };
+                    var r=radius==null ? 0 : Measure(radius,"mm","bendRadius");
+                    var leg=hem==null ? 0 : Measure(hem,"mm","hemLength");
+                    if (radius!=null && !(depth!=null && r>0 && double.IsFinite(r)))
+                        throw new ArgumentException("Use a positive inside bendRadius with returnDepth.");
+                    if (hem!=null && !(radius!=null && leg>0 && double.IsFinite(leg)))
+                        throw new ArgumentException("Give an open hem a positive hemLength and a bendRadius.");
+                    panel=panel with { SolidReturnDepth=length, BendRadius=r, HemLength=leg };
                 }
                 if (panel!=null && group!=null)
                 {

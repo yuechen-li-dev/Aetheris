@@ -22,6 +22,7 @@ contract before transfer to engineering geometry.
 | S4 | CIR targets and constrained two-support G2 transitions | Blade root and isolated hood-to-flank strip. Compare second jets geometrically along both boundaries |
 | S5 | Projected outlines, pcurves, trimming, persistent attachments and gaps | Door, glazing and wheel arch after width and rake changes |
 | S6 | Panel returns and inward thickness | Close a stitched door, preserve the installed gap, thicken the recessed glass |
+| S6a | Finite-radius returns and open hems | Hold the physical opening to the rolled nose through AP242 exchange |
 | S6b | Multi-support junctions, patch layout and fairness | Nose meets shoulder. Qualify trims, shared edges, reflection quality and patch complexity |
 | S7 | Complete editable body and downstream checks | Rebuild the car, inspect highlights, reimport STEP, attempt offsets and flanges |
 | S8 | Analysis and manufacturing consumers | Compare sampled equation, engineering support, finishing paths and analysis boundary |
@@ -558,3 +559,77 @@ B-spline surfaces is unsupported. The paired trim, topology and external
 checks above cover this case. They cannot certify arbitrary self-contact.
 This is sharp, idealized geometry. Bend radii, a hem, seals, motion,
 thick mating stock and forming feasibility need separate checks.
+
+### S6a — Rounded returns and open hems
+
+The opening stays fixed. The old trim at half the gap would give too much
+clearance after rounding. For a bend with outside radius R, place the bend
+centre C on the inward offset of the skin. At each opening station Q with
+tangent T solve `|C − Q| = gap + R` and `(C − Q) · T = 0` for the two
+skin coordinates. Check both directions against spatial chords and clip
+the resulting contact line on the two original masters. There is no
+per-patch adjustment at the door seam. A zero-gap profile uses the
+geodesic setback directly.
+
+The moving frame sweeps a common section over each trimmed segment.
+Each quarter uses three polynomial quintic spans. Opposing faces share
+rails. The last inside arc absorbs the small offset residual at the inner
+skin. The minimum depth of a hem is twice the outside radius. At that
+depth omit the straight walls entirely.
+
+A first pass folding back along the local perpendicular reversed the lip
+at the upper front corner, even at 1 mm. The local offset there ran out
+of room after roughly 0.14 mm. Estimate the direction from nearby oriented
+chords of the whole contact rim with a compact radial weight, projected
+into the local tangent plane. Preserve the specified leg length along
+that direction, allow skew and reject local reversals, excessive skew,
+crossing rulings and sampled approaches to the inner skin. Keep the input
+outline intact. Longer legs can still collide with remote parts of the
+same insert. These are geometric checks on an open hem. Tool access,
+strain, bend allowances, a crushed hem, inner panels and motion remain open.
+
+#### Reproduce
+
+Use the S6 environment and a fresh output folder. Generate the original
+surround together with the two inserts. `round` is the 6 mm return and
+`tight` is a 3.2 mm deep open hem with a 6 mm leg. `--form hem` also
+generates a deeper 6 mm channel with an intervening wall.
+
+```sh
+out=artifacts/local/s06a
+mkdir -p "$out"
+for part in frame round tight
+do
+  python scripts/smooth-coupe-panels.py --form "$part" > "$out/$part.firmament"
+  aetheris build "$out/$part.firmament" --output "$out/$part.step"
+done
+```
+
+Run `scripts/check-bent-coupe.py artifacts/local/s06a tight round --bop`
+with FreeCAD Python configured for AP242. The checker uses FreeCAD to
+rewrite and reopen the solids, inspect every coedge, fit circumradii through
+three section samples, measure the folded leg and query the distance
+from the surround to the entire solid. Each probe row gives X, Y, Z and
+the nearest 3D distance in mm. The perimeter sampling is finite.
+
+#### AP242 results
+
+The 0.8 mm skin used a 0.8 mm inside radius, with the same surround as
+the sharp door. FreeCAD reopened the rounded return (34 faces, 68 edges)
+and open hem (46 faces, 92 edges) as single closed solids. Both passed
+the additional interference check. Aetheris reimported the originals
+and FreeCAD rewrites with those same counts.
+
+The two models share the first bend. Both measured 4.199992–4.200049 mm
+at 779 probes on the opening. The separate whole-shape distance query
+returned 4.200000 mm to six decimals. These are numerical observations,
+not an exact lower bound or a fabrication tolerance. The reference frame
+is still an open sheet. The sampled three-point inside radii ranged from
+0.799342 to 0.800317 mm and the outside radii within 0.000001 mm of 1.6 mm.
+
+The hem leg stayed within 0.000002 mm of 6 mm along its rulings.
+The shortest distance between the two rails of a folded strip was
+4.392802 mm at the upper front corner. A single ruling projected
+perpendicular to its starting edge tangent reached 3.602939 mm.
+Those are different quantities. Neither establishes how much material
+would capture a separate inner panel.

@@ -83,6 +83,58 @@ fractions, the chord and angle from nose to mean trailing edge, the quarter-chor
 stacking point and the oriented normal. Changing the design requires updating
 that reference. Change `--budget-mm` when testing a different fit tolerance.
 
+## Inspect highlights and joins
+
+Run the review on the [blade](../../../fixtures/Canonical/EquationSurfaces/blade.firmament).
+Add `--surface Airfoil.Skin` to select a specific law when there are several.
+The sheet is drawn from the equation and its fitted spline in model coordinates.
+
+```sh
+aetheris surface-review fixtures/Canonical/EquationSurfaces/blade.firmament --svg artifacts/local/blade.svg --json
+```
+
+The first two views show a virtual striped environment reflected in the exact
+and fitted normals from the same orthographic camera. The map plots angular
+error in the reflected ray on a fixed 0–0.05° scale, with U increasing right
+and V increasing upward. Dark blue means low error, orange the top of the scale.
+The map includes both visible and hidden regions. The section comb compares
+the two U curves at the V station of the largest sampled curvature error.
+Whiskers point opposite the curvature vector. Both curves share a scale within
+the sheet, scaled for readability in that section.
+
+For the blade, try adding `maxCurvatureErrorPerMm: 0.0001` next to
+`maxDeviation: 0.005mm` in a copy. Rebuild and review that copy. The optional
+field takes a positive number in inverse millimetres. It applies only to
+`Approximate`. It controls the sampled shape operator error and the jump across
+each interior knot. The fitter also guards the starting fit's worst jump,
+with a floor of 0.000001/mm on that additional guard. It may refuse even when
+the position budget passes. In that case, narrow the domain or relax the
+curvature target. Run the independent blade checker with
+`--curvature-per-mm 0.0001` to check both quantities on the exported STEP.
+
+To compare separate patches, select full edges with matching parameter
+correspondence. The [two-chart example](../../../fixtures/Canonical/EquationSurfaces/joins.firmament)
+uses different parameter speeds across the join.
+
+```sh
+aetheris surface-review fixtures/Canonical/EquationSurfaces/joins.firmament --surface Layout.Left --join U1 Layout.Right U0 --json
+```
+
+`U1` fixes normalized U at one. Use `U0`, `V0` or `V1` for the other edges.
+`--reverse` reverses the partner's edge parameter. Normals follow the laws'
+U × V order, independent of Panel orientation. The boundary comparison is in
+the text or JSON report. The SVG always describes the selected surface.
+
+Read each join in order. `BelowG0` indicates a gap over 1e-7 mm, `G0` a
+normal change over 0.001°, and `G1` a curvature jump over 1e-6/mm. The last
+status, `G2WithinSampledTolerance`, means all three checks passed at the
+sampled locations. The curvature metric is the Frobenius norm of the difference
+of the second fundamental forms in corresponding orthonormal tangent frames.
+A successful review can contain failed joins. Check `review.joins` and the
+optional `boundary` record for status and normalized witnesses. The review
+requires regular polynomial bicubic patches. It does not locate matching
+trimmed edges, bound unsampled curvature or certify Class A quality.
+
 ## Fields and limits
 
 - Declare up to 32 named surfaces in plain, unplaced Concept Structs. The frame

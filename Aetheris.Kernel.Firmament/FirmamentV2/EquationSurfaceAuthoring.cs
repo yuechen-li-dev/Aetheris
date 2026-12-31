@@ -77,6 +77,15 @@ internal static partial class ConceptPointAuthoring
                 var from = Take("from") ?? throw new FormatException("Supply from: with a Point3 equation.");
                 var representation = Choice("representation","Exact");
                 var deviation = Take("maxDeviation");
+                var curvatureField = Take("maxCurvatureErrorPerMm");
+                double? curvature = null;
+                if (curvatureField != null)
+                {
+                    if (representation != "Approximate" || !math.Evaluate(curvatureField,new Dictionary<string,(double,string)>(),
+                        out var limit,out var unit) || unit != "" || !double.IsFinite(limit) || limit <= 0)
+                        throw new FormatException("maxCurvatureErrorPerMm requires Approximate and a positive numeric value in inverse millimetres.");
+                    curvature = limit;
+                }
                 if (Choice("on","World") != "World") throw new FormatException("Use the World frame.");
                 if (fields.Count != 0) throw new FormatException($"Unknown field '{fields.Keys.First()}'.");
                 if (representation is not ("Exact" or "Approximate") || (representation == "Approximate") != (deviation != null))
@@ -91,7 +100,7 @@ internal static partial class ConceptPointAuthoring
                     throw new FormatException("Exact requires a polynomial through degree three in each parameter. Use Approximate with maxDeviation.");
                 var patch = new ParametricSurfaceIr("concept-surface:" + id, SurfaceConstructionKind.ParametricSurface,
                     domain,law,"firmament:Surface:" + id);
-                var construction = PanelFactory.ParametricConstruction(patch,tolerance: tolerance ?? .1);
+                var construction = PanelFactory.ParametricConstruction(patch,tolerance: tolerance ?? .1,maxCurvatureErrorPerMm: curvature);
                 if (construction.Approximation!.SingularSamples > 0)
                     throw new FormatException("An inspection point has no regular normal. Check the two parameter directions.");
                 math.Surfaces.Add(id,new(id,u,v,FirmamentSyntaxWriter.Expression(from),representation,tolerance,

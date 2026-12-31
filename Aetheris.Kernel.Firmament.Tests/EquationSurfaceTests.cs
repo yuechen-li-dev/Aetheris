@@ -100,6 +100,61 @@ public sealed class EquationSurfaceTests
     }
 
     [Theory]
+    [InlineData("2mm*u*u","G2WithinSampledTolerance")]
+    [InlineData("1mm*u*u","G1")]
+    [InlineData("2mm*u","G0")]
+    [InlineData("2mm","BelowG0")]
+    public void EdgeReviewDistinguishesGeometricContinuityFromParameterSpeed(string z,string status)
+    {
+        var text = Source("joins").ReplaceLineEndings("\n").Replace("from: CrownPoint(u, v)\n        }\n    }",
+            $"from: Point3(10mm*u, 10mm*v, {z})\n        }}\n    }}");
+        var parse = FirmamentV2Parser.Parse(text);
+        Assert.True(parse.IsSuccess,string.Join("; ",parse.Diagnostics));
+        var laws = parse.Document!.StaticAuthoring!.EquationSurfaces!;
+        var report = SurfaceReview.CompareEdges(laws[0].Construction.Support.BSplineSurfaceWithKnots!,"U1",
+            laws[1].Construction.Support.BSplineSurfaceWithKnots!,"U0");
+        Assert.Equal(status,report.Status);
+        if (status == "G1") Assert.Equal(.02,report.CurvatureJumpPerMm.Value,10);
+    }
+
+    [Theory]
+    [InlineData("0.001")]
+    [InlineData("0.0001")]
+    public void CurvatureTargetReducesReflectedRayErrorWithoutWorseningTheWorstKnot(string target)
+    {
+        var source = Source("blade");
+        static PanelConstruction Fit(string text)
+        {
+            var parse = FirmamentV2Parser.Parse(text);
+            Assert.True(parse.IsSuccess,string.Join("; ",parse.Diagnostics));
+            return Assert.Single(parse.Document!.Panels!).SurfaceConstruction;
+        }
+        var original = SurfaceReview.Measure(Fit(source));
+        var refined = Fit(source.Replace("0.005mm",$"0.005mm; maxCurvatureErrorPerMm: {target}"));
+        var result = SurfaceReview.Measure(refined);
+        var budget = double.Parse(target,System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(result.CurvatureErrorPerMm.Value,0,budget);
+        Assert.InRange(result.CurvatureJumpPerMm.Value,0,Math.Min(original.CurvatureJumpPerMm.Value,budget));
+        Assert.True(result.ReflectionDegrees.Value < original.ReflectionDegrees.Value/2);
+        Assert.Contains(result.Joins,j => j.Status == "G1");
+        Assert.All(result.Joins,j => Assert.True(j.GapMm.Value < 1e-9 && j.NormalDegrees.Value < 1e-8));
+        Assert.Equal(result.CurvatureErrorPerMm.Value,refined.Approximation!.MaximumSampledCurvatureErrorPerMm);
+        Assert.InRange(result.PositionMm.Value,0,.005);
+    }
+
+    [Theory]
+    [InlineData("0mm")]
+    [InlineData("-1")]
+    [InlineData("0.000000000001")]
+    public void BadOrUnachievableCurvatureRequestsDoNotSilentlyFallBack(string target)
+    {
+        var text = Source("blade").Replace("0.005mm",$"0.005mm; maxCurvatureErrorPerMm: {target}");
+        var parse = FirmamentV2Parser.Parse(text);
+        Assert.False(parse.IsSuccess);
+        Assert.Contains(parse.SyntaxDiagnostics,d=>d.Message.Contains("maxCurvatureErrorPerMm"));
+    }
+
+    [Theory]
     [InlineData("parameters: [s, t]", "parameters: [s, s]")]
     [InlineData("domainV: [-1, 1]", "domainV: [1, 1]")]
     [InlineData("domainU: [0, 1]", "domainU: [0, 1mm]")]

@@ -268,6 +268,7 @@ public static class CliRunner
                 "modules" => RunModules(args.Skip(1).ToArray(), stdout, stderr),
                 "sheetmetal" => RunSheetMetal(args.Skip(1).ToArray(), stdout, stderr),
                 "sculpture" => RunSculpture(args.Skip(1).ToArray(), stdout, stderr),
+                "surface-review" => SurfaceReviewCommand.Run(args.Skip(1).ToArray(),stdout,stderr),
                 "section-chain" => RunSectionChain(args.Skip(1).ToArray(), stdout, stderr),
                 "wireframe" => RunWireframe(args.Skip(1).ToArray(), stdout, stderr),
                 "compare" => SculptCompareCommand.Run(args.Skip(1).ToArray(), stdout, stderr),
@@ -6010,6 +6011,7 @@ Model CanonicalPanel {
         stdout.WriteLine("  modules    Inspect built-in engineering Modules and capabilities.");
         stdout.WriteLine("  sheetmetal Inspect/recover sheet semantics and generate manufacturing flat-pattern SVG.");
         stdout.WriteLine("  sculpture  Build bounded non-manufacturing virtual sculpture artifacts.");
+        stdout.WriteLine("  surface-review  Inspect equation surfaces, continuity and reflection stripes. Use --svg for the review sheet.");
         stdout.WriteLine("  section-chain  Build bounded G0/G1 SectionChain qualification artifacts.");
         stdout.WriteLine("  wireframe  Render a deterministic trim-aware SVG preview from a STEP BRep.");
         stdout.WriteLine("  compare    Measure and render two corresponding SubD mesh states.");

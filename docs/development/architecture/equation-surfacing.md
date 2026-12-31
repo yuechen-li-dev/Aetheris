@@ -88,3 +88,38 @@ outer quarters. That improves the trailing edge but leaves the peak normal
 error near the nose unchanged. A position budget alone cannot control highlight
 quality. As a negative control, omit `orientation: Back`. The pointwise errors
 stay small while the oriented normal check fails by 180°.
+
+## Reflection and curvature experiment
+
+At fixed 0.005 mm position tolerance, add `maxCurvatureErrorPerMm: 0.0001`
+to the blade. Compare that with the baseline and with a position-only fit at
+0.00042 mm chosen to match the number of control points within one percent.
+Run the [surface review](../../public/firmament/equation-surfaces.md#inspect-highlights-and-joins)
+and build each copy. Use `scripts/check-equation-blade.py` with the corresponding
+`--budget-mm` and the same `--curvature-per-mm 0.0001` for all three STEP files.
+The first two should fail that curvature gate. FreeCAD 1.0.2 / OCCT readback
+gave the following sampled maxima.
+
+| Fit | Poles | Position (µm) | Reflected ray (°) | Shape error (/mm) | Knot jump (/mm) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original | 34 × 18 | 0.6375 | 0.04913 | 0.003239 | 0.0002573 |
+| Position only, similar net size | 66 × 28 | 0.0405 | 0.006515 | 0.001275 | 0.00005443 |
+| Curvature aware | 102 × 18 | 0.1641 | 0.004887 | 0.00009293 | 0.00006926 |
+
+The compiler evaluates analytic limits on both sides of each knot by choosing
+the active basis span explicitly. The reader uses OCCT derivatives on a different
+grid and approaches internal knots at ±1e-10 in parameter space. The reflected
+ray uses a fixed view toward (−0.36, −0.80, 0.48). Visually the zebra images
+are hard to distinguish at page size. The reflection error map resolves the
+difference. At similar pole count, targeting curvature improves peak reflected
+angle by 25% and shape error by 93%, while the position-only fit has smaller
+position error and a smaller worst jump. The refined blade retains G1 joins.
+Use measured tradeoffs when selecting the next fit.
+
+A first attempt at a loose 0.001/mm curvature target increased the maximum
+jump from 0.000257 to 0.000601/mm at a coarse-to-fine boundary. The current
+refinement splits the worse side of offending knots and caps the additional
+jump against the starting fit. It directs splits toward the dominant tangent
+component. Splitting both directions on any mixed term took 102 × 130 poles
+on the tight case, with little benefit. The position proof remains the
+conservative parent-cell bound after subdivision.

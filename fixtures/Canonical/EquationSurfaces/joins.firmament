@@ -1,0 +1,22 @@
+// Two charts on the same parabolic cylinder with different parameter speeds.
+Function CrownPoint(x: Float, y: Float) -> Point3 = Point3(10mm*x, 10mm*y, 2mm*x*x);
+
+Model JoinedCrown {
+    units: mm
+    Concept Struct Layout {
+        Surface Left {
+            parameters: [u, v]
+            domainU: [-1, 0]
+            domainV: [0, 1]
+            from: CrownPoint(u, v)
+        }
+        Surface Right {
+            parameters: [u, v]
+            domainU: [0, 2]
+            domainV: [0, 1]
+            from: CrownPoint(u, v)
+        }
+    }
+    Panel A { surface: Layout.Left }
+    Panel B { surface: Layout.Right }
+}

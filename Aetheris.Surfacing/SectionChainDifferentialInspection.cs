@@ -1,3 +1,4 @@
+using Aetheris.Geometry;
 using Aetheris.Kernel.Core.Geometry.Curves;
 using Aetheris.Kernel.Core.Geometry.Surfaces;
 using Aetheris.Kernel.Core.Math;
@@ -22,7 +23,7 @@ internal static class SectionChainDifferentialInspection
         {
             var a=Jet(incoming.Spline,acrossSections?t:1,acrossSections?1:t);
             var b=Jet(outgoing.Spline,acrossSections?t:0,acrossSections?0:t);
-            position=Math.Max(position,(a.P-b.P).Length);
+            position=Math.Max(position,(a.Point-b.Point).Length);
             if (!a.Du.Cross(a.Dv).TryNormalize(out var na) || !b.Du.Cross(b.Dv).TryNormalize(out var nb))
             { regular=false;continue; }
             angle=Math.Max(angle,Math.Atan2(na.Cross(nb).Length,na.Dot(nb))*180/Math.PI);
@@ -50,7 +51,7 @@ internal static class SectionChainDifferentialInspection
         foreach (var u in samples)
         {
             var jet = Jet(transition, u, 1d);
-            position = Math.Max(position, Math.Abs((jet.P - cap.Origin).Dot(normal)));
+            position = Math.Max(position, Math.Abs((jet.Point - cap.Origin).Dot(normal)));
             if (!jet.Du.Cross(jet.Dv).TryNormalize(out var sideNormal) || !jet.Du.TryNormalize(out var tangent) ||
                 !Form(jet, sideNormal, tangent, sideNormal.Cross(tangent), out var form))
             {
@@ -66,7 +67,7 @@ internal static class SectionChainDifferentialInspection
             "Analytic spline derivatives at the shared edge; compare cap plane normal and zero second fundamental form.");
     }
 
-    private static bool Form(PatchJet j,Vector3D n,Vector3D e1,Vector3D e2,out (double K11,double K12,double K22) form)
+    internal static bool Form(PatchJet2 j,Vector3D n,Vector3D e1,Vector3D e2,out (double K11,double K12,double K22) form)
     {
         form=default;var E=j.Du.Dot(j.Du);var F=j.Du.Dot(j.Dv);var G=j.Dv.Dot(j.Dv);var determinant=E*G-F*F;
         if(!double.IsFinite(determinant)||determinant<=1e-20)return false;
@@ -75,15 +76,17 @@ internal static class SectionChainDifferentialInspection
         double B((double U,double V) x,(double U,double V) y)=>l*x.U*y.U+m*(x.U*y.V+x.V*y.U)+r*x.V*y.V;
         form=(B(a,a),B(a,b),B(b,b));return double.IsFinite(form.K11)&&double.IsFinite(form.K12)&&double.IsFinite(form.K22);
     }
-    private static PatchJet Jet(BSplineSurfaceWithKnots s,double u,double v)
+    private static PatchJet2 Jet(BSplineSurfaceWithKnots s,double u,double v)
     {
         BSpline3Curve U(IReadOnlyList<Point3D> controls)=>new(s.DegreeU,controls,s.KnotMultiplicitiesU,s.KnotValuesU,"UNSPECIFIED",false,false,"UNSPECIFIED");
         var rows=s.ControlPoints.Select(row=>new BSpline3Curve(s.DegreeV,row,s.KnotMultiplicitiesV,s.KnotValuesV,"UNSPECIFIED",false,false,"UNSPECIFIED")).ToArray();
         var value=U(rows.Select(c=>c.Evaluate(v)).ToArray());
         var first=U(rows.Select(c=>Point3D.Origin+c.EvaluateTangent(v)).ToArray());
         var second=U(rows.Select(c=>Point3D.Origin+c.EvaluateSecondDerivative(v)).ToArray());
-        return new(value.Evaluate(u),value.EvaluateTangent(u),first.Evaluate(u)-Point3D.Origin,
-            value.EvaluateSecondDerivative(u),first.EvaluateTangent(u),second.Evaluate(u)-Point3D.Origin);
+        var du = value.EvaluateTangent(u);
+        var dv = first.Evaluate(u)-Point3D.Origin;
+        return new(value.Evaluate(u),du,dv,value.EvaluateSecondDerivative(u),first.EvaluateTangent(u),
+            second.Evaluate(u)-Point3D.Origin, du.Cross(dv).TryNormalize(out _)
+                ? DifferentialSingularityKind.Regular : DifferentialSingularityKind.Singular);
     }
-    private sealed record PatchJet(Point3D P,Vector3D Du,Vector3D Dv,Vector3D Duu,Vector3D Duv,Vector3D Dvv);
 }

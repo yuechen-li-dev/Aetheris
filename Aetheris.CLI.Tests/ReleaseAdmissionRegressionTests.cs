@@ -191,6 +191,27 @@ public sealed class ReleaseAdmissionRegressionTests
         finally { Directory.Delete(directory, true); }
     }
 
+    [Fact]
+    public void ReviewEmitsReflectionImagesCombAndMeasuredJoin()
+    {
+        var file = Path.Combine(Root(),"fixtures/Canonical/EquationSurfaces/joins.firmament");
+        var folder = Directory.CreateTempSubdirectory("aetheris-review-");
+        try
+        {
+            var path = Path.Combine(folder.FullName,"review.svg");
+            var output = new StringWriter();
+            var code = CliRunner.Run(["surface-review",file,"--surface","Layout.Left","--join","U1","Layout.Right","U0",
+                "--svg",path,"--json"],output,new StringWriter());
+            Assert.True(code == 0,output.ToString());
+            using var json = JsonDocument.Parse(output.ToString());
+            Assert.Equal("G2WithinSampledTolerance",json.RootElement.GetProperty("boundary").GetProperty("status").GetString());
+            var document = System.Xml.Linq.XDocument.Load(path);
+            Assert.Equal(3,document.Descendants().Count(e=>e.Name.LocalName == "image"));
+            Assert.Contains("Section curvature",document.Root!.Value);
+        }
+        finally { folder.Delete(true); }
+    }
+
     private static (int Exit, string Output) Run(string verb, string path, string? output = null)
     {
         var stdout = new StringWriter();

@@ -13,6 +13,9 @@ public sealed record ApproximationCertificate(double RequestedTolerance, double 
     public double? WorstNormalizedU { get; init; }
     public double? WorstNormalizedV { get; init; }
     public int SingularSamples { get; init; }
+    public double? RequestedCurvaturePerMm { get; init; }
+    public double? MaximumSampledCurvatureErrorPerMm { get; init; }
+    public double? MaximumSampledCurvatureJumpPerMm { get; init; }
 }
 
 public sealed record ParametricSurfaceIr
@@ -42,7 +45,7 @@ public static class ParametricSurfaceMaterializer
 {
     // The legacy count arguments set the minimum inspection grid density.
     // The proof and error budget determine the actual number of controls.
-    public static ParametricMaterialization Materialize(ParametricSurfaceIr source, int controlCountU=9, int controlCountV=9, double tolerance=0.1)
+    public static ParametricMaterialization Materialize(ParametricSurfaceIr source, int controlCountU=9, int controlCountV=9, double tolerance=0.1, double? maxCurvatureErrorPerMm=null)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (controlCountU is < 2 or > 129 || controlCountV is < 2 or > 129)
@@ -54,6 +57,33 @@ public static class ParametricSurfaceMaterializer
             ? (new double[] {0,1}, new double[] {0,1}, 0d)
             : Refine(source,tolerance);
         var spline = Hermite(source,us,vs);
+        SurfaceReviewReport? review = null;
+        if (maxCurvatureErrorPerMm is double goal)
+        {
+            if (!double.IsFinite(goal) || goal <= 0) throw new ArgumentOutOfRangeException(nameof(maxCurvatureErrorPerMm));
+            var jumpGoal = goal;
+            while (true)
+            {
+                var evidence = SurfaceReview.Analyze(source.Patch,spline,goal,jumpGoal);
+                // Avoid introducing a larger visible break at a coarse/fine transition.
+                // Use the starting worst jump, with the review's sampled G2 floor.
+                if (review == null)
+                    jumpGoal = double.Min(goal,double.Max(1e-6,evidence.Report.CurvatureJumpPerMm.Value));
+                review = evidence.Report;
+                if (evidence.SplitU.Count == 0 && evidence.SplitV.Count == 0) break;
+                if (us.Length+evidence.SplitU.Count > 65 || vs.Length+evidence.SplitV.Count > 65)
+                {
+                    var p = review.CurvatureErrorPerMm.Value/goal >= review.CurvatureJumpPerMm.Value/jumpGoal
+                        ? review.CurvatureErrorPerMm : review.CurvatureJumpPerMm;
+                    throw new InvalidOperationException($"Surface '{source.StableId}' exceeds curvature error {goal:G6}/mm or knot jump {jumpGoal:G6}/mm " +
+                        $"(sampled {p.Value:G6}/mm at normalized {p.U:G6}, {p.V:G6}). Refinement needs over 64 spans. " +
+                        "Narrow the domain or increase maxCurvatureErrorPerMm.");
+                }
+                us = Split(us,evidence.SplitU);
+                vs = Split(vs,evidence.SplitV);
+                spline = Hermite(source,us,vs);
+            }
+        }
 
         var residual = 0d;
         var maxNormal = 0d;
@@ -85,10 +115,25 @@ public static class ParametricSurfaceMaterializer
         var certificate = new ApproximationCertificate(tolerance,residual,singular == 0 ? maxNormal : null,
             2*us.Length,2*vs.Length,policy + "; knots, centre and off-centre checks",source.StableId)
         {
+            RequestedCurvaturePerMm = maxCurvatureErrorPerMm,
+            MaximumSampledCurvatureErrorPerMm = review?.CurvatureErrorPerMm.Value,
+            MaximumSampledCurvatureJumpPerMm = review?.CurvatureJumpPerMm.Value,
             InterpolationErrorBound = bound, WorstNormalizedU = worstU, WorstNormalizedV = worstV, SingularSamples = singular
         };
         return new(spline,certificate,polynomial ? SurfaceMaterializationKind.ExactPolynomialBSpline
             : SurfaceMaterializationKind.ApproximatedNonRationalBSpline);
+    }
+
+    // Subdivision only shrinks the widths in the parent Hermite error bound.
+    private static double[] Split(double[] knots, HashSet<int> indices)
+    {
+        var result = new List<double> { 0 };
+        for (var i=0; i<knots.Length-1; i++)
+        {
+            if (indices.Contains(i)) result.Add((knots[i]+knots[i+1])*.5);
+            result.Add(knots[i+1]);
+        }
+        return result.ToArray();
     }
 
     private static double[] Samples(double[] knots, int requested)

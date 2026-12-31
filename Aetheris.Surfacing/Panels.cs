@@ -144,9 +144,9 @@ public static class PanelFactory
         double? thickness, string? material) => Create(surface with { StableId = name }, orientation, thickness, material);
 
     public static PanelConstruction ParametricConstruction(ParametricSurfaceIr source,
-        int controlCountU = 17, int controlCountV = 17, double tolerance = .1)
+        int controlCountU = 17, int controlCountV = 17, double tolerance = .1, double? maxCurvatureErrorPerMm = null)
     {
-        var materialized = ParametricSurfaceMaterializer.Materialize(source, controlCountU, controlCountV, tolerance);
+        var materialized = ParametricSurfaceMaterializer.Materialize(source, controlCountU, controlCountV, tolerance, maxCurvatureErrorPerMm);
         return new PanelConstruction(source.StableId, source.ConstructionKind, source.Domain,
             SurfaceGeometry.FromBSplineSurfaceWithKnots(materialized.Surface),
             (u, v) => source.Evaluate(source.Domain.U.Map(u), source.Domain.V.Map(v)).Point,

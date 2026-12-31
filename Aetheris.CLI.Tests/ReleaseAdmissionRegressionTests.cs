@@ -192,6 +192,26 @@ public sealed class ReleaseAdmissionRegressionTests
     }
 
     [Fact]
+    public void ProjectedPanelReviewRetainsItsOutlineAndReportsLiftError()
+    {
+        var file = Path.Combine(Root(),"fixtures/Canonical/EquationSurfaces/wheel-arch.firmament");
+        var folder = Directory.CreateTempSubdirectory("aetheris-review-");
+        try
+        {
+            var path = Path.Combine(folder.FullName,"arch.svg");
+            var output = new StringWriter();
+            var code = CliRunner.Run(["surface-review",file,"--panel","Fender","--svg",path,"--json"],output,new StringWriter());
+            Assert.True(code == 0,output.ToString());
+            using var json = JsonDocument.Parse(output.ToString());
+            var trim = json.RootElement.GetProperty("trim");
+            Assert.Equal("concept-curve:Body.Opening",trim.GetProperty("outline").GetString());
+            Assert.InRange(trim.GetProperty("maximumLiftErrorMm").GetDouble(),0,2e-7);
+            Assert.Contains("Depth along the cut",System.Xml.Linq.XDocument.Load(path).Root!.Value);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
     public void BlendReviewIncludesBothRailsWithoutAnExplicitJoin()
     {
         var file = Path.Combine(Root(),"fixtures/Canonical/EquationSurfaces/fender.firmament");

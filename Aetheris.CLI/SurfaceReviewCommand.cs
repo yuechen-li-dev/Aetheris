@@ -6,13 +6,13 @@ namespace Aetheris.CLI;
 
 internal static class SurfaceReviewCommand
 {
-    private const string Usage = "aetheris surface-review <file.firmament> [--surface Layout.Skin] [--svg sheet.svg] [--join U1 Other.Skin U0 [--reverse]] [--json]";
+    private const string Usage = "aetheris surface-review <file.firmament> [--surface Layout.Skin] [--panel Fender] [--svg sheet.svg] [--join U1 Other.Skin U0 [--reverse]] [--json]";
 
     internal static int Run(string[] args, TextWriter stdout, TextWriter stderr)
     {
         if (args.Length == 0) { stderr.WriteLine(Usage); return 1; }
         if (args[0] is "--help" or "-h") { stdout.WriteLine(Usage); return 0; }
-        string? name = null, output = null;
+        string? name = null, output = null, panelName = null;
         bool json = false, reverse = false;
         (string A,string Other,string B)? match = null;
         try
@@ -22,6 +22,7 @@ internal static class SurfaceReviewCommand
                 if (args[i] == "--json") json = true;
                 else if (args[i] == "--join" && i+3 < args.Length) match = (args[++i],args[++i],args[++i]);
                 else if (args[i] == "--reverse") reverse = true;
+                else if (args[i] == "--panel" && i+1 < args.Length) panelName = args[++i];
                 else if (args[i] == "--surface" && i+1 < args.Length) name = args[++i];
                 else if (args[i] == "--svg" && i+1 < args.Length) output = Path.GetFullPath(args[++i]);
                 else throw new ArgumentException(Usage);
@@ -35,8 +36,20 @@ internal static class SurfaceReviewCommand
                 ? parse.SyntaxDiagnostics.Select(d => d.Message) : parse.Diagnostics));
             var laws = parse.Document!.StaticAuthoring?.EquationSurfaces ?? [];
             if (laws.Count == 0) throw new ArgumentException("Declare an equation Surface in a Concept Struct before reviewing it.");
+            var panels = parse.Document.Panels ?? [];
+            var selected = panelName == null ? null : panels.SingleOrDefault(p=>p.StableId=="panel:"+panelName)
+                ?? throw new ArgumentException("Unknown panel "+panelName);
+            if (selected != null && name == null)
+                name = laws.SingleOrDefault(s=>ReferenceEquals(s.Source,selected.AuthoredPatch))?.Name;
             var law = name == null ? (laws.Count == 1 ? laws.Single() : null) : laws.SingleOrDefault(s => s.Name == name);
             if (law == null) throw new ArgumentException("Select one with --surface. Available surfaces: "+string.Join(", ",laws.Select(s => s.Name)));
+            var consumers=panels.Where(p=>ReferenceEquals(p.AuthoredPatch,law.Source)).ToArray();
+            if (selected!=null && !consumers.Contains(selected))
+                throw new ArgumentException("The selected panel does not use this surface.");
+            if (selected==null && consumers.Length>1 && consumers.Any(p=>p.Trim!=null))
+                throw new ArgumentException("Choose a panel with --panel to review its own boundary.");
+            selected ??= consumers.FirstOrDefault();
+            var trim = selected?.Trim?.Evidence;
             var review = SurfaceReview.Measure(law.Construction);
             SurfaceJoin? boundary = null;
             if (match is { } pair)
@@ -49,17 +62,19 @@ internal static class SurfaceReviewCommand
             else if (reverse) throw new ArgumentException("--reverse requires a --join edge pair.");
             if (output != null)
             {
-                var svg = SurfaceReviewSheet.Draw(law,review,laws);
+                var svg = SurfaceReviewSheet.Draw(law,review,laws,selected);
                 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
                 File.WriteAllText(output,svg);
             }
             if (json)
-                stdout.WriteLine(JsonSerializer.Serialize(new { success = true, law.Name, law.Certificate, review, partner = match?.Other, reverse, boundary, svg = output },CliRunner.JsonOptions));
+                stdout.WriteLine(JsonSerializer.Serialize(new { success = true, law.Name, law.Certificate, review, panel = selected?.StableId, trim, partner = match?.Other, reverse, boundary, svg = output },CliRunner.JsonOptions));
             else
             {
                 stdout.WriteLine($"{law.Name}   {law.Certificate.ControlCountU} × {law.Certificate.ControlCountV} controls   {review.Samples} samples");
                 stdout.WriteLine($"Peak deviation {review.PositionMm.Value:G6} mm   Normal {review.NormalDegrees.Value:G6}°   Reflection {review.ReflectionDegrees.Value:G6}°");
                 stdout.WriteLine($"Curvature error {review.CurvatureErrorPerMm.Value:G6}/mm   Jump {review.CurvatureJumpPerMm.Value:G6}/mm");
+                if (trim!=null)
+                    stdout.WriteLine($"Trim {trim.Outline} across {trim.SplitSide}   {trim.Spans} spans   outline {trim.MaximumProjectionErrorMm:G5} mm   lift {trim.MaximumLiftErrorMm:G5} mm");
                 if (review.Blend is { } blend)
                 {
                     stdout.WriteLine("Fit errors refer to the boundary construction on realized supports.");

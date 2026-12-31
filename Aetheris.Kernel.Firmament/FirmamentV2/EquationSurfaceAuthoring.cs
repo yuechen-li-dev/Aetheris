@@ -61,13 +61,36 @@ internal static partial class ConceptPointAuthoring
                 {
                     if (!math.Evaluate(expression, new Dictionary<string,(double,string)>(),out var value,out var actual)
                         || actual != unit || !double.IsFinite(value))
-                        throw new FormatException(unit == "" ? "Provide finite dimensionless bounds." : "Provide a length for maxDeviation.");
+                        throw new FormatException(unit == "" ? "Provide finite dimensionless bounds." : "Provide a finite length in mm.");
                     return value;
                 }
                 ParameterInterval2 Domain(string key)
                 {
                     var pair = Pair(key);
                     return new(Scalar(pair.Items[0].Value,""),Scalar(pair.Items[1].Value,""));
+                }
+                if (Take("heightPoles") is { } poles)
+                {
+                    var plane = Choice("on","XY");
+                    var rangeU = Pair("rangeU");
+                    var rangeV = Pair("rangeV");
+                    if (fields.Count != 0) throw new FormatException($"Unknown height net field '{fields.Keys.First()}'.");
+                    static SequenceSyntax ListOf(ExpressionSyntax e) =>
+                        e is SequenceSyntax { Kind: SequenceKind.List } list &&
+                        list.Items.All(x=>x.Name==null && x.Default==null) ? list :
+                        throw new FormatException("Use a list of length rows for heightPoles.");
+                    var rows = ListOf(poles).Items;
+                    if (rows.Count is < 4 or > 128 || rows.Any(row=>ListOf(row.Value).Items.Count is < 4 or > 128))
+                        throw new FormatException("Use 4 to 128 height poles on each axis.");
+                    var heights = rows.Select(row=>ListOf(row.Value).Items
+                        .Select(h=>Scalar(h.Value,"mm")).ToArray()).ToArray();
+                    var grid = HeightSurface.Create("concept-surface:"+id,plane,
+                        Scalar(rangeU.Items[0].Value,"mm"),Scalar(rangeU.Items[1].Value,"mm"),
+                        Scalar(rangeV.Items[0].Value,"mm"),Scalar(rangeV.Items[1].Value,"mm"),heights);
+                    math.Surfaces.Add(id,new(id,"u","v","heightPoles on "+plane,"HeightNet",null,
+                        scalars?.OriginalPointSpan(d.Span,source) ?? d.Span,grid));
+                    changes.Add((d.Span,Blank(source.Substring(d.Span.Start,d.Span.Length))));
+                    continue;
                 }
                 if (fields.ContainsKey("blendG2"))
                 {

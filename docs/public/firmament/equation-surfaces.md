@@ -189,10 +189,50 @@ shows how to fit the controls to a design field. Export gives three open
 sheets with matching boundaries. The sampled fold check cannot exclude every
 self-intersection. Arbitrary trims, corners and sewing are outside this operation.
 
+## Cut a wheel opening
+
+The [wheel arch](../../../fixtures/Canonical/EquationSurfaces/wheel-arch.firmament)
+keeps the wheel centre and radius in a side-view `Curve2`. The panel owns the
+cut. To allow another 4 mm of radial clearance, edit only the panel.
+
+```firmament
+Panel Fender {
+    surface: Body.Flank
+    projectTrim: Body.Opening
+    trimOffset: 4mm
+    orientation: Back
+}
+```
+
+```sh
+aetheris surface-review fixtures/Canonical/EquationSurfaces/wheel-arch.firmament --panel Fender --svg arch.svg --json
+aetheris build fixtures/Canonical/EquationSurfaces/wheel-arch.firmament --output arch.step
+```
+
+- Use one exact circle or axis-aligned ellipse on `XY`, `XZ` or `YZ`.
+  Its interior is removed. The outline must cross one panel side twice and
+  stay clear of the other three. Move it away from tangencies or corners.
+  A circular `trimOffset` changes the radius in the sketch plane and defaults
+  to zero. It does not measure clearance along the curved skin.
+- The surface must project to the sketch plane with increasing affine U and V.
+  This gives each point a unique depth. An equation surface can supply that
+  graph. For fitted data, use `on`, `rangeU`, `rangeV` and `heightPoles` as
+  in the example. The ranges are lengths along the plane axes. Each row
+  corresponds to one U pole, with V varying across the row. Enter 4–128
+  poles per direction for a uniform clamped bicubic spline. Heights are
+  control coordinates along the remaining world axis (Y for XZ), in length
+  units. Surface evaluation still uses normalized parameters.
+- The panel retains the source curve reference. The split side of the
+  example becomes `SouthStart`, `Trim` and `SouthEnd`. The STEP sheet carries
+  a spatial edge and its parameter-space curve on the support.
+- Read `trim` in the review JSON for sampled projection and lift errors.
+  The support review alone cannot say how closely a fitted net reproduces
+  the original measurements. Check those independently.
+
 ## Fields and limits
 
-- Declare up to 32 named surfaces in plain, unplaced Concept Structs. The frame
-  is `World` in definition coordinates. Specify `on: World` or omit it.
+- Declare up to 32 named surfaces in plain, unplaced Concept Structs. For equation
+  surfaces the frame is `World` in definition coordinates. Specify `on: World` or omit it.
 - `parameters` gives two distinct local Float names in U, V order. `domainU`
   and `domainV` are finite increasing dimensionless pairs.
 - `from` returns a Point3 with three Length coordinates. Ordinary typed Functions,

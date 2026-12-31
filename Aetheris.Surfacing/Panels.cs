@@ -81,6 +81,7 @@ public sealed record PanelIr(
     string? Material,
     SemanticValue SemanticValue)
 {
+    public ProjectedTrim? Trim { get; internal init; }
     public BoundedParametricPatch3 AuthoredPatch => SurfaceConstruction.AuthoredPatch;
     public ParametricDomain ParameterDomain => SurfaceConstruction.ParameterDomain;
     public DevelopabilityEvidence Developability => SurfaceConstruction.Developability;
@@ -103,9 +104,9 @@ public static class PanelConcept
     {
         ArgumentNullException.ThrowIfNull(panel);var diagnostics=new List<SurfacingDiagnostic>();
         var bounded=panel.ParameterDomain.U.Maximum>panel.ParameterDomain.U.Minimum&&panel.ParameterDomain.V.Maximum>panel.ParameterDomain.V.Minimum;
-        var ordered=panel.BoundaryEdges.Count is 3 or 4&&panel.BoundaryEdges.Select(edge=>edge.BoundaryOrder).SequenceEqual(Enumerable.Range(0,panel.BoundaryEdges.Count));
+        var ordered=(panel.Trim==null ? panel.BoundaryEdges.Count is 3 or 4 : panel.BoundaryEdges.Count==panel.Trim.Segments.Count)&&panel.BoundaryEdges.Select(edge=>edge.BoundaryOrder).SequenceEqual(Enumerable.Range(0,panel.BoundaryEdges.Count));
         if(!bounded)diagnostics.Add(new("panel-concept-unbounded-surface","PanelConcept requires a bounded surface domain."));
-        if(!ordered)diagnostics.Add(new("panel-concept-boundary-invalid","PanelConcept requires a closed ordered three- or four-edge boundary."));
+        if(!ordered)diagnostics.Add(new("panel-concept-boundary-invalid","PanelConcept requires a closed ordered boundary matching the panel trim."));
         return new(bounded,ordered,panel.Orientation is not null,diagnostics);
     }
 }
@@ -145,6 +146,16 @@ public static class PanelFactory
 
     public static PanelResult FromEquation(string name, PanelConstruction surface, PanelOrientation orientation,
         double? thickness, string? material) => Create(surface with { StableId = name }, orientation, thickness, material);
+
+    public static PanelResult ProjectOutside(string name,PanelConstruction surface,ProjectedOutline outline,
+        PanelOrientation orientation,double? thickness=null,string? material=null)
+    {
+        var spline=surface.Support.BSplineSurfaceWithKnots ?? throw new ArgumentException("Expected a spline support.");
+        var trim=ProjectedTrim.Create(spline,outline);
+        return Create(surface with { StableId=name },orientation,thickness,material,
+            trim.Segments.Select(segment=>Wrap(segment.Curve)).ToArray(),
+            trim.Segments.Select(segment=>segment.Name=="Trim" ? outline.StableId : name+":"+segment.Name).ToArray(),trim);
+    }
 
     public static PanelConstruction ParametricConstruction(ParametricSurfaceIr source,
         int controlCountU = 17, int controlCountV = 17, double tolerance = .1, double? maxCurvatureErrorPerMm = null)
@@ -292,7 +303,7 @@ public static class PanelFactory
         double? thickness,
         string? material,
         IReadOnlyList<DirectedCurve>? explicitCurves = null,
-        IReadOnlyList<string>? sourceIds = null)
+        IReadOnlyList<string>? sourceIds = null, ProjectedTrim? trim = null)
     {
         var diagnostics = new List<SurfacingDiagnostic>();
         if (thickness is { } t && (!double.IsFinite(t) || t <= 0))
@@ -301,13 +312,14 @@ public static class PanelFactory
             diagnostics.Add(new("panel-open-boundary", "Panel requires a bounded parameter domain."));
 
         var curves = explicitCurves ?? ExtractSupportBoundary(construction.Support);
-        if (curves.Count != 4)
-            diagnostics.Add(new("panel-incomplete-boundary", $"Panel M0 requires four ordered boundary edges; received {curves.Count}."));
+        var names = trim?.Segments.Select(e=>e.Name).ToArray() ?? EdgeNames;
+        if (curves.Count != names.Length)
+            diagnostics.Add(new("panel-incomplete-boundary", $"Expected {names.Length} ordered boundary edges, received {curves.Count}."));
         if (diagnostics.Count > 0) return new(null, diagnostics);
 
         orientation ??= PanelOrientation.Front;
         sourceIds ??= EdgeNames.Select(name => construction.StableId + ":" + name.ToLowerInvariant()).ToArray();
-        var edgeDrafts = EdgeNames.Select((name, index) => (name, curve: curves[index], sourceId: sourceIds[index])).ToArray();
+        var edgeDrafts = names.Select((name, index) => (name, curve: curves[index], sourceId: sourceIds[index])).ToArray();
         if (!orientation.SameSense)
             edgeDrafts = edgeDrafts.Reverse().Select(item => (item.name, curve: Reverse(item.curve), item.sourceId)).ToArray();
 
@@ -324,7 +336,7 @@ public static class PanelFactory
                 item.curve.Direction, item.sourceId, provenance, semantic);
         }).ToArray();
 
-        ValidateBoundary(construction, edges, diagnostics, extracted: explicitCurves is null);
+        ValidateBoundary(construction, edges, diagnostics, explicitCurves is null,trim);
         if (diagnostics.Count > 0) return new(null, diagnostics);
 
         var cornerPoints = new Dictionary<string, Point3D>(StringComparer.Ordinal)
@@ -344,13 +356,13 @@ public static class PanelFactory
         var members = edges.Select(edge => edge.SemanticValue).Concat(corners.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => pair.Value.SemanticValue)).ToArray();
         var root = new SemanticValue(panelId, new("Panel"), exposedMembers: members,
             provenance: construction.Provenance.Select(p => new SemanticProvenance("surface-construction", panelId, $"{p.SourceIdentity}:{p.Role}")));
-        var panel = new PanelIr(panelId, construction, edges, corners, orientation, thickness, material, root);
+        var panel = new PanelIr(panelId, construction, edges, corners, orientation, thickness, material, root) { Trim=trim };
         diagnostics.AddRange(SemanticValueValidator.Validate(root).Select(item => new SurfacingDiagnostic(item.Code, item.Message)));
         return diagnostics.Count == 0 ? new(panel, []) : new(null, diagnostics);
     }
 
     private static void ValidateBoundary(PanelConstruction construction, IReadOnlyList<PanelEdgeIr> edges,
-        ICollection<SurfacingDiagnostic> diagnostics, bool extracted)
+        ICollection<SurfacingDiagnostic> diagnostics, bool extracted,ProjectedTrim? trim)
     {
         const double tolerance = 1e-6;
         if (edges.Select(edge => edge.StableId).Distinct(StringComparer.Ordinal).Count() != edges.Count)
@@ -360,6 +372,9 @@ public static class PanelFactory
         for (var i = 0; i < edges.Count; i++)
             if ((edges[i].End - edges[(i + 1) % edges.Count].Start).Length > tolerance)
                 diagnostics.Add(new("panel-boundary-orientation-inconsistent", $"Boundary edge '{edges[i].Name}' does not end at '{edges[(i + 1) % edges.Count].Name}' within {tolerance:G} mm."));
+        // ProjectedTrim has checked the coupled 3D and UV curves on each span.
+        // The affine graph and strict single-side crossing give a simple loop.
+        if (trim != null) return;
         // A fitted edge lies exactly on its spline, while the law may be up to
         // maxDeviation away. Keep the trim check at modelling precision.
         Func<double,double,Point3D> boundaryPoint = construction.Evaluate;

@@ -18,7 +18,7 @@ internal static class SurfaceReviewSheet
     private static string Metric(double x) => x.ToString("G4",CultureInfo.InvariantCulture);
     private static string Escape(string label) => SecurityElement.Escape(label)!;
 
-    internal static string Draw(FirmamentEquationSurface law, SurfaceReviewReport report,IReadOnlyList<FirmamentEquationSurface> laws)
+    internal static string Draw(FirmamentEquationSurface law, SurfaceReviewReport report,IReadOnlyList<FirmamentEquationSurface> laws,PanelIr? panel)
     {
         var spline = law.Construction.Support.BSplineSurfaceWithKnots!;
         var jets = new CubicSurfaceJets(spline);
@@ -40,6 +40,37 @@ internal static class SurfaceReviewSheet
         Text(50,46,"AETHERIS     /     SURFACE REVIEW",16,"#09695f",700);
         Text(50,96,law.Name.Length > 42 ? law.Name[..39]+"…" : law.Name,32,"#112c47",700);
         Text(870,53,$"{law.Certificate.ControlCountU} × {law.Certificate.ControlCountV} controls     /     {report.Samples} one-sided samples",19);
+        if (panel?.Trim is { } trim)
+        {
+            var evidence=trim.Evidence;
+            Text(870,92,$"{panel.StableId}    /    {evidence.Plane} projection",19);
+            Heading(50,171,"01    Trimmed sheet");
+            Heading(510,171,"02    Unwrapped stripes");
+            Heading(970,171,"03    Normal curvature");
+            var (world,uv,curvature,limit)=Raster(law,jets,null,trim);
+            Image(50,world);
+            Image(510,uv);
+            Image(970,curvature);
+            var trace=Enumerable.Range(0,801).Select(i=>trim.At(i/800d)).ToArray();
+            var path=string.Join(" L",trace.Select(p=>F(510+420*p.U)+","+F(530-330*p.V)));
+            svg.AppendLine($"""<path d="M{path}" fill="none" stroke="#d8631e" stroke-width="2.4"/>""");
+            Text(50,562,"Zebra reflections    /    Orange marks the projected boundary in parameter space");
+            Text(970,562,$"Retained UV   ·   |kV|   ·   0 to {Metric(limit)} /mm");
+            Heading(50,639,"04    Depth along the cut");
+            var depth=trace.Select(p=>jets.Evaluate(p.U,p.V).Point).Select(p=>evidence.Plane switch
+                { "XY"=>p.Z, "XZ"=>p.Y, _=>p.X }).ToArray();
+            double low=depth.Min(),high=depth.Max();
+            Text(50,674,$"From {F(low)} to {F(high)} mm   /   increasing edge parameter");
+            var profile=string.Join(" L",depth.Select((z,i)=>F(52+685*i/800d)+","+F(840-125*(z-low)/Math.Max(1e-9,high-low))));
+            svg.AppendLine($"""<path d="M{profile}" fill="none" stroke="#00877c" stroke-width="3"/>""");
+            Heading(820,639,"05    Boundary checks");
+            Text(820,676,evidence.Outline,18,"#09695f",600);
+            Text(820,720,$"{evidence.SplitSide} split   /   {panel.BoundaryEdges.Count} edges   /   {evidence.Spans} trim spans");
+            Text(820,767,$"Peak projection error    {Metric(evidence.MaximumProjectionErrorMm)} mm");
+            Text(820,813,$"Peak curve-to-surface gap    {Metric(evidence.MaximumLiftErrorMm)} mm");
+            Text(50,921,"Trim errors are sampled on the realized spline. Check the fit to the design source separately.");
+            return svg.AppendLine("</svg>").ToString();
+        }
         if (blend != null) Text(870,92,$"Boundary law residual {Metric(report.PositionMm.Value)} mm",19);
         else Text(870,92,$"Peak position {Metric(report.PositionMm.Value*1000)} µm     /     Normal {Metric(report.NormalDegrees.Value)}°",19);
         Heading(50,171,strip == null ? "01    Equation" : "01    Joined surfaces");
@@ -129,9 +160,10 @@ internal static class SurfaceReviewSheet
 
     // Both meshes use the same world projection and depth test. The error map
     // stays in UV so that the hidden side of a folded sheet is still visible.
-    private static (byte[],byte[],byte[],double) Raster(FirmamentEquationSurface law,CubicSurfaceJets jets,Strip? strip)
+    private static (byte[],byte[],byte[],double) Raster(FirmamentEquationSurface law,CubicSurfaceJets jets,Strip? strip,ProjectedTrim? trim=null)
     {
         const int nx=420, ny=165;
+        var unwrapped=strip!=null || trim!=null;
         var a = new Node[(nx+1)*(ny+1)];
         var b = new Node[a.Length];
         var heat = new byte[Width*Height*4];
@@ -142,16 +174,17 @@ internal static class SurfaceReviewSheet
             var u = i/(double)nx;
             var v = j/(double)ny;
             var k = j*(nx+1)+i;
-            var src = strip?.At(u,v) ?? Source(law,u,v);
             var fit = jets.Evaluate(u,v);
+            var src = trim!=null ? fit : strip?.At(u,v) ?? Source(law,u,v);
             a[k] = Project(src);
-            b[k] = strip == null ? Project(fit) : a[k] with { X=u*Width,Y=v*Height };
+            b[k] = !unwrapped ? Project(fit) : a[k] with { X=u*Width,Y=v*Height };
             if (i == nx || j == ny) continue;
-            values[j*nx+i] = strip == null
+            if (trim!=null && !trim.Contains(u,v)) continue;
+            values[j*nx+i] = !unwrapped
                 ? SurfaceReview.Angle(SurfaceReview.Reflection(Normal(src)),SurfaceReview.Reflection(Normal(fit)))
                 : Math.Abs(fit.Dvv.Dot(Normal(fit)))/fit.Dv.LengthSquared;
         }
-        var peak = strip == null ? .05 : values.Max();
+        var peak = !unwrapped ? .05 : values.Max();
         for (var j=0; j<ny; j++)
         for (var i=0; i<nx; i++)
         {
@@ -160,6 +193,7 @@ internal static class SurfaceReviewSheet
             for (int c=0;c<2;c++)
             {
                 int m = 4*((Height-1-j*4-r)*Width+i*2+c);
+                if (trim!=null && !trim.Contains((i*2+c+.5)/Width,(j*4+r+.5)/Height)) continue;
                 heat[m] = (byte)(80+90*Math.Sin(Math.PI*t)-35*t);
                 heat[m+1] = (byte)(48+125*Math.Sin(Math.PI*t)+55*t);
                 heat[m+2] = (byte)(15+235*t*t);
@@ -178,18 +212,21 @@ internal static class SurfaceReviewSheet
             for (var k=0; k<nodes.Length; k++)
             {
                 var node = nodes[k];
-                nodes[k] = strip != null && nodes == b ? node with { Y = Height-node.Y } : node with { X = Width*.5+scale*(node.X-(minX+maxX)*.5),
+                nodes[k] = unwrapped && nodes == b ? node with { Y = Height-node.Y } : node with { X = Width*.5+scale*(node.X-(minX+maxX)*.5),
                     Y = Height*.5-scale*(node.Y-(minY+maxY)*.5) };
                 if (k <= nx || k%(nx+1)==0) continue;
-                Triangle(nodes[k-nx-2],nodes[k-nx-1],nodes[k],pixels,depth);
-                Triangle(nodes[k-nx-2],nodes[k],nodes[k-1],pixels,depth);
+                var u=(k%(nx+1)-1)/(double)nx;
+                var v=(k/(nx+1)-1)/(double)ny;
+                Triangle(nodes[k-nx-2],nodes[k-nx-1],nodes[k],pixels,depth,trim,u,v,1d/nx,1d/ny,true);
+                Triangle(nodes[k-nx-2],nodes[k],nodes[k-1],pixels,depth,trim,u,v,1d/nx,1d/ny,false);
             }
             return pixels;
         }
         return (Paint(a),Paint(b),heat,peak);
     }
 
-    private static void Triangle(Node a,Node b,Node c,byte[] pixels,double[] depth)
+    private static void Triangle(Node a,Node b,Node c,byte[] pixels,double[] depth,
+        ProjectedTrim? trim,double u,double v,double du,double dv,bool lower)
     {
         double dx=b.X-a.X, dy=b.Y-a.Y, ex=c.X-a.X, ey=c.Y-a.Y;
         var det = dx*ey-ex*dy;
@@ -204,6 +241,7 @@ internal static class SurfaceReviewSheet
             var s = ((x-a.X)*ey-(y-a.Y)*ex)/det;
             var t = ((y-a.Y)*dx-(x-a.X)*dy)/det;
             if (s < -1e-9 || t < -1e-9 || s+t>1+1e-9) continue;
+            if (trim!=null && !trim.Contains(u+du*(lower ? s+t : s),v+dv*(lower ? t : s+t))) continue;
             var k = y*Width+x;
             var z = a.Depth+s*(b.Depth-a.Depth)+t*(c.Depth-a.Depth);
             if (z <= depth[k]) continue;

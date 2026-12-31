@@ -41,7 +41,7 @@ public static class FirmamentPanelCompiler
 
     internal static FirmamentPanelCompilation Bind(SyntaxParseResult syntax,
         IReadOnlyList<ConceptIrTemplateInstantiation>? templateInstantiations = null,
-        IReadOnlyList<FirmamentEquationSurface>? surfaces = null)
+        IReadOnlyList<FirmamentEquationSurface>? surfaces = null, IReadOnlyList<FirmamentEquationCurve>? curves = null)
     {
         var parseWatch = Stopwatch.StartNew();
         var diagnostics = syntax.Diagnostics.Select(d => d.Code + ": " + d.Message).ToList();
@@ -62,7 +62,7 @@ public static class FirmamentPanelCompiler
             try
             {
                 var fields = new FirmamentSyntaxFields(declaration, diagnostics);
-                var panel = CompilePanel(fields, diagnostics, surfaces);
+                var panel = CompilePanel(fields, diagnostics, surfaces, curves);
                 fields.Complete();
                 if (panel is not null) panels.Add(panel);
             }
@@ -97,7 +97,7 @@ public static class FirmamentPanelCompiler
         }
     }
 
-    private static PanelIr? CompilePanel(FirmamentSyntaxFields fields, List<string> diagnostics, IReadOnlyList<FirmamentEquationSurface>? surfaces)
+    private static PanelIr? CompilePanel(FirmamentSyntaxFields fields, List<string> diagnostics, IReadOnlyList<FirmamentEquationSurface>? surfaces, IReadOnlyList<FirmamentEquationCurve>? curves)
     {
         var declaration = fields.Declaration;
         var name = declaration.Name?.Text ?? "";
@@ -119,7 +119,21 @@ public static class FirmamentPanelCompiler
             var id = FirmamentSyntaxValues.Reference(surfaceField);
             if (id is null || surfaces?.SingleOrDefault(s => s.Name == id) is not { } law)
             { diagnostics.Add($"{MissingSurface}:{name}:Select a named Concept surface or provide a surface definition."); return null; }
-            var panel = PanelFactory.FromEquation(name, law.Construction, orientation, thickness, material);
+            PanelResult panel;
+            if (fields.Take("projectTrim") is { } trim)
+            {
+                var curveName=FirmamentSyntaxValues.Reference(trim);
+                var source=curves?.SingleOrDefault(c=>c.Name==curveName);
+                if (source is not { ElementType:"Point2", GeometryKind:"Circle" or "Ellipse", Representation:"Exact" })
+                    throw new ArgumentException("projectTrim requires a named exact circle or ellipse Curve2 on a principal plane.");
+                var geometry=source.Segments.Single().Controls;
+                var offset=fields.Take("trimOffset") is { } extra ? Measure(extra,"mm","trimOffset") : 0;
+                if (offset!=0 && source.GeometryKind!="Circle")
+                    throw new ArgumentException("Only a circular outline admits a constant trimOffset.");
+                panel=PanelFactory.ProjectOutside(name,law.Construction,new(source.StableId,source.Frame,
+                    geometry[0][0],geometry[0][1],geometry[1][0]+offset,geometry[1][1]+offset),orientation,thickness,material);
+            }
+            else panel = PanelFactory.FromEquation(name, law.Construction, orientation, thickness, material);
             foreach (var d in panel.Diagnostics) diagnostics.Add($"{d.Code}:{name}:{d.Message}");
             return panel.Panel;
         }

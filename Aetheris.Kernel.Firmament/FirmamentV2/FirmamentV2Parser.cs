@@ -676,7 +676,7 @@ public static partial class FirmamentV2Parser
         }
         if (domainDeclarations.Any(d => d.Type.Name.Text == "Panel" && !d.Modifiers.Any(m => m.Name.Text == "Template")))
         {
-            var panelCompilation = FirmamentPanelCompiler.Bind(syntax, templateExpansion.Instantiations, canonicalStaticExpansion.Document?.EquationSurfaces);
+            var panelCompilation = FirmamentPanelCompiler.Bind(syntax, templateExpansion.Instantiations, canonicalStaticExpansion.Document?.EquationSurfaces, canonicalStaticExpansion.Document?.EquationCurves);
             diagnostics.AddRange(panelCompilation.Diagnostics);
             diagnostics.Add(panelCompilation.IsSuccess ? "firmament-v2-parse-succeeded" : "firmament-v2-parse-failed");
             if (!panelCompilation.IsSuccess)

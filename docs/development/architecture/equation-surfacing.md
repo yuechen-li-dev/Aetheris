@@ -217,3 +217,52 @@ To replay the constant control, replace the four pairs in order by
 The constant fit should miss the tighter highlight and offset gates. The
 largest remaining reflected-ray change occurs near (1245, 853.74, 765.51) mm.
 Wheel trims and multi-support junctions remain separate work.
+
+### S5 — Project the coupe front wheel opening
+
+The lateral panel covers X = 530–1440 and Z = 165–730 mm. The positive-Y
+skin comes from `demos/cars/pipeline/coupe.py`. Solve the field at fixed XZ,
+then fit a bicubic height net to the resulting Y coordinates. The independent
+outline has centre (985, 333) mm and radius 366 mm. A 4 mm clearance edit
+keeps the same support and the same `panel:Fender:edge:trim` identity.
+
+The compiler checks the projected spline coefficients against the Greville
+coordinates for an affine graph. The clockwise cut replaces part of the
+outer wire. Split at support knots and fit paired quintic UV and XYZ splines
+with shared endpoints and tangents. Check intermediate positions against
+the projected target and the lifted trace, then run the usual pcurve checks
+on export. On the first 36 × 26 support this reduced the edge from 1,986
+cubic poles to 646 quintic poles. That support missed the original skin by
+0.0733 mm on the enlarged opening, beyond the 0.05 mm edge budget. The
+48 × 36 fit passed both cuts.
+
+| Opening | Edge poles | Peak / RMS Y error at edge (mm) | Peak lift after rewrite (mm) | Edge drift (mm) | Absolute area change (mm²) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| R366 | 830 | 0.01841 / 0.00903 | 3.88e−8 | 9.16e−10 | 8.08e−6 |
+| R370 | 838 | 0.04345 / 0.02125 | 4.75e−8 | 9.35e−10 | 1.04e−4 |
+
+FreeCAD 1.0.2 (OCCT 7.8.1) read, rewrote and reopened AP242. Each read
+gave one valid outward sheet face, one closed six-edge wire and zero
+misclassifications on an 83 × 59 grid. Both reopened edges stayed within
+5e−10 mm of the intended XZ radius at the 4,100 sample locations. Compare
+the reopened points to the original field along Y at the same XZ. The
+largest retained-skin discrepancy was 0.04509 mm. These are sampled errors.
+Exchange drift measures the change between OCCT reads and excludes the
+initial skin fitting error.
+
+Run from the repository root with the CLI on PATH. Use FreeCAD's Python
+for the middle check with STEP export set to AP242. The final comparison
+uses ordinary Python with NumPy and SciPy. Running `fit-coupe-arch.py`
+without arguments prints the source for the nominal fixture.
+
+```sh
+aetheris build fixtures/Canonical/EquationSurfaces/wheel-arch.firmament --output arch.step
+aetheris surface-review fixtures/Canonical/EquationSurfaces/wheel-arch.firmament --panel Fender --svg arch.svg --json
+python scripts/check-coupe-arch.py arch.step arch-reread.step --radius 366 --points arch-points.json
+python scripts/fit-coupe-arch.py --compare arch-points.json
+```
+
+Repeat with `trimOffset: 4mm` in `Panel Fender`, new output names and
+`--radius 370`. The native importer still expects a solid. This experiment
+covers one open sheet and excludes the wheel return, liner, cuts across
+several supports and sewing into a complete body.

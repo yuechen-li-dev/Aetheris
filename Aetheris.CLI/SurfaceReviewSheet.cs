@@ -20,7 +20,7 @@ internal static class SurfaceReviewSheet
 
     internal static string Draw(FirmamentEquationSurface law, SurfaceReviewReport report,IReadOnlyList<FirmamentEquationSurface> laws,PanelIr? panel)
     {
-        var spline = law.Construction.Support.BSplineSurfaceWithKnots!;
+        var spline = panel?.RealizedSpline ?? law.Construction.Support.BSplineSurfaceWithKnots!;
         var jets = new CubicSurfaceJets(spline);
         CubicSurfaceJets Parent(string id) => new(laws.Single(s=>s.StableId==id).Construction.Support.BSplineSurfaceWithKnots!);
         var blend = report.Blend;
@@ -72,7 +72,10 @@ internal static class SurfaceReviewSheet
             Text(820,720,$"{evidence.RetainedSide} · {trim.LoopCount} wires   /   {panel.BoundaryEdges.Count} edges   /   {evidence.Spans} spans");
             Text(820,767,$"Peak projection error    {Metric(evidence.MaximumProjectionErrorMm)} mm");
             Text(820,813,$"Peak curve-to-surface gap    {Metric(evidence.MaximumLiftErrorMm)} mm");
-            Text(50,921,"Trim errors are sampled on the realized spline. Check the fit to the design source separately.");
+            Text(50,921,evidence.RecessMm>0
+                ? $"Normal recess {F(evidence.RecessMm)} mm    /    Peak sampled offset error {Metric(evidence.MaximumRecessResidualMm)} mm"
+                : evidence.GapMm>0 ? $"Projected panel gap {F(evidence.GapMm)} mm    /    {F(evidence.GapMm/2)} mm per side"
+                : "Trim errors are sampled on the realized spline. Check the fit to the design source separately.");
             return svg.AppendLine("</svg>").ToString();
         }
         if (blend != null) Text(870,92,$"Boundary law residual {Metric(report.PositionMm.Value)} mm",19);

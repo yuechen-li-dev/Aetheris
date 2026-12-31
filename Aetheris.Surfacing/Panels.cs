@@ -81,6 +81,8 @@ public sealed record PanelIr(
     string? Material,
     SemanticValue SemanticValue)
 {
+    /// <summary>The exported sheet. The construction retains the unrecessed master.</summary>
+    public BSplineSurfaceWithKnots? RealizedSpline => Trim?.RecessedSupport ?? SurfaceConstruction.Support.BSplineSurfaceWithKnots;
     public string? Stitch { get; init; }
     public ProjectedTrim? Trim { get; internal init; }
     public BoundedParametricPatch3 AuthoredPatch => SurfaceConstruction.AuthoredPatch;
@@ -156,10 +158,14 @@ public static class PanelFactory
     }
 
     public static PanelResult ProjectPath(string name,PanelConstruction surface,string id,string plane,
-        IReadOnlyList<OutlineVertex> vertices,bool inside,PanelOrientation orientation,double? thickness=null,string? material=null)
+        IReadOnlyList<OutlineVertex> vertices,bool inside,PanelOrientation orientation,double? thickness=null,string? material=null,
+        PeriodicOutline? outline=null,double recess=0)
     {
         var spline=surface.Support.BSplineSurfaceWithKnots ?? throw new ArgumentException("Expected a spline support.");
-        return Trimmed(name,surface,ProjectedTrim.Clip(spline,id,plane,vertices,inside),orientation,thickness,material);
+        if (recess<0 || !double.IsFinite(recess) || recess>0 && !inside)
+            throw new ArgumentException("Use a non-negative recess on a retained Inside panel.");
+        var trim=ProjectedTrim.Project(spline,id,plane,vertices,inside,outline,recess,orientation.SameSense);
+        return Trimmed(name,surface,trim,orientation,thickness,material);
     }
 
     private static PanelResult Trimmed(string name,PanelConstruction surface,ProjectedTrim trim,

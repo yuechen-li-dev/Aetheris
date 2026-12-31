@@ -264,7 +264,7 @@ Model Insert {
 }
 ```
 
-`Outline2` connects 3–4096 length pairs with straight segments and closes
+By default `Outline2` connects 3–4096 length pairs with straight segments and closes
 automatically. Use either winding. Omit the repeated final point. For a
 smooth design law, supply a closed `Curve2` with `representation: Approximate`
 and an explicit `maxDeviation`. The panel follows its bounded polyline.
@@ -286,6 +286,50 @@ Omit `stitch` to keep sheets independent.
 aetheris build fixtures/Canonical/EquationSurfaces/coupe-glazing.firmament --output glazing.step
 aetheris surface-review fixtures/Canonical/EquationSurfaces/coupe-glazing.firmament --panel ForwardGlazing --svg glass.svg --json
 ```
+
+## Set a door gap or recess a pane
+
+The [door and surround](../../../fixtures/Canonical/EquationSurfaces/coupe-shutline.firmament)
+share one `Outline2` with `interpolation: PeriodicCubic` and `gap: 4.2mm`.
+The stations define the centre of the gap. Use `retain: Inside` for the
+insert and `retain: Outside` for the opening. Each rim moves 2.1 mm from
+that centre along the normal **in the sketch plane**. Reversing the station
+order preserves the retained side. The measured distance across a steeply
+sloped 3D surface can be substantially larger.
+
+The [side glass](../../../fixtures/Canonical/EquationSurfaces/coupe-pane.firmament)
+uses the same spline option with no gap. Its panels share a recess.
+
+```firmament
+Panel ForwardGlazing {
+    surface: Body.Forward
+    projectTrim: Body.Perimeter
+    retain: Inside
+    recess: 3.5mm
+    stitch: Glazing
+    orientation: Back
+}
+```
+
+- Supply 4–256 length pairs, with no repeated last station. The periodic
+  cubic interpolates the stations using cumulative chord length. The centre
+  curve is C2. The realized trim fits coupled, tangent-continuous spline
+  curves in space and UV. `gap` defaults to zero. Choose a smaller
+  non-negative gap or soften corners if an offset pinches or crosses itself.
+- `recess` moves the retained insert inward, opposite its oriented normal.
+  Use the same depth on both sides of a stitch. The compiler projects onto
+  the original surface, then transfers the parameter-space cut to the recessed
+  surface. The projected gap applies **before** recession. Recess does not
+  construct walls, a lip or a thickened solid.
+- A recess needs a regular bicubic graph with simple internal knots. Refine
+  the master or reduce the depth if a sampled fold occurs or the largest
+  sampled normal-offset vector residual exceeds 0.01 mm. This check covers
+  the retained region and its edges. It cannot certify global injectivity.
+- Run `surface-review --panel ForwardGlazing --json` with the example file.
+  `trim` reports the gap, recess, residual and edge errors. The certificate
+  and whole-surface review describe the master. The trimmed preview shows
+  the realized pane. Preserve surface curves (pcurves) during STEP exchange
+  to keep each edge's parameterization on its face.
 
 ## Fields and limits
 

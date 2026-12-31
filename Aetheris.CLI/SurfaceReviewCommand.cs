@@ -50,6 +50,8 @@ internal static class SurfaceReviewCommand
                 throw new ArgumentException("Choose a panel with --panel to review its own boundary.");
             selected ??= consumers.FirstOrDefault();
             var trim = selected?.Trim?.Evidence;
+            if (trim is {RecessMm:>0} && match!=null)
+                throw new ArgumentException("Join review compares master edges. Select the unrecessed surfaces explicitly.");
             var review = SurfaceReview.Measure(law.Construction);
             SurfaceJoin? boundary = null;
             if (match is { } pair)
@@ -75,6 +77,8 @@ internal static class SurfaceReviewCommand
                 stdout.WriteLine($"Curvature error {review.CurvatureErrorPerMm.Value:G6}/mm   Jump {review.CurvatureJumpPerMm.Value:G6}/mm");
                 if (trim!=null)
                     stdout.WriteLine($"Trim {trim.Outline} across {trim.SplitSide}   {trim.Spans} spans   outline {trim.MaximumProjectionErrorMm:G5} mm   lift {trim.MaximumLiftErrorMm:G5} mm");
+                if (trim is { GapMm: >0 }) stdout.WriteLine($"Projected panel gap {trim.GapMm:G6} mm");
+                if (trim is { RecessMm: >0 }) stdout.WriteLine($"Normal recess {trim.RecessMm:G6} mm   peak sampled error {trim.MaximumRecessResidualMm:G5} mm   support review refers to the master");
                 if (review.Blend is { } blend)
                 {
                     stdout.WriteLine("Fit errors refer to the boundary construction on realized supports.");

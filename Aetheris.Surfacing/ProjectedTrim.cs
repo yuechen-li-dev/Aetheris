@@ -13,6 +13,9 @@ public sealed record TrimEvidence(string Outline,string Plane,string SplitSide,i
 {
     public string OutlineKind { get; init; } = "Conic";
     public string RetainedSide { get; init; } = "Outside";
+    public double GapMm { get; init; }
+    public double RecessMm { get; init; }
+    public double MaximumRecessResidualMm { get; init; }
     public int WireCount { get; init; } = 1;
 }
 internal sealed record SheetSegment(string Name,BSpline3Curve Curve,PcurveGeometry Trace);
@@ -20,7 +23,7 @@ internal sealed record SheetSegment(string Name,BSpline3Curve Curve,PcurveGeomet
 /// <summary>Directed outer and optional inner wires on a graph, with paired spatial and UV edges.</summary>
 public sealed partial class ProjectedTrim
 {
-    public TrimEvidence Evidence { get; }
+    public TrimEvidence Evidence { get; private set; }
     internal IReadOnlyList<SheetSegment> Segments { get; }
     private ProjectedTrim(TrimEvidence evidence,IReadOnlyList<SheetSegment> segments)
         => (Evidence,Segments)=(evidence,segments);
@@ -232,7 +235,7 @@ public sealed partial class ProjectedTrim
             var previous=0d;
             foreach (var t in cuts.Skip(1))
             {
-                if (t-previous<1e-10) continue;
+                if (t!=1 && (t-previous<1e-10 || 1-t<1e-10)) continue;
                 Split(previous,sample(previous),t,sample(t),0);
                 previous=t;
             }

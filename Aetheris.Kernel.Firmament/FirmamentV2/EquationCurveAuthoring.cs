@@ -10,6 +10,7 @@ public sealed record FirmamentEquationCurve(string StableId, string Name, string
     double? MaxDeviation, double ErrorBound, IReadOnlyList<FirmamentEquationCurveSegment> Segments,
     bool Closed, bool Periodic, string Equation, FirmamentV2SourceSpan? SourceSpan)
 {
+    [System.Text.Json.Serialization.JsonIgnore] public Aetheris.Surfacing.PeriodicOutline? SplineOutline { get; init; }
     public IReadOnlyList<string> GeneratedGuides { get; init; } = [];
 }
 public sealed record FirmamentEquationCurveSegment(double Start, double End, string Kind,

@@ -72,6 +72,10 @@ internal static partial class ConceptPointAuthoring
                 if (d.Type.Name.Text=="Outline2")
                 {
                     var frame=Choice("on","XY");
+                    var mode=Choice("interpolation","Linear");
+                    if (mode is not ("Linear" or "PeriodicCubic"))
+                        throw new FormatException("Use Linear or PeriodicCubic interpolation.");
+                    var gap=mode=="PeriodicCubic" && Take("gap") is { } width ? Scalar(width,"mm") : 0;
                     if (frame is not ("XY" or "XZ" or "YZ") || Take("vertices") is not SequenceSyntax
                         { Kind: SequenceKind.List, Items.Count: >=3 and <=4096 } vertices || fields.Count!=0 ||
                         outlines.Count>=128 || outlines.Any(c=>c.Name==id))
@@ -83,9 +87,14 @@ internal static partial class ConceptPointAuthoring
                             throw new FormatException("Each outline vertex needs two length coordinates.");
                         return pair.Items.Select(p=>Scalar(p.Value,"mm")).ToArray();
                     }).ToArray();
-                    var lines=xy.Select((point,i)=>new FirmamentEquationCurveSegment(i,i+1,"Line",[point,xy[(i+1)%xy.Length]])).ToArray();
-                    outlines.Add(new("concept-curve:"+id,id,"Point2","t",0,xy.Length,frame,"Exact","Polyline",null,0,lines,true,false,
-                        FirmamentSyntaxWriter.Expression(vertices),scalars?.OriginalPointSpan(d.Span,source) ?? d.Span));
+                    var spline=mode=="PeriodicCubic" ? new PeriodicOutline(xy.Select(p=>new OutlineVertex(p[0],p[1])).ToArray(),gap) : null;
+                    var segments=spline?.Spans.Select(c=>new FirmamentEquationCurveSegment(c.Start,c.End,"CubicBezier",
+                        [[c.A.X,c.A.Y],[c.B.X,c.B.Y],[c.C.X,c.C.Y],[c.D.X,c.D.Y]])).ToArray() ??
+                        xy.Select((point,i)=>new FirmamentEquationCurveSegment(i,i+1,"Line",[point,xy[(i+1)%xy.Length]])).ToArray();
+                    outlines.Add(new("concept-curve:"+id,id,"Point2","t",0,segments[^1].End,frame,"Exact",
+                        spline==null ? "Polyline" : "PeriodicCubic",null,0,segments,true,spline!=null,
+                        FirmamentSyntaxWriter.Expression(vertices),scalars?.OriginalPointSpan(d.Span,source) ?? d.Span)
+                        { SplineOutline=spline });
                     changes.Add((d.Span,Blank(source.Substring(d.Span.Start,d.Span.Length))));
                     continue;
                 }

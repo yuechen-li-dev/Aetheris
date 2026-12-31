@@ -16,7 +16,7 @@ public static class SurfacePatchBrepMaterializer
     public static BrepBody MaterializeSheet(BSplineSurfaceWithKnots spline) => MaterializeSheet(spline,null);
 
     public static BrepBody MaterializeSheet(PanelIr panel) => MaterializeSheet(
-        panel.SurfaceConstruction.Support.BSplineSurfaceWithKnots ?? throw new ArgumentException("Expected a spline support."),
+        panel.RealizedSpline ?? throw new ArgumentException("Expected a spline support."),
         panel.Trim);
 
     internal static SheetSegment[] Rectangle(BSplineSurfaceWithKnots spline)
@@ -35,9 +35,10 @@ public static class SurfacePatchBrepMaterializer
     {
         if (panels.Count<2 || panels.Any(p=>p.Trim==null || p.Orientation!=panels[0].Orientation ||
             p.Trim.Evidence.Outline!=panels[0].Trim?.Evidence.Outline ||
+            p.Trim.Evidence.RecessMm!=panels[0].Trim?.Evidence.RecessMm ||
             p.Trim.Evidence.RetainedSide!=panels[0].Trim?.Evidence.RetainedSide))
-            throw new ArgumentException("Stitch two or more panels with the same outline, retained side and orientation.");
-        return BuildSheets(panels.Select(p=>(p.SurfaceConstruction.Support.BSplineSurfaceWithKnots!,p.Trim)).ToArray());
+            throw new ArgumentException("Stitch two or more panels with the same outline, retained side, recess and orientation.");
+        return BuildSheets(panels.Select(p=>(p.RealizedSpline!,p.Trim)).ToArray());
     }
 
     private static BrepBody BuildSheets(IReadOnlyList<(BSplineSurfaceWithKnots Surface, ProjectedTrim? Trim)> sheets)

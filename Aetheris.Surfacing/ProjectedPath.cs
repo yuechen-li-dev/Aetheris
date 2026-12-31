@@ -7,22 +7,17 @@ public readonly record struct OutlineVertex(double X,double Y);
 
 public sealed partial class ProjectedTrim
 {
-    private readonly record struct Segment(OutlineVertex A, OutlineVertex B, string Name);
+    private readonly record struct Segment(OutlineVertex A, OutlineVertex B, string Name, double From=0, double To=0);
 
-    // The sketch and the rectangular support contribute directed arcs to the same
-    // boundary. Keep material on the left. Reuse the identical clipped vertex
-    // on both arcs, including where the sketch crosses a support seam.
-    internal static ProjectedTrim Clip(BSplineSurfaceWithKnots spline,string id,string plane,
-        IReadOnlyList<OutlineVertex> points,bool inside)
+    private const double eps=1e-7; // mm
+    private static double Distance(OutlineVertex p,OutlineVertex q)=>double.Hypot(p.X-q.X,p.Y-q.Y);
+    private static double Cross(OutlineVertex p,OutlineVertex q,OutlineVertex r)=>(q.X-p.X)*(r.Y-p.Y)-(q.Y-p.Y)*(r.X-p.X);
+
+    private static double ValidatePolygon(OutlineVertex[] a)
     {
-        var (x,y,w,h)=Graph(spline,plane);
-        const double eps=1e-7; // mm
-        if (points.Count is < 3 or > 4096 || points.Any(p=>!double.IsFinite(p.X+p.Y)))
+        if (a.Length is < 3 or > 4096 || a.Any(p=>!double.IsFinite(p.X+p.Y)))
             throw new ArgumentException("Use 3 to 4096 finite vertices for a closed outline.");
-        var a=points.ToArray();
         int Next(int i)=>(i+1)%a.Length;
-        static double Distance(OutlineVertex p,OutlineVertex q)=>double.Hypot(p.X-q.X,p.Y-q.Y);
-        static double Cross(OutlineVertex p,OutlineVertex q,OutlineVertex r)=>(q.X-p.X)*(r.Y-p.Y)-(q.Y-p.Y)*(r.X-p.X);
         static bool Touches(OutlineVertex p,OutlineVertex q,OutlineVertex r) =>
             Math.Abs(Cross(p,q,r))<=eps*Distance(p,q) &&
             r.X>=Math.Min(p.X,q.X)-eps && r.X<=Math.Max(p.X,q.X)+eps &&
@@ -46,22 +41,37 @@ public sealed partial class ProjectedTrim
             }
         }
         if (Math.Abs(twiceArea)<eps*eps) throw new ArgumentException("The outline encloses no area.");
-        bool Retained(double u,double v)
-        {
-            double px=x+u*w,py=y+v*h;
-            bool hit=false;
-            for(int i=0;i<a.Length;i++)
-            {
-                var p=a[i]; var q=a[Next(i)];
-                if ((p.Y>py)!=(q.Y>py) && px<p.X+(py-p.Y)*(q.X-p.X)/(q.Y-p.Y)) hit=!hit;
-            }
-            return inside==hit;
-        }
+        return twiceArea;
+    }
 
+    // The sketch and the rectangular support contribute directed arcs to the same
+    // boundary. Keep material on the left. Reuse the identical clipped vertex
+    // on both arcs, including where the sketch crosses a support seam.
+    internal static ProjectedTrim Clip(BSplineSurfaceWithKnots spline,string id,string plane,
+        IReadOnlyList<OutlineVertex> points,bool inside,PeriodicOutline? source=null,
+        BSplineSurfaceWithKnots? recessed=null)
+    {
+        var (x,y,w,h)=Graph(spline,plane);
+        var path=source?.Rim(inside);
+        var a=path==null ? points.ToArray() : Witness(path);
+        var twiceArea=ValidatePolygon(a);
+        if(source!=null && source.GapMm>0)
+        {
+            // A remote neck can close before the curvature limit is reached.
+            ValidatePolygon(Witness(source));
+            ValidatePolygon(Witness(source.Rim(!inside)));
+        }
+        var Retained=path==null ? PolygonMask(a,inside,x,y,w,h) : SplineMask(path,inside,x,y,w,h);
+        int Next(int i)=>(i+1)%a.Length;
         OutlineVertex[] corners=[new(0,0),new(1,0),new(1,1),new(0,1)];
         string[] names=["South","East","North","West"];
         var sides=corners.Select((p,i)=>new List<OutlineVertex>{p,corners[(i+1)%4]}).ToArray();
         var parts=new List<Segment>();
+        var support=recessed ?? spline;
+        var breaks=new SortedSet<double>();
+        if(path!=null)
+            ClipSpline(path,support,x,y,w,h,inside==(twiceArea>0),sides,parts,breaks);
+        else
         for(int i=0;i<a.Length;i++)
         {
             var p=a[i]; var q=a[Next(i)];
@@ -103,10 +113,29 @@ public sealed partial class ProjectedTrim
                     parts.Add(new(p,q,side.Length==2 ? names[i] : names[i]+j));
             }
         }
-        var jets=new CubicSurfaceJets(spline);
+        var jets=new CubicSurfaceJets(support);
         var fit=new EdgeFit(jets);
         SheetSegment Build(Segment e)
         {
+            if (path!=null && e.From!=e.To)
+            {
+                var dt=e.To-e.From;
+                Sample Lift(double t)
+                {
+                    var (p,d)=path.At(e.From+t*dt);
+                    double u=Math.Clamp((p.X-x)/w,0,1),v=Math.Clamp((p.Y-y)/h,0,1);
+                    var jet=jets.Evaluate(u,v);
+                    double a=d.X*dt/w,b=d.Y*dt/h;
+                    return new(new(u,v,0),new(a,b,0),jet.Point,jet.Du*a+jet.Dv*b);
+                }
+                var stations=new SortedSet<double>{0,1};
+                foreach(var k in breaks)
+                {
+                    double t=(k-e.From)/dt;
+                    if(t>1e-9 && t<1-1e-9) stations.Add(t);
+                }
+                return fit.Fit(e.Name,Lift,stations);
+            }
             var du=e.B.X-e.A.X; var dv=e.B.Y-e.A.Y;
             if (double.Hypot(du*w,dv*h)<=eps) throw new ArgumentException("A clipped edge is too short. Move the seam away from the outline corner.");
             Sample At(double t)
@@ -142,7 +171,18 @@ public sealed partial class ProjectedTrim
             do
             {
                 if (!pending.Remove(current,out var e)) throw new ArgumentException("The projected boundary did not close.");
-                area+=Cross(seed.A,e.A,e.B);
+                if (path!=null && e.From!=e.To)
+                {
+                    var previous=e.A;
+                    for(int i=1;i<=32;i++)
+                    {
+                        var point=path.At(e.From+(e.To-e.From)*i/32).P;
+                        var sample=new OutlineVertex((point.X-x)/w,(point.Y-y)/h);
+                        area+=Cross(seed.A,previous,sample);
+                        previous=sample;
+                    }
+                }
+                else area+=Cross(seed.A,e.A,e.B);
                 loop.Add(Build(e));
                 current=e.B;
             } while (current!=seed.A);
@@ -154,7 +194,33 @@ public sealed partial class ProjectedTrim
         var edges=ordered.SelectMany(l=>l.Edges).ToArray();
         int spans=edges.Where(e=>e.Name.StartsWith("Trim",StringComparison.Ordinal)).Sum(e=>e.Curve.KnotValues.Count-1);
         return new(new(id,plane,split.Count==0 ? "Interior" : string.Join("+",split),spans,0,0,0,0,0,1,
-            fit.Projection,fit.Lift) { OutlineKind="Polyline", RetainedSide=inside ? "Inside" : "Outside",
+            fit.Projection,fit.Lift) { OutlineKind=path==null ? "Polyline" : "PeriodicCubic", GapMm=path?.GapMm ?? 0, RetainedSide=inside ? "Inside" : "Outside",
                 WireCount=ordered.Length },edges) { OuterCount=ordered.Length==2 ? ordered[0].Edges.Count : 0, Mask=Retained };
     }
+
+    private static Func<double,double,bool> PolygonMask(OutlineVertex[] a,bool inside,double x,double y,double w,double h)
+    {
+        int Next(int i)=>(i+1)%a.Length;
+        // Index crossing candidates once. The review raster asks this same
+        // winding question hundreds of thousands of times.
+        int Row(double yy)=>Math.Clamp((int)((yy-y)*256/h),0,255);
+        var rows=Enumerable.Range(0,256).Select(_=>new List<int>()).ToArray();
+        for(int i=0;i<a.Length;i++)
+        {
+            var low=Row(a[i].Y); var high=Row(a[Next(i)].Y);
+            for(int j=Math.Min(low,high);j<=Math.Max(low,high);j++) rows[j].Add(i);
+        }
+        return (u,v)=>
+        {
+            double px=x+u*w,py=y+v*h;
+            bool hit=false;
+            foreach(var i in rows[Row(py)])
+            {
+                var p=a[i]; var q=a[Next(i)];
+                if ((p.Y>py)!=(q.Y>py) && px<p.X+(py-p.Y)*(q.X-p.X)/(q.Y-p.Y)) hit=!hit;
+            }
+            return inside==hit;
+        };
+    }
+
 }

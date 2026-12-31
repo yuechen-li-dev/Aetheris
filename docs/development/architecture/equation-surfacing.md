@@ -327,3 +327,68 @@ The retained region on each panel must be connected. Reject ambiguous
 crossings and disconnected seams. General spline silhouettes, several holes
 on one face, non-affine projection, tolerance-based healing, arbitrary patch
 junctions and native open-shell reimport remain separate work.
+
+### S5c — Smooth shut lines and recessed side glass
+
+The coupe has two different design dimensions. The door groove follows an
+XZ sketch. Glass depth follows the oriented cabin skin. Both are in mm.
+The lower door closes at the waist and the pane covers the side aperture
+before pillar and frit details. These are open sheets. They omit the door
+returns, glass thickness, seals and the rest of the vehicle.
+
+- `Outline2` with `interpolation: PeriodicCubic` interpolates editable stations
+  with a C2 periodic cubic. The coupe uses smoothed source contours and
+  rounded waist corners. The measurements below start at the authored spline.
+- `gap` moves the inside and outside trims by opposite half widths in the
+  sketch. A derivative bound checks the local offset radius. The 20 mm
+  trial failed before export with advice to reduce the gap or soften the
+  corner. The intersection checks include sampling.
+- Split the curve where it crosses supports and knot spans. Fit tangent
+  continuous UV and spatial curves together. Keep the shared seam across
+  supports. The door and frame went from 109 edges in two S5b files to
+  15 in one file. The glass went from 56 to 7.
+- `recess` fits the inward normal displacement at Greville stations of the
+  bicubic master. Transfer the original UV region and check the realized
+  support for local folds and a sampled vector error of at most 0.01 mm.
+
+#### Measurements after AP242 exchange
+
+FreeCAD 1.0 with OCCT 7.8.1 read, rewrote and reopened all five files.
+Each retained a single shared edge between the two insert faces. The door
+surround kept its inner wire. All wires closed and face orientations held.
+
+| File | Design input | Sampled measurement after rewrite |
+| --- | --- | --- |
+| shutline | 4.2 gap | 4.2000–8.3145 nearest 3D rim distance |
+| wide | 6 gap | 6.0000–11.1275 nearest 3D rim distance |
+| flush | 0 recess | Reference for both depth checks |
+| pane | 3.5 recess | 3.499956–3.500097 normal depth, 0.004345 peak vector error |
+| deeper | 5 recess | 4.999937–5.000138 normal depth, 0.006208 peak vector error |
+
+SciPy independently rebuilt the sketch and measured 10,250 reopened points
+per door variant. Both half widths held within 4e−8 mm. OCCT measured from
+6,150 door samples to the opposing wire. The upper front turn widens in
+space where the skin slopes steeply. A constant physical gap would require
+a different constraint. Depth used 4,377 UV samples per pane including
+edges. Vector error includes tangential displacement.
+
+With `write.surfacecurve.mode=1`, peak sampled spatial edge drift was below
+9e−10 mm and UV lift error below 1.2e−7 mm across all five files.
+With mode 0, valid sheets still came back, but reconstructed UV curves
+missed the nominal door edges by up to 0.00430 mm and the wider variant
+by 0.00573 mm. Check pcurves even if the topology passes. These sampled
+results cover external exchange. Native open-shell reimport is separate.
+
+#### Reproduce
+
+1. Use `fixtures/Canonical/EquationSurfaces/coupe-shutline.firmament` and
+   `coupe-pane.firmament` as `shutline` and `pane`. Copy the door with
+   `gap: 6mm` as `wide`. Copy the glass with both recesses changed to
+   0 and 5 mm as `flush` and `deeper`. The nominal sources can also be
+   generated with `python scripts/smooth-coupe-panels.py` and `--glass`.
+2. For each source run `aetheris build <name>.firmament --output <dir>/<name>.step`.
+3. Run `scripts/check-smooth-coupe.py <dir>` with FreeCAD Python and AP242
+   output. It writes the qualified `-reread.step`, a `-stripped.step`
+   negative control, exchange reports and rim probes in that directory.
+4. Run `python scripts/smooth-coupe-panels.py --compare <dir>` with the
+   scientific Python dependencies from the S5b generator to check offsets.

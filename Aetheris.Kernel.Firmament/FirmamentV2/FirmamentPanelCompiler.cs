@@ -136,13 +136,15 @@ public static class FirmamentPanelCompiler
             {
                 var curveName=FirmamentSyntaxValues.Reference(trim);
                 var source=curves?.SingleOrDefault(c=>c.Name==curveName);
-                if (source is {ElementType:"Point2",GeometryKind:"Polyline",Closed:true})
+                if (source is {ElementType:"Point2",GeometryKind:"Polyline" or "PeriodicCubic",Closed:true})
                 {
                     var side=fields.Take("retain");
                     var keep=side==null ? "Outside" : FirmamentSyntaxValues.Reference(side);
                     if (keep is not ("Inside" or "Outside")) throw new ArgumentException("Use retain: Inside or Outside.");
                     var vertices=source.Segments.Select(e=>new OutlineVertex(e.Controls[0][0],e.Controls[0][1])).ToArray();
-                    panel=PanelFactory.ProjectPath(name,law.Construction,source.StableId,source.Frame,vertices,keep=="Inside",orientation,thickness,material);
+                    var recess=fields.Take("recess") is { } depth ? Measure(depth,"mm","recess") : 0;
+                    panel=PanelFactory.ProjectPath(name,law.Construction,source.StableId,source.Frame,vertices,keep=="Inside",
+                        orientation,thickness,material,source.SplineOutline,recess);
                     foreach (var d in panel.Diagnostics) diagnostics.Add($"{d.Code}:{name}:{d.Message}");
                     return panel.Panel;
                 }

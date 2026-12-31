@@ -18,7 +18,8 @@ public static partial class FirmamentBuildAndExport
     {
         KernelResult<FirmamentStepExportResult> Fail(string reason) => KernelResult<FirmamentStepExportResult>.Failure([
             new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
-                (document.ModifyBlocks?.Any(m => m.ImportedFinishEdits.Count > 0) == true
+                (document.ModifyBlocks?.Any(m => m.ImportedPatterns.Count > 0) == true
+                ? "firmament-imported-pattern: " : document.ModifyBlocks?.Any(m => m.ImportedFinishEdits.Count > 0) == true
                 ? "firmament-imported-finish: " : "firmament-imported-holes: ") + reason, "FirmamentV2.ImportedHoles")]);
         var imported = solid.InlineStep!;
         if (imported.RuntimeBody is not { ImportQualification.GeometryStatus: ImportQualificationStatus.Qualified } original)
@@ -34,12 +35,14 @@ public static partial class FirmamentBuildAndExport
             int.TryParse(id.AsSpan("face-".Length), out var number) ? new(number) : null;
 
         var offsets = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedOffsets).ToArray();
+        var patterns = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedPatterns).ToArray();
         var profiles = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedPrisms).ToArray();
         var finishEdits = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedFinishEdits).ToArray();
-        bool editsSupportFaces = offsets.Length + profiles.Length + finishEdits.Length > 0;
+        bool editsSupportFaces = offsets.Length + patterns.Length + profiles.Length + finishEdits.Length > 0;
         if (editsSupportFaces && (document.Pmi is { Count: > 0 } || document.PmiBlock?.Records.Count > 0))
             return Fail("Edit profiles and faces before adding annotations. Existing dimensions or datum references need review.");
         var operations = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedDrills).Select(d => (d.Span.Start, Edit: (object)d))
+            .Concat(patterns.Select(o => (o.Span.Start, (object)o)))
             .Concat(finishEdits.Select(o => (o.Span.Start, (object)o)))
             .Concat(profiles.Select(o => (o.Span.Start, (object)o)))
             .Concat(offsets.Select(o => (o.Span.Start, (object)o)))
@@ -47,6 +50,20 @@ public static partial class FirmamentBuildAndExport
             .Concat(document.Removals.Select(r => (r.SourceSpan.Start, (object)r))).OrderBy(p => p.Item1);
         foreach (var (_, operation) in operations)
         {
+            if (operation is ImportedPatternEdit pattern)
+            {
+                if (!names.Add(pattern.Name)) return Fail("Choose a unique pattern name.");
+                try
+                {
+                    var revised = BrepThroughHoleRevision.EditHolePattern(original, body, pattern.Entity, pattern.Change, tolerance);
+                    foreach (var face in revised.Removed)
+                        if (faces.Remove(face)) edited.Add(face);
+                    body = revised.Body;
+                }
+                catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException or NotSupportedException)
+                { return Fail($"{pattern.Name}: {e.Message}"); }
+                continue;
+            }
             if (operation is ImportedFinishEdit finish)
             {
                 if (!names.Add(finish.Name)) return Fail("Choose a unique finish edit name.");
@@ -63,8 +80,9 @@ public static partial class FirmamentBuildAndExport
             }
             if (operation is ImportedPrismEdit edit)
             {
+                var sections = Cnc.StepPlateRecovery.EditableSections(body);
                 if (!names.Add(edit.Name) || Original(edit.Entry) is not { } origin || !faces.TryGetValue(origin, out var profileCap) ||
-                    Cnc.StepPlateRecovery.EditableSections(body).SingleOrDefault(p=>p.Cap == profileCap.Value && p.Boss == edit.Boss) is not { } feature)
+                    sections.SingleOrDefault(p=>p.Cap == profileCap.Value && p.Boss == edit.Boss) is not { } feature)
                     return Fail("Select a distinct pocket floor or boss top with a complete vertical rim and use a unique edit name.");
                 try
                 {
@@ -87,15 +105,22 @@ public static partial class FirmamentBuildAndExport
                         return Fail("Edit diameter for a circular boss, width and length for a rectangle or slot, and cornerRadius only for a rounded rectangle.");
                     var width = edit.Diameter ?? edit.Width ?? shape.Width;
                     var length = edit.Diameter ?? edit.Length ?? shape.Length;
-                    var desired = shape with { Width=width, Length=length, X=edit.X ?? shape.X, Y=edit.Y ?? shape.Y,
-                        Radius = shape.Kind is "Circle" or "Slot" ? Math.Min(width,length)/2 : edit.Radius ?? shape.Radius };
                     var size = edit.Size ?? feature.Size;
-                    if (desired == shape && size == feature.Size) return Fail("Change a dimension or the feature center first.");
-                    var revised = BrepThroughHoleRevision.RevisePrism(body, feature, desired, size, edit.Clearance, tolerance);
-                    body = revised.Body;
-                    for (int i = 0; i < generated.Count; i++)
-                        if (generated[i].GeometricFaceIds.Any(id=>revised.Through.Contains(new(id))))
-                            generated[i] = generated[i] with { Depth = generated[i].Depth + size - feature.Size };
+                    var target = shape with { Width = width, Length = length,
+                        Radius = shape.Kind is "Circle" or "Slot" ? Math.Min(width,length)/2 : edit.Radius ?? shape.Radius };
+                    var changed = false;
+                    foreach (var (item,x,y) in SectionTargets(original, sections, feature, edit))
+                    {
+                        var desired = target with { X = x, Y = y };
+                        if (desired == item.Profile && size == item.Size) continue;
+                        var revised = BrepThroughHoleRevision.RevisePrism(body, item, desired, size, edit.Clearance, tolerance);
+                        changed = true;
+                        body = revised.Body;
+                        for (int i = 0; i < generated.Count; i++)
+                            if (generated[i].GeometricFaceIds.Any(id=>revised.Through.Contains(new(id))))
+                                generated[i] = generated[i] with { Depth = generated[i].Depth + size - item.Size };
+                    }
+                    if (!changed) return Fail("Change a dimension or the feature center first.");
                 }
                 catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException or NotSupportedException)
                 { return Fail($"{edit.Name}: {e.Message}"); }
@@ -214,7 +239,7 @@ public static partial class FirmamentBuildAndExport
         var reopened = Step242Importer.ImportBody(step.Value, new ImportPolicy(PcurveQualificationToleranceMillimetres: tolerance));
         if (!reopened.IsSuccess || reopened.Value.ImportQualification?.GeometryStatus != ImportQualificationStatus.Qualified)
             return Fail("The revised solid failed qualified STEP reimport.");
-        var strategy = finishEdits.Length > 0 ? "finish-revision" : profiles.Length > 0 ? "prismatic-feature-edit" : offsets.Length > 0 ? "planar-face-offset" : "through-hole-batch";
+        var strategy = patterns.Length > 0 ? "hole-pattern-edit" : finishEdits.Length > 0 ? "finish-revision" : profiles.Length > 0 ? "prismatic-feature-edit" : offsets.Length > 0 ? "planar-face-offset" : "through-hole-batch";
         return KernelResult<FirmamentStepExportResult>.Success(new(step.Value, solid.Name, 0, "inline-step", strategy,
             InlineStepMigration: InlineStepMigrationReportBuilder.Build(bound, solid, emissionStrategy: strategy, residualSurgery: true))
         {
@@ -222,9 +247,35 @@ public static partial class FirmamentBuildAndExport
             RuntimeBody = body, RuntimeBodySourceName = solid.Name, RuntimeAdmissionDocument = bound, DocumentName = document.ModelName,
             RuntimeStepPmi = pmi, GeneratedSemanticPmi = [.. generated, .. recessSizes], RetainedPmi = carried.Value.Items,
             MaterializedFeatures = [.. FirmamentFeatureAccounting.Receipts(solid.Name, "Hole", generated.Select(g => g.Name!).ToArray()),
+                .. patterns.SelectMany(e => FirmamentFeatureAccounting.Receipts(solid.Name, "EditHolePattern", [e.Name])),
                 .. finishEdits.SelectMany(e => FirmamentFeatureAccounting.Receipts(solid.Name, e.Add ? "EdgeFinish" : e.Kind is null ? "RemoveFinish" : "ReplaceFinish", [e.Name])),
                 .. profiles.SelectMany(p => FirmamentFeatureAccounting.Receipts(solid.Name, p.Operation, [p.Name])),
                 .. FirmamentFeatureAccounting.Receipts(solid.Name, "OffsetFace", offsets.Select(o => o.Name).ToArray())]
         }, [.. step.Diagnostics, .. SourcePmiWarnings(carried.Value, solid.Name, solid.SourceSpan)]);
+    }
+
+    private static IEnumerable<(StepPrism Section, double X, double Y)> SectionTargets(BrepBody original,
+        IReadOnlyList<StepPrism> sections, StepPrism feature, ImportedPrismEdit edit)
+    {
+        if (!edit.Pattern)
+        {
+            yield return (feature, edit.X ?? feature.Profile.X, edit.Y ?? feature.Profile.Y);
+            yield break;
+        }
+        var group = FirmamentImportedFeatures.SectionPatterns(sections).SingleOrDefault(g => g.Members.Contains(feature.Entity));
+        var initial = FirmamentImportedFeatures.SectionPatterns(FirmamentImportedFeatures.EditableSections(original))
+            .SingleOrDefault(g => g.Members.Contains(feature.Entity));
+        if (group == null || initial == null || !group.Members.SequenceEqual(initial.Members))
+            throw new ArgumentException("Select an unchanged complete grid of matching pockets or unbored bosses. Edit a single member separately.");
+        if (edit.PitchX is <= 0 || edit.PitchY is <= 0 || group.Columns == 1 && edit.PitchX.HasValue || group.Rows == 1 && edit.PitchY.HasValue)
+            throw new ArgumentException("Set a positive pitch only on axes with more than one member.");
+        foreach (var item in sections.Where(s => group.Members.Contains(s.Entity)))
+        {
+            var dx = item.Profile.X - group.CenterX;
+            var dy = item.Profile.Y - group.CenterY;
+            yield return (item,
+                (edit.X ?? group.CenterX) + (edit.PitchX is { } px ? Math.Round(dx / group.PitchX * 2) * px / 2 : dx),
+                (edit.Y ?? group.CenterY) + (edit.PitchY is { } py ? Math.Round(dy / group.PitchY * 2) * py / 2 : dy));
+        }
     }
 }

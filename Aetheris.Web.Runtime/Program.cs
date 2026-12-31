@@ -1169,6 +1169,7 @@ internal static class WebMeshBuilder
         exportDisplay = proxy is not null ? null : new("aetheris/display-mesh/1", name, "mm",
             [new(definitionId, entityId, positionArray, normalArray, indexArray)],
             [new(entityId + ":occurrence", name, null, definitionId, transform, entityId)]) { Annotations = annotations ?? [], TessellationOptions = options };
+        var sections = importedAsset is null ? [] : FirmamentImportedFeatures.EditableSections(body);
         var bores = importedAsset is null ? [] : BrepThroughHoleRevision.DiscoverBores(body, importedAsset.ImportToleranceMillimetres ?? .001);
         var header = importedAsset?.SourceText is { } text ? Step242SourceMetadataReader.ReadHeader(text) : null;
         return new
@@ -1192,9 +1193,10 @@ internal static class WebMeshBuilder
             }).ToArray(),
             characteristicPlan,
             importedAsset = importedAsset is null ? null : new { path = importedAsset.SourcePath, sha256 = importedAsset.ContentHash,
+                holePatterns = BrepThroughHoleRevision.HolePatterns(body, importedAsset.ImportToleranceMillimetres ?? .001),
                 circularRims = FirmamentImportedFeatures.EditableRims(body, importedAsset.ImportToleranceMillimetres ?? .001),
                 finishes = FirmamentImportedFeatures.EditableFinishes(body, importedAsset.ImportToleranceMillimetres ?? .001),
-                sections = FirmamentImportedFeatures.EditableSections(body),
+                sections, sectionPatterns = FirmamentImportedFeatures.SectionPatterns(sections),
                 offsets = BrepThroughHoleRevision.OffsetChoices(body, importedAsset.ImportToleranceMillimetres ?? .001, bores),
                 holes = ImportedHoles(importedAsset, body, generated, bores), importTolerance = importedAsset.ImportToleranceMillimetres ?? .001,
                 evidence = importedAsset.CanonicalEvidence, originatingSystem = header?.OriginatingSystem,

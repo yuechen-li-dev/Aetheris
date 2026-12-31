@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep;
 using System.Security.Cryptography;
 using System.Text;
 using Aetheris.Kernel.Core.Brep.Features;
@@ -325,5 +326,79 @@ public sealed class ImportedPrismTests
             """));
         Assert.Contains(FirmamentImportedFeatures.Inspect(changed.Text).Value.CircularRims,
             r => !r.Hole && r.Kind == "Chamfer" && r.Size == 1);
+    }
+
+    [Fact]
+    public void MountGridUsesAllFourCompleteCounterboresAndPreservesTheHub()
+    {
+        var (text,pin,_) = Fixture("PMI/showcase-bearing-mount.firmament");
+        var report = FirmamentImportedFeatures.Inspect(text).Value;
+        var grid = Assert.Single(report.HolePatterns);
+        Assert.Equal(("Grid",4,106d,66d,6.6,11d,6.5),
+            (grid.Layout,grid.Count,grid.PitchU,grid.PitchV,grid.Diameter,grid.Profile.MouthDiameter!.Value,grid.Profile.CounterboreDepth!.Value));
+        Assert.Equal(12,grid.Faces.Length);
+        Neutral(Revise(text,pin,Assert.Single(report.HolePatternTemplates).Edit));
+        string Change(string fields) => $$"""EditHolePattern Mounts { on: part.Face("#{{grid.Entity}}") {{fields}} }""";
+        foreach (var invalid in new[] { "pitchU: 120mm", "pitchV: 11mm", "diameter: 12mm", "counterboreDepth: 14mm",
+            "columns: 2.5", "rows: 200", "count: 6", "blindDepth: 1mm", "pitchU: 0mm", "centerU: 5.9mm" })
+            Assert.False(Revise(text,pin,Change(invalid)).IsSuccess,invalid);
+        var resize = Change("pitchU: 104mm pitchV: 64mm diameter: 7mm mouthDiameter: 12mm counterboreDepth: 6mm");
+        Assert.False(Revise(text,pin,resize,false).IsSuccess);
+        var moved = Neutral(Revise(text,pin,resize + "\n" + Change("centerV: 1mm").Replace("Mounts","Shift")));
+        var next = Assert.Single(FirmamentImportedFeatures.Inspect(moved.Text).Value.HolePatterns);
+        Assert.Equal((104d,64d,1d,7d,12d,6d),(next.PitchU,next.PitchV,next.CenterV,next.Diameter,
+            next.Profile.MouthDiameter!.Value,next.Profile.CounterboreDepth!.Value));
+        Assert.Equal(3,moved.Sections.Count);
+        Assert.Single(moved.Sections,s => s.Boss && s.Bores == 1);
+    }
+
+    [Fact]
+    public void PocketPairKeepsItsCenterAndItsNeighbors()
+    {
+        var (text,pin,_) = Fixture("PMI/showcase-bearing-mount.firmament");
+        var report = FirmamentImportedFeatures.Inspect(text).Value;
+        var pair = Assert.Single(report.SectionPatterns);
+        Assert.Equal(70, pair.PitchX, 6);
+        string Change(int pitch) => $$"""ResizePocket Both { on: part.Face("#{{pair.Entity}}") scope: Pattern pitchX: {{pitch}}mm depth: 7mm }""";
+        Assert.False(Revise(text,pin,Change(40)).IsSuccess);
+        var result = Neutral(Revise(text,pin,Change(72)));
+        var revised = FirmamentImportedFeatures.Inspect(result.Text).Value;
+        Assert.Equal(72, Assert.Single(revised.SectionPatterns).PitchX, 6);
+        Assert.Equal(4, Assert.Single(revised.HolePatterns).Count);
+        Assert.All(result.Sections.Where(s => !s.Boss), s =>
+        {
+            Assert.Equal(36, double.Abs(s.Profile.X), 6);
+            Assert.Equal(7, s.Size, 6);
+        });
+    }
+
+    [Theory]
+    [InlineData("Row")]
+    [InlineData("Circle")]
+    [InlineData("Irregular")]
+    public void NeutralHoleLayoutsAreProvedAndRebuilt(string layout)
+    {
+        var stock = Step242Importer.ImportBody(Step242Exporter.ExportBody(BrepPrimitives.CreateBox(80,80,12).Value).Value).Value;
+        var cap = stock.Topology.Faces.Single(f => stock.GetFaceSurface(f.Id).Plane is { } p && p.Origin.Z == 6 && double.Abs(p.Normal.Z) == 1);
+        int n = layout == "Circle" ? 6 : 4;
+        for (int i = 0; i < n; i++)
+        {
+            var a = i * double.Tau / n;
+            double x = layout == "Circle" ? 22 * double.Cos(a) : -24 + i * 16;
+            double y = layout == "Circle" ? 22 * double.Sin(a) : layout == "Irregular" && i == 3 ? .01 : 0;
+            var cut = BrepThroughHoleRevision.DrillThrough(stock,cap.Id,new(x,y,6),4,.001,.1);
+            Assert.True(cut.IsSuccess);
+            stock = cut.Value.Body;
+        }
+        var text = Step242Exporter.ExportBody(stock).Value.Replace("\r\n","\n");
+        var report = FirmamentImportedFeatures.Inspect(text).Value;
+        if (layout == "Irregular") { Assert.Empty(report.HolePatterns); return; }
+        var pattern = Assert.Single(report.HolePatterns);
+        Assert.Equal(layout,pattern.Layout);
+        var fields = layout == "Circle" ? "count: 8 circleDiameter: 48mm phase: 10deg" : "columns: 5 pitchU: 12mm";
+        var edited = Neutral(Revise(text,report.SourceHash,$$"""EditHolePattern Fasteners { on: part.Face("#{{pattern.Entity}}") {{fields}} }"""));
+        var revised = Assert.Single(FirmamentImportedFeatures.Inspect(edited.Text).Value.HolePatterns);
+        Assert.Equal(layout == "Circle" ? 8 : 5,revised.Count);
+        Assert.Equal(layout == "Circle" ? 10 : 0,revised.Phase,6);
     }
 }

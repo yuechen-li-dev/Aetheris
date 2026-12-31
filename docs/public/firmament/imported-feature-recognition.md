@@ -445,6 +445,64 @@ Modify part {
   tapered walls and unequal chamfers can require a different edit. Use
   a pinned single solid and review source PMI before excluding it.
 
+## Edit a pattern on a neutral solid
+
+Run `aetheris imported-features inspect bearing-mount.step --json`. Look under
+`inspection.holePatterns` for the measured layout and `inspection.holePatternTemplates`
+for a starting edit. Use the reported representative `entity` and pin the file
+with `textSha256` set to `inspection.sourceHash`. A template suggests a small
+spacing change. Check the dimensions against your design before building it.
+
+For example, the bearing mount has four Ø6.6 mm holes on a 106 × 66 mm grid,
+each with an Ø11 mm counterbore 6.5 mm deep. This revision keeps the pattern
+center and changes all four seats in one operation. The face numbers in these
+examples apply only to this particular export.
+
+```firmament
+Modify part {
+    EditHolePattern Mounts {
+        on: part.Face("#100")
+        pitchU: 104mm
+        pitchV: 64mm
+        diameter: 7mm
+        mouthDiameter: 12mm
+        counterboreDepth: 6mm
+    }
+}
+```
+
+- `centerU` and `centerV` are absolute coordinates of the pattern center.
+  Omit the drilling axis from X, Y, Z to get U and V in order. For example,
+  a hole along Y uses X and Z.
+- For complete axis-aligned rows and grids, set `columns`, `rows` and the pitch
+  between adjacent centers on each repeated axis. Keep 3 to 128 holes.
+  For regular bolt circles use `count` (4 to 128), `circleDiameter` and
+  `phase` in degrees from +U toward +V. An axis-aligned square counts as a grid.
+- The holes must share their support faces, depth and profile. Keep the same
+  hole type. Use `blindDepth` for flat bottoms or `includedAngle` for countersinks.
+  A missing position or extra off-grid member in the same family prevents grouping.
+- The compiler fills the original openings before checking the new layout.
+  An invalid destination refuses the whole operation. The default `clearance`
+  is 0.1 mm. On annotated stock, review the source PMI before opting into
+  `geometryOnly: true` on `InlineStep`. This drops the original annotations.
+
+For matching pockets or unbored bosses on one deck, use `sectionPatterns`
+and `sectionPatternTemplates`. A pair or a complete grid keeps its member
+count. Use `scope: Pattern` on `ResizePocket` or `ResizeBoss` to change shared
+dimensions and spacing. Without it only the selected feature changes.
+Here the two pockets move from 70 to 72 mm apart and deepen to 7 mm.
+
+```firmament
+Modify part {
+    ResizePocket Slots {
+        on: part.Face("#207")
+        scope: Pattern
+        pitchX: 72mm
+        depth: 7mm
+    }
+}
+```
+
 ## Move an outside face
 
 Use `OffsetFace` to resize a qualified, pinned `InlineStep` solid along one

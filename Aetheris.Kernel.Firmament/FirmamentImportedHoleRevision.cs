@@ -26,7 +26,7 @@ public static partial class FirmamentBuildAndExport
     {
         var solid = document.Solids.First(s => s.InlineStep?.SourceHashPin is not null);
         var blocks = document.ModifyBlocks ?? [];
-        if (document.Solids.Count != 1 || blocks.Any(m => m.TargetSolid != solid.Name || m.ImportedDrills.Count + m.ImportedOffsets.Count + m.ImportedPrisms.Count + m.ImportedFinishEdits.Count == 0
+        if (document.Solids.Count != 1 || blocks.Any(m => m.TargetSolid != solid.Name || m.ImportedDrills.Count + m.ImportedOffsets.Count + m.ImportedPatterns.Count + m.ImportedPrisms.Count + m.ImportedFinishEdits.Count == 0
                 || m.SemanticHoles.Count != 0 || m.Regions.Count != 0 || m.Perforations is { Count: > 0 } || m.EdgeFinishes is { Count: > 0 })
             || document.Panels is { Count: > 0 } || document.LatticeFills is { Count: > 0 }
             || document.StandaloneLatticeFills is { Count: > 0 } || document.Threads is { Count: > 0 }

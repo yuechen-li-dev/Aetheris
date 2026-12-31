@@ -15,6 +15,9 @@ using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 
 namespace Aetheris.Kernel.Firmament;
 
+public sealed record StepSectionPattern(int Entity, int[] Members, bool Boss, double CenterX, double CenterY,
+    int Columns, int Rows, double PitchX, double PitchY);
+public sealed record HolePatternTemplate(int Entity, string Edit);
 public sealed record RimEditTemplates(int Entity, string Fillet, string Chamfer, string? Remove);
 public sealed record FinishEditTemplates(int Entity, string Remove, string Replace);
 
@@ -26,6 +29,8 @@ public sealed class ImportedFeatureInspection
         SourceHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n')))).ToLowerInvariant();
         Discovery = BrepThroughHoleRevision.Discover(body, tolerance);
+        SectionPatterns = FirmamentImportedFeatures.SectionPatterns(FirmamentImportedFeatures.EditableSections(body));
+        HolePatterns = BrepThroughHoleRevision.HolePatterns(body, tolerance);
         CircularRims = FirmamentImportedFeatures.EditableRims(body, tolerance);
         Finishes = FirmamentImportedFeatures.EditableFinishes(body, tolerance);
     }
@@ -35,6 +40,23 @@ public sealed class ImportedFeatureInspection
     public string SourceHashKind => "sha256-utf8-lf";
     public double? SourceDistanceAccuracyMillimetres => Body.ImportQualification?.SourceDistanceAccuracyMillimetres;
     public BrepBoundaryEvidence? BoundaryEvidence => Body.BoundaryEvidence;
+    public IReadOnlyList<StepSectionPattern> SectionPatterns { get; }
+    public IEnumerable<HolePatternTemplate> SectionPatternTemplates => SectionPatterns.Select(p =>
+    {
+        var op = p.Boss ? "ResizeBoss" : "ResizePocket";
+        var pitch = p.Columns > 1 ? "pitchX" : "pitchY";
+        var value = p.Columns > 1 ? p.PitchX : p.PitchY;
+        return new HolePatternTemplate(p.Entity, FormattableString.Invariant(
+            $"{op} Group {{ on: part.Face(\"#{p.Entity}\") scope: Pattern {pitch}: {value * .98:G12}mm }}"));
+    });
+    public IReadOnlyList<StepHolePattern> HolePatterns { get; }
+    public IEnumerable<HolePatternTemplate> HolePatternTemplates => HolePatterns.Select(p =>
+    {
+        var dimension = p.Layout == "Circle" ? "circleDiameter" : p.Columns > 1 ? "pitchU" : "pitchV";
+        var value = p.Layout == "Circle" ? p.CircleDiameter : p.Columns > 1 ? p.PitchU : p.PitchV;
+        return new HolePatternTemplate(p.Entity, FormattableString.Invariant(
+            $"EditHolePattern Mounts {{ on: part.Face(\"#{p.Entity}\") {dimension}: {value * .95:G12}mm }}"));
+    });
     public IReadOnlyList<StepCircularRim> CircularRims { get; }
     public IEnumerable<RimEditTemplates> CircularRimTemplates => CircularRims.Select(r =>
     {
@@ -85,6 +107,23 @@ public static class FirmamentImportedFeatures
         BrepImportedEdgeFinish.Discover(body, tolerance);
 
     public static IReadOnlyList<StepPrism> EditableSections(BrepBody body) => Cnc.StepPlateRecovery.EditableSections(body);
+
+    public static StepSectionPattern[] SectionPatterns(IReadOnlyList<StepPrism> sections)
+    {
+        var patterns = new List<StepSectionPattern>();
+        foreach (var family in sections.Where(s => s.Bores == 0).GroupBy(s => new { s.Deck, s.Boss, s.Level, s.Size,
+            s.Profile.Kind, s.Profile.Width, s.Profile.Length, s.Profile.Radius }))
+        {
+            var group = family.OrderBy(s => s.Entity).ToArray();
+            if (group.Length is < 2 or > 128) continue;
+            var points = group.Select(s => (s.Profile.X, s.Profile.Y)).ToArray();
+            var grid = BrepThroughHoleRevision.MeasureGrid(points);
+            if (BrepThroughHoleRevision.IsCompleteGrid(grid, points))
+                patterns.Add(new(group[0].Entity, group.Select(s => s.Entity).ToArray(), group[0].Boss, grid.X, grid.Y,
+                    grid.Columns, grid.Rows, grid.PitchX, grid.PitchY));
+        }
+        return patterns.OrderBy(p => p.Entity).ToArray();
+    }
 
     public const double AuthoringIncrementMillimetres = .1;
 

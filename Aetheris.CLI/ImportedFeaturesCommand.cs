@@ -66,6 +66,10 @@ internal static class ImportedFeaturesCommand
                         stdout.WriteLine(FormattableString.Invariant($"Boundary (mm): declared {declared}, max endpoint gap {boundary.MaximumEndpointGapMillimetres:G6}, import trim lift {boundary.MaximumLiftDeviationMillimetres:G6} ({boundary.UniformSamplesPerCoedge} uniform samples per coedge), requested {inspection.Discovery.ImportToleranceMillimetres:G6}, unmeasured edges {boundary.UnmeasuredEdges}."));
                     }
                     foreach (var reason in inspection.Discovery.Diagnostics) stdout.WriteLine(reason);
+                    foreach (var pattern in inspection.HolePatterns)
+                        stdout.WriteLine(FormattableString.Invariant($"{pattern.Layout} of {pattern.Count} {pattern.Profile.Family} holes D{pattern.Diameter:G9} mm, part.Face(\"#{pattern.Entity}\")"));
+                    foreach (var pattern in inspection.SectionPatterns)
+                        stdout.WriteLine(FormattableString.Invariant($"{pattern.Columns} x {pattern.Rows} {(pattern.Boss ? "bosses" : "pockets")}, pitch ({pattern.PitchX:G9}, {pattern.PitchY:G9}) mm, part.Face(\"#{pattern.Entity}\")"));
                     foreach (var r in inspection.CircularRims)
                         stdout.WriteLine(FormattableString.Invariant($"{r.Kind ?? "Sharp"} {(r.Hole ? "hole entry" : "outer ring")} D{r.Diameter:G9} mm at ({r.X:G9}, {r.Y:G9}, {r.Z:G9}), part.{(r.EdgeSelector ? "Edge" : "Face")}(\"#{r.Entity}\")"));
                     foreach (var finish in inspection.Finishes)

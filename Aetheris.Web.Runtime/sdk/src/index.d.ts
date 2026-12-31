@@ -206,7 +206,21 @@ export interface StepCircularRim {
   readonly hole: boolean; readonly x: number; readonly y: number; readonly z: number; readonly diameter: number;
   readonly kind?: StepFinish['kind'] | null; readonly size: number;
 }
+export interface StepSectionPattern {
+  readonly entity: number; readonly members: readonly number[]; readonly boss: boolean;
+  readonly centerX: number; readonly centerY: number; readonly columns: number; readonly rows: number;
+  readonly pitchX: number; readonly pitchY: number;
+}
+export interface StepHolePattern {
+  readonly entity: number; readonly faces: readonly number[]; readonly layout: 'Grid' | 'Row' | 'Circle';
+  readonly count: number; readonly axis: number; readonly sign: number; readonly station: number;
+  readonly centerU: number; readonly centerV: number; readonly columns: number; readonly rows: number;
+  readonly pitchU: number; readonly pitchV: number; readonly circleDiameter: number; readonly phase: number;
+  readonly diameter: number; readonly depth: number; readonly profile: StepBoreProfile;
+}
 export interface StepAsset {
+  readonly sectionPatterns?: readonly StepSectionPattern[];
+  readonly holePatterns?: readonly StepHolePattern[];
   readonly circularRims?: readonly StepCircularRim[];
   readonly finishes?: readonly StepFinish[];
   readonly sections?: readonly StepPrism[];

@@ -327,6 +327,39 @@ public static partial class FirmamentV2Parser
         return new(d.Name.Text, entity, kind, size, clearance, d.Span, edge);
     }
 
+    private static ImportedPatternEdit? BindImportedPattern(FirmamentSyntaxFields fields, List<string> diagnostics, FirmamentV2SolidBinding solid)
+    {
+        var d = fields.Declaration;
+        if (d.Modifiers.Count != 0 || d.Name is null || d.Type.Arguments.Count != 0 ||
+            fields.Take("On") is not CallSyntax { Target: MemberSyntax { Target: ReferenceSyntax owner, Member.Text: "Face" or "face" },
+                Arguments: [{ Name: null, Default: null } selector] } || owner.Name.Text != solid.Name ||
+            StringValue(selector.Value) is not { } face || !solid.InlineStep!.TopologyMap.TryResolveFaceEntity(face, out _) ||
+            !int.TryParse(face.TrimStart('#'), out var entity) || solid.InlineStep.SourceHashPin is null)
+        {
+            diagnostics.Add("firmament-imported-pattern: Pin the STEP and use the pattern face from imported-features inspect.");
+            return null;
+        }
+        double? Value(string field, string unit = "mm")
+        {
+            if (fields.Take(field) is not { } expression) return null;
+            if (FirmamentSyntaxValues.TryMeasure(expression, unit, out var n) && double.IsFinite(n)) return n;
+            diagnostics.Add($"firmament-imported-pattern: Specify a finite {field} in {unit}.");
+            return null;
+        }
+        int? Count(string field)
+        {
+            if (fields.Take(field) is not { } expression) return null;
+            if (FirmamentSyntaxValues.TryMeasure(expression, "", out var n) && n is >= 1 and <= int.MaxValue && n == double.Truncate(n))
+                return (int)n;
+            diagnostics.Add($"firmament-imported-pattern: Specify {field} as a positive integer.");
+            return null;
+        }
+        return new(d.Name.Text, entity, new(Value("CenterU"), Value("CenterV"), Count("Columns"), Count("Rows"),
+            Value("PitchU"), Value("PitchV"), Count("Count"), Value("CircleDiameter"), Value("Phase", "deg"),
+            Value("Diameter"), Value("MouthDiameter"), Value("CounterboreDepth"), Value("IncludedAngle", "deg"),
+            Value("BlindDepth"), Value("Clearance") ?? .1), d.Span);
+    }
+
     private static ImportedPrismEdit? BindImportedPrism(FirmamentSyntaxFields fields, List<string> diagnostics, FirmamentV2SolidBinding solid)
     {
         var d = fields.Declaration;
@@ -355,8 +388,16 @@ public static partial class FirmamentV2Parser
             diagnostics.Add($"firmament-imported-profile: Specify {field} in millimetres.");
             return null;
         }
+        var scope = fields.Reference("Scope");
+        if (scope is not (null or "Pattern" or "Single"))
+            diagnostics.Add("firmament-imported-profile: Choose scope: Pattern to revise the complete grid, or omit scope to edit one feature.");
         return new(d.Name.Text, entity, boss, Length(boss ? "Height" : "Depth"), Length("CenterX"), Length("CenterY"),
-            Length("Width"), Length("Length"), Length("CornerRadius"), Length("Diameter"), fields.Number("Clearance", "mm", .1), d.Span);
+            Length("Width"), Length("Length"), Length("CornerRadius"), Length("Diameter"), fields.Number("Clearance", "mm", .1), d.Span)
+        {
+            Pattern = scope == "Pattern",
+            PitchX = scope == "Pattern" ? Length("PitchX") : null,
+            PitchY = scope == "Pattern" ? Length("PitchY") : null
+        };
     }
 
     private static ImportedFaceOffset? BindImportedOffset(FirmamentSyntaxFields fields, List<string> diagnostics, FirmamentV2SolidBinding solid)

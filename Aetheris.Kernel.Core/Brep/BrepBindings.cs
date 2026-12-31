@@ -56,7 +56,8 @@ public readonly record struct FaceGeometryBinding
     public SurfaceGeometryId SurfaceGeometryId { get; init; }
     public ResolvedFaceOrientation Orientation { get; init; }
     public int? SourceStepEntityId { get; init; }
-    // A generated replacement belongs to a finish group, not to an original STEP face.
+    // Keep generated faces addressable without claiming the original STEP identity.
+    internal int? PatternSeed { get; init; }
     internal int? FinishGroupSeed { get; init; }
     internal bool FinishSeedIsEdge { get; init; }
 }
@@ -287,6 +288,8 @@ public sealed class BrepBindingModel
 
     public void AddFaceBinding(FaceGeometryBinding binding) => _faceBindings.Add(binding.FaceId, binding);
     public void AddPcurveBinding(CoedgePcurveBinding binding) => _pcurveBindings.Add(binding.CoedgeId, binding);
+    internal void SetPatternSeed(FaceId id, int seed)
+        => _faceBindings[id] = _faceBindings[id] with { PatternSeed = seed };
     internal void SetFinishGroupSeed(FaceId id, int entity, bool edge = false)
         => _faceBindings[id] = _faceBindings[id] with { FinishGroupSeed = entity, FinishSeedIsEdge = edge };
     internal void SetPcurveQualification(CoedgeId id, PcurveQualification qualification)

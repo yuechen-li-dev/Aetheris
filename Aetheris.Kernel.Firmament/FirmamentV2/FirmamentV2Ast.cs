@@ -241,17 +241,22 @@ public sealed record FirmamentV2ModifyBlock(
     IReadOnlyList<FirmamentV2PerforationDecl>? Perforations = null)
 {
     internal IReadOnlyList<ImportedFinishEdit> ImportedFinishEdits { get; init; } = [];
+    internal IReadOnlyList<ImportedPatternEdit> ImportedPatterns { get; init; } = [];
     internal IReadOnlyList<ImportedPrismEdit> ImportedPrisms { get; init; } = [];
     internal IReadOnlyList<ImportedFaceOffset> ImportedOffsets { get; init; } = [];
     internal IReadOnlyList<ImportedDrill> ImportedDrills { get; init; } = [];
     public FirmamentV2ModifyBlock(string TargetSolid, IReadOnlyList<FirmamentV2RegionDecl> Regions) : this(TargetSolid, Regions, []) { }
 }
 internal sealed record ImportedFinishEdit(string Name, int Entity, string? Kind, double Size, double Clearance, FirmamentV2SourceSpan Span, bool EdgeSelector = false, bool Add = false);
+internal sealed record ImportedPatternEdit(string Name, int Entity, Aetheris.Kernel.Core.Brep.Features.HolePatternChange Change, FirmamentV2SourceSpan Span);
 internal sealed record ImportedPrismEdit(string Name, string Entry, bool Boss, double? Size, double? X, double? Y,
     double? Width, double? Length, double? Radius, double? Diameter, double Clearance, FirmamentV2SourceSpan Span)
 {
     internal bool Remove { get; init; }
     internal bool? KeepBores { get; init; }
+    internal bool Pattern { get; init; }
+    internal double? PitchX { get; init; }
+    internal double? PitchY { get; init; }
     internal string Operation => (Remove ? "Remove" : "Resize") + (Boss ? "Boss" : "Pocket");
 }
 internal sealed record ImportedFaceOffset(string Name, string Entry, double Value, bool FinalSize, double Clearance, FirmamentV2SourceSpan Span);

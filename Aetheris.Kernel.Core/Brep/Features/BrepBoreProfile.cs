@@ -14,6 +14,9 @@ public static partial class BrepThroughHoleRevision
     // Start at a complete inner rim. Walk inwards, accepting only a single straight shaft,
     // optionally preceded by a cone or an annular shoulder and optionally ending on a disk.
     public static IReadOnlyList<ImportedBore> DiscoverBores(BrepBody body, double tolerance)
+        => DiscoverBores(body, tolerance, includePlain: false);
+
+    private static IReadOnlyList<ImportedBore> DiscoverBores(BrepBody body, double tolerance, bool includePlain)
     {
         var result = new List<ImportedBore>();
         var uses = Incidence(body);
@@ -117,7 +120,7 @@ public static partial class BrepThroughHoleRevision
                 var boundary = cap.LoopIds.Single(l => EdgesOf(l).SetEquals(next));
                 if (Inner(boundary))
                 {
-                    if (pass == 0 || Normal(cap.Id).Dot(inward) < 1 - Tol) return null;
+                    if (pass == 0 && (!includePlain || sign < 0) || Normal(cap.Id).Dot(inward) < 1 - Tol) return null;
                     exit = cap.Id;
                     openings.Add(boundary);
                     var otherGap = Gap(cap.Id, boundary, end.Center, radius);

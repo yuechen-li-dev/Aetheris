@@ -392,3 +392,76 @@ results cover external exchange. Native open-shell reimport is separate.
    negative control, exchange reports and rim probes in that directory.
 4. Run `python scripts/smooth-coupe-panels.py --compare <dir>` with the
    scientific Python dependencies from the S5b generator to check offsets.
+
+### S5d — Measure across a shared skin
+
+The door keeps the S5c centre spline and height poles. Set `gapOn: Body.Skin`
+on `Body.Perimeter` and choose `PhysicalClearance` or `SurfaceDistance`
+with `gapMode`. Resolve the full skin once, including forward references.
+Each panel then clips the same pair of fitted rims. Reject a panel that
+disagrees with the reference at the sampled edge points, or a recess that
+would change the measurement.
+
+On the graph, launch a unit-speed geodesic normal to the lifted centre
+curve. Use the surface jets to set both tangential acceleration components
+to zero. Refine fourth-order integration by step doubling. Both directions
+travel half the gap. This completes the surface-distance construction.
+
+For physical clearance the inner rim stays fixed. At each point on it,
+intersect the skin with a sphere of radius `gap` in the normal plane of
+the rim. The arriving geodesic and surface normal determine this plane.
+Solve for the facing branch starting at the outer geodesic endpoint.
+Check for closer returns by measuring sampled points against the other
+polyline in both directions. The acceptance threshold is 0.0005 mm on
+these chords. The fitted rim position budget is 0.00002 mm per side at
+the fit probes. The existing coupled edge and UV fit follows clipping.
+
+#### Coupe results after FreeCAD rewrite
+
+| File | Mode | Nearest 3D distance (mm) | Distance on skin (mm) |
+| --- | --- | --- | --- |
+| projected | Projected | 4.200000–8.314500 | Unchecked |
+| physical | PhysicalClearance | 4.199976–4.200035 | Unchecked |
+| surface | SurfaceDistance | 4.199940–4.200035 | Bracketed at 4.199940–4.200059 |
+
+FreeCAD with OCCT 7.8.1 reopened all three AP242 exports with surface
+curves enabled. Each retained 3 faces, 15 edges, a single shared seam
+and the opening in the frame. Peak sampled edge drift was below 1e−9 mm.
+The projected control uses 6,150 door probes. Both measured modes also
+use 4,100 surround probes. At each probe the nearest spatial distance
+is a lower bound on the shortest surface path. A straight UV segment to
+the closest point, lifted onto the reopened untrimmed skin, gives a
+candidate upper path. Estimate its length by extrapolating 8, 16 and 32
+chord sums and require successive estimates within 1e−6 mm. All values
+are sampled numerical evidence. This is no global shortest-path proof.
+
+Reversing the stations retained the physical range to six decimals.
+Changing the requested clearance to 6 mm gave 5.999985–6.000034 mm at
+the door probes. Selecting only `Body.Forward` as master or requesting
+20 mm stopped export. A separate parabolic cylinder regression uses the
+closed-form developed length to distinguish the two modes by over
+0.02 mm for a 4 mm gap. The coupe alone would make that distinction
+difficult to see.
+
+#### Reproduce
+
+Use the S5b scientific Python environment. From the repository root, with
+the Release CLI on PATH, create the three inputs under an ignored directory.
+
+```sh
+out=artifacts/local/s05d
+mkdir -p "$out"
+python scripts/smooth-coupe-panels.py --gap-mode Projected > "$out/projected.firmament"
+python scripts/smooth-coupe-panels.py --gap-mode PhysicalClearance > "$out/physical.firmament"
+python scripts/smooth-coupe-panels.py --gap-mode SurfaceDistance > "$out/surface.firmament"
+for part in projected physical surface
+do
+  aetheris build "$out/$part.firmament" --output "$out/$part.step"
+done
+```
+
+Run `scripts/check-smooth-coupe.py artifacts/local/s05d --gaps` with
+FreeCAD Python configured for AP242. The checker explicitly tests both
+retaining and stripping pcurves. Only the `-reread.step` files qualify.
+The skin must be a regular C2 graph. These studies cover open sheets,
+without thickness, returns, seals or motion.

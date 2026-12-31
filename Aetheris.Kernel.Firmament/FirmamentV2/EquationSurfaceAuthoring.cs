@@ -24,6 +24,7 @@ internal static partial class ConceptPointAuthoring
         Action<string,string,FirmamentV2SourceSpan> error, List<FirmamentEquationCurve> outlines)
     {
         var declarations = FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).ToArray();
+        var metricGaps = new List<(int Index,string Mode,string Skin,double Width,FirmamentV2SourceSpan Span)>();
         var changes = new List<(FirmamentV2SourceSpan Span, string Text)>();
         foreach (var d in declarations.Where(d => d.Type.Name.Text is "Surface" or "Outline2"))
         {
@@ -76,6 +77,15 @@ internal static partial class ConceptPointAuthoring
                     if (mode is not ("Linear" or "PeriodicCubic"))
                         throw new FormatException("Use Linear or PeriodicCubic interpolation.");
                     var gap=mode=="PeriodicCubic" && Take("gap") is { } width ? Scalar(width,"mm") : 0;
+                    var gapMode=mode=="PeriodicCubic" ? Choice("gapMode","Projected") : "Projected";
+                    var skin=Take("gapOn");
+                    if (gapMode is not ("Projected" or "PhysicalClearance" or "SurfaceDistance"))
+                        throw new FormatException("Use gapMode: Projected, PhysicalClearance or SurfaceDistance.");
+                    if (gapMode=="Projected" && skin!=null)
+                        throw new FormatException("Remove gapOn for a projected gap.");
+                    var gapOn=FirmamentSyntaxValues.Reference(skin);
+                    if (gapMode!="Projected" && (!(gap>0) || gapOn==null))
+                        throw new FormatException("A measured gap needs a positive gap and gapOn: Body.Skin covering the whole outline.");
                     if (frame is not ("XY" or "XZ" or "YZ") || Take("vertices") is not SequenceSyntax
                         { Kind: SequenceKind.List, Items.Count: >=3 and <=4096 } vertices || fields.Count!=0 ||
                         outlines.Count>=128 || outlines.Any(c=>c.Name==id))
@@ -87,10 +97,11 @@ internal static partial class ConceptPointAuthoring
                             throw new FormatException("Each outline vertex needs two length coordinates.");
                         return pair.Items.Select(p=>Scalar(p.Value,"mm")).ToArray();
                     }).ToArray();
-                    var spline=mode=="PeriodicCubic" ? new PeriodicOutline(xy.Select(p=>new OutlineVertex(p[0],p[1])).ToArray(),gap) : null;
+                    var spline=mode=="PeriodicCubic" ? new PeriodicOutline(xy.Select(p=>new OutlineVertex(p[0],p[1])).ToArray(),gapOn==null ? gap : 0) : null;
                     var segments=spline?.Spans.Select(c=>new FirmamentEquationCurveSegment(c.Start,c.End,"CubicBezier",
                         [[c.A.X,c.A.Y],[c.B.X,c.B.Y],[c.C.X,c.C.Y],[c.D.X,c.D.Y]])).ToArray() ??
                         xy.Select((point,i)=>new FirmamentEquationCurveSegment(i,i+1,"Line",[point,xy[(i+1)%xy.Length]])).ToArray();
+                    if (gapOn!=null) metricGaps.Add((outlines.Count,gapMode,gapOn,gap,d.Span));
                     outlines.Add(new("concept-curve:"+id,id,"Point2","t",0,segments[^1].End,frame,"Exact",
                         spline==null ? "Polyline" : "PeriodicCubic",null,0,segments,true,spline!=null,
                         FirmamentSyntaxWriter.Expression(vertices),scalars?.OriginalPointSpan(d.Span,source) ?? d.Span)
@@ -201,6 +212,24 @@ internal static partial class ConceptPointAuthoring
             catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidOperationException or ArithmeticException)
             {
                 error("surface-admission-failed",$"{d.Type.Name.Text} '{id}': {ex.Message}",d.Span);
+            }
+        }
+        // Resolve once, after all Concept members. Split panels may cover only
+        // part of the outline and must consume the very same pair of rims.
+        foreach (var gap in metricGaps)
+        {
+            var outline=outlines[gap.Index];
+            try
+            {
+                if (!math.Surfaces.TryGetValue(gap.Skin,out var master) ||
+                    master.Construction.Support.BSplineSurfaceWithKnots is not { } net)
+                    throw new ArgumentException($"Unknown gapOn surface '{gap.Skin}'. Use the full Concept surface name.");
+                outlines[gap.Index]=outline with { SplineOutline=outline.SplineOutline!.WithMetricGap(
+                    gap.Mode,gap.Width,gap.Skin,outline.Frame,net) };
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or ArithmeticException)
+            {
+                error("surface-admission-failed",$"Outline2 '{outline.Name}': {ex.Message}",gap.Span);
             }
         }
         return Apply(source,changes);

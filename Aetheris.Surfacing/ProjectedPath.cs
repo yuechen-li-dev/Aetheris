@@ -52,6 +52,8 @@ public sealed partial class ProjectedTrim
         BSplineSurfaceWithKnots? recessed=null)
     {
         var (x,y,w,h)=Graph(spline,plane);
+        if (source?.GapOn!=null && recessed!=null)
+            throw new ArgumentException("A recessed insert changes the measured gap. Use a projected gap or a flush insert.");
         var path=source?.Rim(inside);
         var a=path==null ? points.ToArray() : Witness(path);
         var twiceArea=ValidatePolygon(a);
@@ -125,6 +127,7 @@ public sealed partial class ProjectedTrim
                     var (p,d)=path.At(e.From+t*dt);
                     double u=Math.Clamp((p.X-x)/w,0,1),v=Math.Clamp((p.Y-y)/h,0,1);
                     var jet=jets.Evaluate(u,v);
+                    source!.CheckSupport(p,jet.Point);
                     double a=d.X*dt/w,b=d.Y*dt/h;
                     return new(new(u,v,0),new(a,b,0),jet.Point,jet.Du*a+jet.Dv*b);
                 }
@@ -194,7 +197,8 @@ public sealed partial class ProjectedTrim
         var edges=ordered.SelectMany(l=>l.Edges).ToArray();
         int spans=edges.Where(e=>e.Name.StartsWith("Trim",StringComparison.Ordinal)).Sum(e=>e.Curve.KnotValues.Count-1);
         return new(new(id,plane,split.Count==0 ? "Interior" : string.Join("+",split),spans,0,0,0,0,0,1,
-            fit.Projection,fit.Lift) { OutlineKind=path==null ? "Polyline" : "PeriodicCubic", GapMm=path?.GapMm ?? 0, RetainedSide=inside ? "Inside" : "Outside",
+            fit.Projection,fit.Lift) { OutlineKind=path==null ? "Polyline" : "PeriodicCubic", GapMm=source?.GapMm ?? 0,
+                GapMode=source?.GapMode ?? "Projected", GapOn=source?.GapOn, MaximumGapFitErrorMm=source?.MaximumGapFitErrorMm ?? 0, RetainedSide=inside ? "Inside" : "Outside",
                 WireCount=ordered.Length },edges) { OuterCount=ordered.Length==2 ? ordered[0].Edges.Count : 0, Mask=Retained };
     }
 

@@ -105,15 +105,58 @@ def check_clearance(folder,name,shape,groups):
     frame, = [f for f in shape.Faces if len(f.Wires)==2]
     rim = next(w for w in frame.Wires if not w.isSame(frame.OuterWire))
     probes = [p for line in groups["insert"] for p in line]
-    distances = [Part.Vertex(FreeCAD.Vector(*p)).distToShape(rim)[0] for p in probes]
-    target = 4.2 if name=="shutline" else 6.
-    require(min(distances)>=target-.001, "Spatial clearance below the projected target")
+    def nearest(p,wire):
+        distance,pairs,_ = Part.Vertex(FreeCAD.Vector(*p)).distToShape(wire)
+        return distance,pairs[0][1]
+    distances,opposite = zip(*(nearest(p,rim) for p in probes))
+    target = 6. if name=="wide" else 4.2
+    if name!="surface":
+        require(min(distances)>=target-.001, "Spatial clearance below target")
     result = dict(probes=probes, distances_mm=distances)
+    if name in ("surface","physical"):
+        # Measure from both rims. Exclude the internal computational seam.
+        insert = Part.makeCompound([e for e in shape.Edges
+            if len(shape.ancestorsOfType(e, Part.Face))==1 and not any(e.isSame(b) for b in frame.Edges)])
+        reverse_probes = [p for line in groups["opening"] for p in line]
+        reverse,back = zip(*(nearest(p,insert) for p in reverse_probes))
+        result["reverse_mm"] = reverse
+        print(name,"3D clearance",min(distances),max(distances),min(reverse),max(reverse),flush=True)
+        if name=="physical":
+            require(max(abs(v-target) for v in distances+reverse)<.001, "Physical gap drift")
+        if name=="surface":
+            # Bracket intrinsic distance independently of the geodesic solver.
+            # The shortest on-skin path is at least the nearest spatial chord and
+            # at most the length of a particular connecting path. Integrate
+            # a straight UV segment lifted onto the reopened untrimmed skin.
+            net = frame.Surface
+            origin,end = net.value(0,0),net.value(1,1)
+            def uv(point):
+                # Affine XZ domain of this height net. Check both lifts below.
+                return (point[0]-origin.x)/(end.x-origin.x),(point[2]-origin.z)/(end.z-origin.z)
+            def length(a,b):
+                ua,va = uv(a)
+                ub,vb = uv(b)
+                require((net.value(ua,va)-FreeCAD.Vector(*a)).Length<1e-6 and
+                        (net.value(ub,vb)-b).Length<1e-6, "Rim off the master")
+                # Refine nested chord sums, then extrapolate the O(h^2) error.
+                points = [net.value(ua+(ub-ua)*i/32,va+(vb-va)*i/32) for i in range(33)]
+                def polyline(step):
+                    return sum((p-q).Length for p,q in zip(points[::step],points[step::step]))
+                a8,a16,a32 = map(polyline,(4,2,1))
+                value = (4*a32-a16)/3
+                require(abs(value-(4*a16-a8)/3)<1e-6, "Path length underresolved")
+                return value
+            upper = [length(p,q) for p,q in zip(probes+reverse_probes,opposite+back)]
+            require(all(lo-1e-6<=hi for lo,hi in zip(distances+reverse,upper)), "Bad path bounds")
+            result["lifted_path_mm"] = upper
+            print("Surface distance bracket",min(distances+reverse),max(upper),flush=True)
+            require(min(distances+reverse)>=target-.0001 and max(upper)<=target+.0001,
+                    "Insufficient evidence of the requested surface distance")
     (folder/f"{name}-occt-clearance.json").write_text(json.dumps(result,allow_nan=False))
 
 
 def check(folder,name,flush=None,depth=0):
-    door = name in ("shutline","wide")
+    door = name in ("shutline","wide","projected","physical","surface")
     first,edges,_,a = inspect(folder/f"{name}.step",door)
     output = folder/f"{name}-reread.step"
     # Run an explicit negative control. Without PCURVEs the receiver must
@@ -144,7 +187,12 @@ def check(folder,name,flush=None,depth=0):
 if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("folder",type=Path)
+    parser.add_argument("--gaps",action="store_true",help="Compare the three door gap modes")
     args = parser.parse_args()
+    if args.gaps:
+        for name in ("projected","physical","surface"):
+            check(args.folder,name)
+        raise SystemExit(0)
     for name in ("shutline","wide"):
         check(args.folder,name)
     baseline = check(args.folder,"flush")

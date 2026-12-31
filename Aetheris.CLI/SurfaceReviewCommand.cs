@@ -77,7 +77,7 @@ internal static class SurfaceReviewCommand
                 stdout.WriteLine($"Curvature error {review.CurvatureErrorPerMm.Value:G6}/mm   Jump {review.CurvatureJumpPerMm.Value:G6}/mm");
                 if (trim!=null)
                     stdout.WriteLine($"Trim {trim.Outline} across {trim.SplitSide}   {trim.Spans} spans   outline {trim.MaximumProjectionErrorMm:G5} mm   lift {trim.MaximumLiftErrorMm:G5} mm");
-                if (trim is { GapMm: >0 }) stdout.WriteLine($"Projected panel gap {trim.GapMm:G6} mm");
+                if (trim is { GapMm: >0 }) stdout.WriteLine($"{trim.GapMode} panel gap {trim.GapMm:G6} mm");
                 if (trim is { RecessMm: >0 }) stdout.WriteLine($"Normal recess {trim.RecessMm:G6} mm   peak sampled error {trim.MaximumRecessResidualMm:G5} mm   support review refers to the master");
                 if (review.Blend is { } blend)
                 {

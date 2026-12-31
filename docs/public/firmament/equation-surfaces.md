@@ -297,6 +297,45 @@ that centre along the normal **in the sketch plane**. Reversing the station
 order preserves the retained side. The measured distance across a steeply
 sloped 3D surface can be substantially larger.
 
+### Choose what the gap measures
+
+For a door that needs 4.2 mm of physical clearance even at a steep turn,
+keep the same stations and add two fields to `Body.Perimeter` in the
+[door example](../../../fixtures/Canonical/EquationSurfaces/coupe-shutline.firmament).
+
+```firmament
+gap: 4.2mm
+gapMode: PhysicalClearance
+gapOn: Body.Skin
+```
+
+| `gapMode` | What the number means | How the rims move |
+| --- | --- | --- |
+| `Projected` (default) | Width in the drawing plane | Half each way in the sketch. Omit `gapOn`. |
+| `PhysicalClearance` | Straight-line distance between facing edges in space | The insert moves half the width along the skin. The opening adjusts to meet the specified clearance. |
+| `SurfaceDistance` | Length along the skin across the gap | Each rim moves half the width on a geodesic perpendicular to the centre curve. |
+
+Use `PhysicalClearance` to check whether edges come too close together.
+Use `SurfaceDistance` for a stripe or groove measured with a flexible tape.
+On a curved skin, the tape spans a longer path than a straight gauge.
+
+Both measured modes need `PeriodicCubic`, a positive length and one named
+C2 graph surface covering the whole cut and both rims. `gapOn` can refer
+to a later member. Use the full master even when the door panels occupy
+separate subpatches. Their trimmed edges must agree with that master to
+0.00001 mm at the checked points. A partial skin, fold, cusp or incompatible
+panel stops the build. Extend the master, reduce the width, or soften a
+tight corner. Use projected mode if the insert also needs a recess.
+
+In `surface-review --json`, `trim.maximumGapFitErrorMm` measures the sampled
+position error per fitted rim against its construction target. It is separate
+from the nearest distance between the two edges. Physical clearance also
+checks sampled distances in both directions within 0.0005 mm. These checks
+apply to the cut on the common skin. They do not cover edge returns,
+glass seals, part motion or manufacturing variation.
+
+### Recess a pane
+
 The [side glass](../../../fixtures/Canonical/EquationSurfaces/coupe-pane.firmament)
 uses the same spline option with no gap. Its panels share a recess.
 
@@ -314,7 +353,7 @@ Panel ForwardGlazing {
 - Supply 4–256 length pairs, with no repeated last station. The periodic
   cubic interpolates the stations using cumulative chord length. The centre
   curve is C2. The realized trim fits coupled, tangent-continuous spline
-  curves in space and UV. `gap` defaults to zero. Choose a smaller
+  curves in space and UV. `gap` defaults to zero in projected mode. Choose a smaller
   non-negative gap or soften corners if an offset pinches or crosses itself.
 - `recess` moves the retained insert inward, opposite its oriented normal.
   Use the same depth on both sides of a stitch. The compiler projects onto

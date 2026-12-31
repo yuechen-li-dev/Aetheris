@@ -13,6 +13,9 @@ public sealed record TrimEvidence(string Outline,string Plane,string SplitSide,i
 {
     public string OutlineKind { get; init; } = "Conic";
     public string RetainedSide { get; init; } = "Outside";
+    public string GapMode { get; init; } = "Projected";
+    public string? GapOn { get; init; }
+    public double MaximumGapFitErrorMm { get; init; }
     public double GapMm { get; init; }
     public double RecessMm { get; init; }
     public double MaximumRecessResidualMm { get; init; }
@@ -65,7 +68,7 @@ public sealed partial class ProjectedTrim
     private const double FitTolerance = 5e-8;
     private readonly record struct Sample(Point3D UV,Vector3D Duv,Point3D P,Vector3D Dp);
 
-    private static (double X,double Y,double W,double H) Graph(BSplineSurfaceWithKnots spline,string plane)
+    internal static (double X,double Y,double W,double H) Graph(BSplineSurfaceWithKnots spline,string plane)
     {
         (double X,double Y) Project(Point3D p) => HeightSurface.Project(plane,p);
         var (x0,y0) = Project(spline.ControlPoints[0][0]);

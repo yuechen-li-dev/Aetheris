@@ -4,7 +4,7 @@ namespace Aetheris.Surfacing;
 
 /// <summary>Periodic C2 interpolant in chord-length coordinates. The positive
 /// offset direction is left of the tangent, independent of the sketch plane.</summary>
-public sealed class PeriodicOutline
+public sealed partial class PeriodicOutline
 {
     public readonly record struct Cubic(double Start,double End,Vector3D A,Vector3D B,Vector3D C,Vector3D D);
     public IReadOnlyList<Cubic> Spans { get; }
@@ -83,6 +83,7 @@ public sealed class PeriodicOutline
 
     internal PeriodicOutline Rim(bool inside)
     {
+        if (metric!=null) return inside ? metric.Insert : metric.Opening;
         double area=Spans.Sum(s=>s.A.Cross(s.D).Z);
         return new(this,(inside ? 1 : -1)*Math.Sign(area)*GapMm/2);
     }
@@ -100,7 +101,7 @@ public sealed class PeriodicOutline
         double speed=tangent.Length;
         if (!(speed>1e-6)) throw new ArgumentException("Spline tangent vanishes. Spread or reorder the stations.");
         double curvature=tangent.Cross(second).Z/(speed*speed*speed);
-        if (!(Math.Abs(curvature)*GapMm/2 < .999))
+        if (metric==null && !(Math.Abs(curvature)*GapMm/2 < .999))
             throw new ArgumentException("Panel gap reaches a local curvature radius. Reduce the gap or soften the corner.");
         return (point+new Vector3D(-tangent.Y,tangent.X,0)*(left/speed),tangent*(1-left*curvature));
     }

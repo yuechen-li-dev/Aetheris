@@ -137,10 +137,21 @@ def compare(folder):
 
 if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--glass",action="store_true")
-    parser.add_argument("--compare",type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--glass",action="store_true")
+    mode.add_argument("--compare",type=Path)
+    mode.add_argument("--gap-mode",choices=["Projected","PhysicalClearance","SurfaceDistance"],
+                      help="Print a door variant using the checked-in centre spline and skin")
     args = parser.parse_args()
     if args.compare:
         compare(args.compare)
+    elif args.gap_mode:
+        text = (fixtures/"coupe-shutline.firmament").read_text()
+        if args.gap_mode!="Projected":
+            field = "gap: 4.2mm"
+            if text.count(field)!=1:
+                raise ValueError("Expected one 4.2 mm gap in coupe-shutline")
+            text = text.replace(field,field+f"\n            gapMode: {args.gap_mode}\n            gapOn: Body.Skin")
+        print(text,end="")
     else:
         print(generate(args.glass),end="")

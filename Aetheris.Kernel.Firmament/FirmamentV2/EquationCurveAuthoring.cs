@@ -106,7 +106,7 @@ internal static class EquationCurveAuthoring
                 // Manufacturing tolerance must not disappear through Function inputs.
                 if (scalars is not null && FirmamentSyntaxTraversal.Expressions(from).Any(x => FirmamentSyntaxValues.Reference(x) is { } reference && reference != parameter
                     && scalars.TryValue(reference, out var v) && v.Tolerance is not null)) throw new FormatException("A manufacturing tolerance cannot be erased into curve coordinates.");
-                var point = math.BindCurve(from, parameter);
+                var point = math.BindLaw(from, parameter);
                 if (point is not CallSyntax { Target: ReferenceSyntax target } c || target.Name.Text != type || c.Arguments.Count != dimension || c.Arguments.Any(a => a.Name is not null || a.Default is not null)) throw new FormatException($"from must return {type}.");
                 var coordinates = c.Arguments.Select(a => a.Value).ToArray();
                 var variables = new Dictionary<string, FirmamentNumericEvaluation.Value> { [parameter] = new(1, "") };

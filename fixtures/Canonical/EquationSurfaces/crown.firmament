@@ -1,0 +1,21 @@
+Record CrownSpec { span: Length; halfWidth: Length; rise: Length }
+Function Crown(station: Float, across: Float, spec: CrownSpec) -> Point3 =
+    Point3(spec.span * station, spec.halfWidth * across, spec.rise * (1 - across * across));
+
+Model CrownStations {
+    units: mm
+    Static Design: CrownSpec = CrownSpec { span: 600mm; halfWidth: 400mm; rise: 45mm }
+    Concept Struct Layout {
+        Surface Hood {
+            parameters: [s, t]
+            domainU: [0, 1]
+            domainV: [-1, 1]
+            from: Crown(s, t, Design)
+            representation: Exact
+        }
+        Points<Point3> Stations {
+            Series { index: n; first: 0; count: 3; keyPrefix: Rib; position: Layout.Hood.At(n / 2, 0.5); }
+        }
+    }
+    Box Gauge { size: [Layout.Stations.Rib1.X, 15mm, Layout.Hood.At(0.5, 0.5).Z] }
+}

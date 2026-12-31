@@ -137,15 +137,23 @@ public static class PanelFactory
         double tolerance = .1)
     {
         ArgumentNullException.ThrowIfNull(source);
+        return Create(ParametricConstruction(source, controlCountU, controlCountV, tolerance), orientation, thickness, material);
+    }
+
+    public static PanelResult FromEquation(string name, PanelConstruction surface, PanelOrientation orientation,
+        double? thickness, string? material) => Create(surface with { StableId = name }, orientation, thickness, material);
+
+    public static PanelConstruction ParametricConstruction(ParametricSurfaceIr source,
+        int controlCountU = 17, int controlCountV = 17, double tolerance = .1)
+    {
         var materialized = ParametricSurfaceMaterializer.Materialize(source, controlCountU, controlCountV, tolerance);
-        var construction = new PanelConstruction(source.StableId, source.ConstructionKind, source.Domain,
+        return new PanelConstruction(source.StableId, source.ConstructionKind, source.Domain,
             SurfaceGeometry.FromBSplineSurfaceWithKnots(materialized.Surface),
             (u, v) => source.Evaluate(source.Domain.U.Map(u), source.Domain.V.Map(v)).Point,
             source.Patch,
             materialized.Kind, materialized.Certificate,
             new(DevelopabilityKind.Indeterminate, "parametric curvature classification", null, 0, "A bounded parametric panel is not assumed developable."),
             [new(source.StableId, source.Provenance, "surface-construction")]);
-        return Create(construction, orientation, thickness, material);
     }
 
     /// <summary>

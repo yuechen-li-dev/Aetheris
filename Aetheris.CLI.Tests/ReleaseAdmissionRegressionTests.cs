@@ -67,6 +67,32 @@ public sealed class ReleaseAdmissionRegressionTests
     }
 
     [Fact]
+    public void SurfaceInspectionNamesTheLawAndReportsItsBudget()
+    {
+        var source = Path.Combine(Root(), "fixtures/Canonical/EquationSurfaces/twist.firmament");
+        var result = Run("inspect",source);
+        Assert.Equal(0,result.Exit);
+        using var json = JsonDocument.Parse(result.Output);
+        var surface = Assert.Single(json.RootElement.GetProperty("equationSurfaces").EnumerateArray());
+        Assert.Equal("Layout.Skin",surface.GetProperty("name").GetString());
+        var fit = surface.GetProperty("certificate");
+        Assert.InRange(fit.GetProperty("interpolationErrorBound").GetDouble(),
+            fit.GetProperty("maximumSampledPositionResidual").GetDouble(),.05);
+
+        var directory = Directory.CreateTempSubdirectory("aetheris-twist-").FullName;
+        try
+        {
+            var path = Path.Combine(directory,"tight.firmament");
+            File.WriteAllText(path,File.ReadAllText(source).Replace("0.05mm","0.00001mm"));
+            var refused = Run("inspect",path);
+            Assert.NotEqual(0,refused.Exit);
+            Assert.Contains("Layout.Skin",refused.Output);
+            Assert.Contains("Narrow the domain",refused.Output);
+        }
+        finally { Directory.Delete(directory,true); }
+    }
+
+    [Fact]
     public void NativeV2RootCaseAliasPreservesGeometryAndOwner()
     {
         var source = File.ReadAllText(Path.Combine(Root(), "fixtures/Canonical/EquationCurves/circle.firmament"));

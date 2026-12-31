@@ -130,6 +130,10 @@ internal sealed partial class FirmamentDataBinding
                 if (d.Type.Name.Text is "Curve2" or "Curve3"
                     && d.Body.Statements.OfType<FieldSyntax>().FirstOrDefault(f => f.Name.Text.Equals("parameter", StringComparison.OrdinalIgnoreCase))?.Value is ReferenceSyntax parameter)
                     body.Values.Add(parameter.Name.Text);
+                if (d.Type.Name.Text == "Surface" &&
+                    d.Body.Statements.OfType<FieldSyntax>().FirstOrDefault(f => f.Name.Text.Equals("parameters", StringComparison.OrdinalIgnoreCase))?.Value is SequenceSyntax parameters)
+                    foreach (var item in parameters.Items)
+                        if (item.Value is ReferenceSyntax variable) body.Values.Add(variable.Name.Text);
                 scopeSpans.Add((d.Body.ContentSpan, body));
                 Collect(d.Body.Statements, body);
             }

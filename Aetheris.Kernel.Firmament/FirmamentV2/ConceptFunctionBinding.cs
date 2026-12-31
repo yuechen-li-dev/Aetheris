@@ -95,8 +95,8 @@ internal static partial class ConceptPointAuthoring
                     && actual.All(f => fields.TryGetValue(f.Name.Text, out var fieldType) && Matches(f.Value, fieldType));
             }
             if (type is not ("Int" or "Float" or "Length" or "Angle")) return false;
-            if (type == "Int" && curveParameter is not null && FirmamentSyntaxTraversal.Expressions(expression).OfType<ReferenceSyntax>().Any(r => r.Name.Text == curveParameter)) return false;
-            var variables = curveParameter is null ? null : new Dictionary<string, FirmamentNumericEvaluation.Value> { [curveParameter] = new(1, "") };
+            if (type == "Int" && lawParameters is not null && FirmamentSyntaxTraversal.Expressions(expression).OfType<ReferenceSyntax>().Any(r => lawParameters.Contains(r.Name.Text))) return false;
+            var variables = lawParameters?.ToDictionary(name => name, _ => new FirmamentNumericEvaluation.Value(1, ""));
             if (!FirmamentNumericEvaluation.TryEvaluate(expression, out var result, variables, typeOnly: checking)) return false;
             return (type == "Angle" ? result.Unit is "deg" or "rad" : result.Unit == Unit(type))
                 && (checking || type != "Int" || Math.Abs(result.Number) <= 9007199254740991d && result.Number == Math.Truncate(result.Number));
@@ -108,9 +108,29 @@ internal static partial class ConceptPointAuthoring
             {
                 if (--owner.work < 0 || active.Count > 32) throw new FormatException();
                 if (FirmamentSyntaxValues.Reference(e) is { } input && e is ReferenceSyntax or MemberSyntax
-                    && input.Split('.')[0] != owner.curveParameter
+                    && owner.lawParameters?.Contains(input.Split('.')[0]) != true
                     && owner.Values?.TryValue(input, out var requirement) == true && requirement.Tolerance is not null)
                     throw new FormatException("Function evaluation cannot erase a typed tolerance; use a tolerance-preserving engineering consumer and explicit PMI.");
+                if (e is CallSyntax { Target: MemberSyntax { Member.Text: "At" } site } query
+                    && FirmamentSyntaxValues.Reference(site.Target) is { } id && owner.Surfaces.TryGetValue(id, out var surface))
+                {
+                    if (query.Arguments.Count != 2 || query.Arguments.Any(a => a.Name is not null || a.Default is not null))
+                        throw new FormatException($"{id}.At requires two positional parameters.");
+                    double Coordinate(int index)
+                    {
+                        if (!FirmamentNumericEvaluation.TryEvaluate(Expression(query.Arguments[index].Value), out var value)
+                            || value.Unit != "" || !double.IsFinite(value.Number))
+                            throw new FormatException($"{id}.At requires finite dimensionless coordinates.");
+                        return value.Number;
+                    }
+                    var u = Coordinate(0);
+                    var v = Coordinate(1);
+                    var domain = surface.Domain;
+                    if (u < domain.U.Minimum || u > domain.U.Maximum || v < domain.V.Minimum || v > domain.V.Maximum)
+                        throw new FormatException($"{id}.At lies outside the authored surface domain.");
+                    var p = surface.Source.Evaluate(u,v).Point;
+                    return ParseValue($"Point3({Literal(p.X,"mm")},{Literal(p.Y,"mm")},{Literal(p.Z,"mm")})");
+                }
                 if (e is CallSyntax { Target: MemberSyntax { Member.Text: "At" } member, Arguments.Count: 1 } at
                     && FirmamentSyntaxValues.Reference(member.Target) is { } path && owner.Curves.TryGetValue(path, out var curve))
                 {
@@ -130,7 +150,7 @@ internal static partial class ConceptPointAuthoring
                         if (!owner.Matches(arg, function.Parameters[i].Type)) throw new FormatException();
                         args.Add(function.Parameters[i].Name, arg);
                     }
-                    if (owner.checking && owner.curveParameter is null) return owner.Placeholder(function.ReturnType, 0);
+                    if (owner.checking && owner.lawParameters is null) return owner.Placeholder(function.ReturnType, 0);
                     if (!active.Add(function.Name)) throw new FormatException();
                     try
                     {
@@ -142,7 +162,7 @@ internal static partial class ConceptPointAuthoring
                     }
                     finally { active.Remove(function.Name); }
                 }
-                if (e is ReferenceSyntax r && r.Name.Text != owner.curveParameter && owner.Values?.TryRecord(r.Name.Text, out var record) == true)
+                if (e is ReferenceSyntax r && owner.lawParameters?.Contains(r.Name.Text) != true && owner.Values?.TryRecord(r.Name.Text, out var record) == true)
                 {
                     if (record.Fields.Keys.Any(field => owner.Values.TryValue(record.Name + "." + field, out var value) && value.Tolerance is not null)) throw new FormatException();
                     return Expression(ParseValue(record.TypeName + " { " + string.Join(";", record.Fields.Select(f => f.Key + ": " + f.Value)) + " }"));
@@ -165,7 +185,7 @@ internal static partial class ConceptPointAuthoring
                         return p.Arguments[index].Value;
                     }
                 }
-                return owner.Values?.NominalExpression(result, owner.curveParameter is null ? null : new HashSet<string> { owner.curveParameter }) ?? result;
+                return owner.Values?.NominalExpression(result, owner.lawParameters) ?? result;
             }
         }
 
@@ -193,22 +213,23 @@ internal static partial class ConceptPointAuthoring
             }
             catch (FormatException) { return false; }
         }
-        internal ExpressionSyntax BindCurve(ExpressionSyntax expression, string parameter)
+        internal ExpressionSyntax BindLaw(ExpressionSyntax expression, params string[] parameters)
         {
-            // Curve parameters have Float type but must survive in the resulting AST.
+            // Law parameters have Float type but must survive in the resulting AST.
             // A type-only variable is recognized by Matches, never substituted numerically.
-            curveParameter = parameter;
+            lawParameters = new(parameters, StringComparer.Ordinal);
             try { return Bind(expression, symbolic: true); }
-            finally { curveParameter = null; }
+            finally { lawParameters = null; }
         }
-        private string? curveParameter;
+        private HashSet<string>? lawParameters;
+        internal Dictionary<string, FirmamentEquationSurface> Surfaces { get; } = new(StringComparer.Ordinal);
 
         internal string Normalize(string source)
         {
             SourceContext = source;
             var changes = new List<(FirmamentV2SourceSpan Span, string Text)>();
             bool Known(CallSyntax call) => FirmamentSyntaxValues.Reference(call.Target) is { } name && (functions.ContainsKey(name) || name is "Sin" or "Cos")
-                || call.Target is MemberSyntax { Member.Text: "At" } m && FirmamentSyntaxValues.Reference(m.Target) is { } path && Curves.ContainsKey(path);
+                || call.Target is MemberSyntax { Member.Text: "At" } m && FirmamentSyntaxValues.Reference(m.Target) is { } path && (Curves.ContainsKey(path) || Surfaces.ContainsKey(path));
             var document = FirmamentSyntaxParser.Parse(source).Document;
             // Raster height owns its x/y inputs and evaluates the expression at its tool stations.
             var declarations = FirmamentSyntaxTraversal.Declarations(document).ToArray();
@@ -234,7 +255,7 @@ internal static partial class ConceptPointAuthoring
                 if (changes.Any(c => Contains(c.Span, expression.Span))
                     || deferred.Any(span => Contains(span, expression.Span)) || Open(expression)) continue;
                 try { changes.Add((expression.Span, Render(Bind(expression)))); }
-                catch (FormatException exception) { error("function-call-invalid", "Cannot evaluate Function/curve call: check argument types, units, parameter domain, tolerated inputs and finite evaluation limits. " + exception.Message, expression.Span); }
+                catch (FormatException exception) { error("function-call-invalid", "Cannot evaluate Function, curve or surface call: check argument types, units, parameter domain, tolerated inputs and finite evaluation limits. " + exception.Message, expression.Span); }
             }
             return Apply(source, changes);
         }

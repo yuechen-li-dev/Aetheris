@@ -5,6 +5,8 @@ relationship to a finite parameter interval and a geometric representation.
 Neither declaration creates material. Profiles and other admitted consumers own
 material construction. There is no separate Equation keyword or implicit solver.
 
+For a two-parameter Point3 law, see [equation-driven surfaces](equation-surfaces.md).
+
 ## Reusable typed Functions
 
 Functions can return scalars, Point2, Point3 or a declared Record. Parameters can

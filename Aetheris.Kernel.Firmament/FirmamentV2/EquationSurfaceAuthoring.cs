@@ -1,0 +1,108 @@
+using System.Text.Json.Serialization;
+using Aetheris.Geometry;
+using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
+using Aetheris.Surfacing;
+
+namespace Aetheris.Kernel.Firmament.FirmamentV2;
+
+/// <summary>Authored coordinates stay in the declared domain. Only spline coordinates are normalized.</summary>
+public sealed record FirmamentEquationSurface(string Name, string ParameterU, string ParameterV,
+    string Equation, string Representation, double? MaxDeviation, FirmamentV2SourceSpan SourceSpan,
+    [property: JsonIgnore] PanelConstruction Construction)
+{
+    public string StableId => Construction.StableId;
+    public ParametricDomain Domain => Construction.ParameterDomain;
+    public string GeometryKind => Construction.MaterializationKind.ToString();
+    public ApproximationCertificate Certificate => Construction.Approximation!;
+    [JsonIgnore] public BoundedParametricPatch3 Source => Construction.AuthoredPatch;
+}
+
+internal static partial class ConceptPointAuthoring
+{
+    private static string ExpandSurfaces(string source, MathCatalog math, FirmamentCompileTimeValues? scalars,
+        Action<string,string,FirmamentV2SourceSpan> error)
+    {
+        var declarations = FirmamentSyntaxTraversal.Declarations(FirmamentSyntaxParser.Parse(source).Document).ToArray();
+        var changes = new List<(FirmamentV2SourceSpan Span, string Text)>();
+        foreach (var d in declarations.Where(d => d.Type.Name.Text == "Surface"))
+        {
+            var owner = declarations.FirstOrDefault(o => o.Body?.Statements.Contains(d) == true);
+            if (owner?.Name is null || owner.Type.Name.Text != "Struct" || owner.Modifiers.Count != 1 ||
+                owner.Modifiers[0].Name.Text != "Concept" || owner.Annotation != null || owner.Clauses.Count != 0 ||
+                owner.HasParameterList || owner.Type.Arguments.Count != 0 || owner.Initializer != null || owner.Occurrence ||
+                d.Body is null || d.Name is null || d.Modifiers.Count != 0 || d.Occurrence || d.HasParameterList ||
+                d.Clauses.Count != 0 || d.Annotation != null || d.Initializer != null || d.ResultType != null || d.Type.Arguments.Count != 0)
+            {
+                error("surface-header-invalid","Declare a named Surface directly in a plain, unplaced Concept Struct.",d.Span);
+                continue;
+            }
+            var id = owner.Name.Text + "." + d.Name.Text;
+            try
+            {
+                if (math.Surfaces.Count >= 32) throw new FormatException("Use at most 32 surfaces per compilation.");
+                if (math.Surfaces.ContainsKey(id) || owner.Body!.Statements.OfType<DeclarationSyntax>().Count(m => m.Name?.Text == d.Name.Text) != 1)
+                    throw new FormatException("Use a unique member name.");
+                var fields = new Dictionary<string,ExpressionSyntax>(StringComparer.OrdinalIgnoreCase);
+                foreach (var statement in d.Body.Statements)
+                    if (statement is not FieldSyntax field || !fields.TryAdd(field.Name.Text,field.Value))
+                        throw new FormatException("Supply each named field once.");
+                ExpressionSyntax? Take(string key) => fields.Remove(key,out var e) ? e : null;
+                string Choice(string key,string fallback) => Take(key) switch
+                {
+                    null => fallback, ReferenceSyntax r => r.Name.Text,
+                    _ => throw new FormatException($"Expected an identifier for {key}.")
+                };
+                SequenceSyntax Pair(string key) =>
+                    Take(key) is SequenceSyntax { Kind: SequenceKind.List, Items.Count: 2 } pair &&
+                    pair.Items.All(item => item.Name is null && item.Default is null) ? pair
+                    : throw new FormatException($"Supply two items in {key}.");
+                double Scalar(ExpressionSyntax expression, string unit)
+                {
+                    if (!math.Evaluate(expression, new Dictionary<string,(double,string)>(),out var value,out var actual)
+                        || actual != unit || !double.IsFinite(value))
+                        throw new FormatException(unit == "" ? "Provide finite dimensionless bounds." : "Provide a length for maxDeviation.");
+                    return value;
+                }
+                ParameterInterval2 Domain(string key)
+                {
+                    var pair = Pair(key);
+                    return new(Scalar(pair.Items[0].Value,""),Scalar(pair.Items[1].Value,""));
+                }
+                var parameters = Pair("parameters");
+                if (parameters.Items[0].Value is not ReferenceSyntax a || parameters.Items[1].Value is not ReferenceSyntax b ||
+                    a.Name.Text == b.Name.Text) throw new FormatException("Use distinct parameter names.");
+                var u = a.Name.Text;
+                var v = b.Name.Text;
+                var domain = new ParametricDomain(Domain("domainU"),Domain("domainV"));
+                var from = Take("from") ?? throw new FormatException("Supply from: with a Point3 equation.");
+                var representation = Choice("representation","Exact");
+                var deviation = Take("maxDeviation");
+                if (Choice("on","World") != "World") throw new FormatException("Use the World frame.");
+                if (fields.Count != 0) throw new FormatException($"Unknown field '{fields.Keys.First()}'.");
+                if (representation is not ("Exact" or "Approximate") || (representation == "Approximate") != (deviation != null))
+                    throw new FormatException("Choose Exact without maxDeviation or Approximate with a positive maxDeviation.");
+                double? tolerance = deviation == null ? null : Scalar(deviation,"mm");
+                if (tolerance is <= 0) throw new FormatException("Use a positive maxDeviation.");
+                if (math.BindLaw(from,u,v) is not CallSyntax { Target: ReferenceSyntax { Name.Text: "Point3" }, Arguments.Count: 3 } point)
+                    throw new FormatException("The surface law must return Point3.");
+                SurfaceScalarExpression Coordinate(int i) => FirmamentPanelCompiler.Expression(point.Arguments[i].Value,u,v);
+                var law = new SurfacePointExpression(Coordinate(0),Coordinate(1),Coordinate(2));
+                if (tolerance == null && !SurfaceInterpolation.IsBicubic(law))
+                    throw new FormatException("Exact requires a polynomial through degree three in each parameter. Use Approximate with maxDeviation.");
+                var patch = new ParametricSurfaceIr("concept-surface:" + id, SurfaceConstructionKind.ParametricSurface,
+                    domain,law,"firmament:Surface:" + id);
+                var construction = PanelFactory.ParametricConstruction(patch,tolerance: tolerance ?? .1);
+                if (construction.Approximation!.SingularSamples > 0)
+                    throw new FormatException("An inspection point has no regular normal. Check the two parameter directions.");
+                math.Surfaces.Add(id,new(id,u,v,FirmamentSyntaxWriter.Expression(from),representation,tolerance,
+                    scalars?.OriginalPointSpan(d.Span,source) ?? d.Span,construction));
+                changes.Add((d.Span,Blank(source.Substring(d.Span.Start,d.Span.Length))));
+            }
+            catch (Exception ex) when (ex is FormatException or ArgumentException or InvalidOperationException or ArithmeticException)
+            {
+                error("surface-admission-failed",$"Surface '{id}': {ex.Message}",d.Span);
+            }
+        }
+        return Apply(source,changes);
+    }
+}

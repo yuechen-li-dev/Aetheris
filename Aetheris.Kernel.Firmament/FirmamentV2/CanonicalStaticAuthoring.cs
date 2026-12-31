@@ -61,7 +61,7 @@ internal static class CanonicalStaticAuthoring
         if (headers.Length == 0)
         {
             source = points.Math.Normalize(source); source = scoped?.Restore(source) ?? source;
-            return diagnostics.Count > 0 ? null : new(source, points.Points.Count == 0 && points.Curves.Count == 0 ? null : new([],[],[],[],[], ConceptPoints: points.Points, EquationCurves: points.Curves));
+            return diagnostics.Count > 0 ? null : new(source, points.Points.Count == 0 && points.Curves.Count == 0 && points.Math.Surfaces.Count == 0 ? null : new([],[],[],[],[], ConceptPoints: points.Points, EquationCurves: points.Curves, EquationSurfaces: points.Math.Surfaces.Values.ToArray()));
         }
         var catalog = source.Select(c => c is '\r' or '\n' ? c : ' ').ToArray();
         foreach (var declaration in FirmamentSyntaxTraversal.Declarations(syntax.Document)
@@ -168,7 +168,7 @@ internal static class CanonicalStaticAuthoring
             ? Named(pattern, AssemblyPointScopes.Authored(collection.Name, pattern.Owner)) : pattern).ToList();
         static FirmamentV2CanonicalPatternDecl Named(FirmamentV2CanonicalPatternDecl pattern, string layout) => pattern with
         { Source = layout, Associations = pattern.Associations?.Select(a => a with { SourceSet = layout }).ToArray() };
-        return diagnostics.Count > 0 ? null : new(source,data.Document with { Patterns=patterns, ConceptPoints=points.Points, EquationCurves=points.Curves }) { PrivateNames = privateNames };
+        return diagnostics.Count > 0 ? null : new(source,data.Document with { Patterns=patterns, ConceptPoints=points.Points, EquationCurves=points.Curves, EquationSurfaces=points.Math.Surfaces.Values.ToArray() }) { PrivateNames = privateNames };
     }
 
     private static IReadOnlyList<string>? OccurrenceOwner(IReadOnlyList<StatementSyntax> statements, DeclarationSyntax target, IReadOnlyList<string> path)
@@ -250,7 +250,7 @@ internal static class CanonicalStaticAuthoring
             || symmetry.Mirrors.Count > 0 || symmetry.RadialPatterns.Count > 0 || linear.Patterns.Count > 0 || linear.Axes.Count > 0;
         if (!staticDeclaration && !source.Contains("GeneralTolerance", StringComparison.Ordinal) && booleanRequires.Length == 0 && !(canonicalRoot && Regex.IsMatch(source, @"\b(?:Require\s+[A-Za-z_]\w*\s*(?:=>|\{)|Pmi\s*\{[\s\S]*?\bFrom\s*:)", RegexOptions.CultureInvariant))) {
             source = points.Math.Normalize(source);
-            return diagnostics.Any(d => d.StartsWith(ConceptPointAuthoring.Prefix, StringComparison.Ordinal)) ? null : new(source, points.Curves.Count == 0 ? null : new([],[],[],[],[], EquationCurves: points.Curves));
+            return diagnostics.Any(d => d.StartsWith(ConceptPointAuthoring.Prefix, StringComparison.Ordinal)) ? null : new(source, points.Curves.Count == 0 && points.Math.Surfaces.Count == 0 ? null : new([],[],[],[],[], EquationCurves: points.Curves, EquationSurfaces: points.Math.Surfaces.Values.ToArray()));
         }
         var changes = new List<(int Start, int Length, string Text)>();
         var names = new HashSet<string>(StringComparer.Ordinal);
@@ -520,7 +520,7 @@ internal static class CanonicalStaticAuthoring
         if (diagnostics.Any(d => d.StartsWith(ConceptPointAuthoring.Prefix, StringComparison.Ordinal))) return null;
         var pointSources = points.Points.ToDictionary(p => ConceptPointAuthoring.SetName(p.Name), p => p.Name, StringComparer.Ordinal);
         patterns = patterns.Select(p => pointSources.TryGetValue(p.Source, out var name) ? p with { Source = name, Associations = p.Associations?.Select(a => a with { SourceSet = name }).ToArray() } : p).ToList();
-        return new(source, new(recordTypes, arrays, templates.Select(t => new FirmamentV2CanonicalTemplateDecl(t.Name, t.Type, t.Parameter, t.Body, t.Span)).ToArray(), patterns, requires, semanticConstraints, projections, staticRecords, tables, sets, symmetry.Mirrors, symmetry.RadialPatterns, linear.Patterns, linear.Axes, points.Points, points.Curves));
+        return new(source, new(recordTypes, arrays, templates.Select(t => new FirmamentV2CanonicalTemplateDecl(t.Name, t.Type, t.Parameter, t.Body, t.Span)).ToArray(), patterns, requires, semanticConstraints, projections, staticRecords, tables, sets, symmetry.Mirrors, symmetry.RadialPatterns, linear.Patterns, linear.Axes, points.Points, points.Curves, points.Math.Surfaces.Values.ToArray()));
     }
 
     // Domain adapters reuse the existing finite Set binder and Pattern materializer.

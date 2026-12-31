@@ -22,11 +22,26 @@ public static class FirmamentPanelCompiler
     public const string MissingSurface = "firmament-panel-surface-missing";
 
     public static FirmamentPanelCompilation Compile(string source,
-        IReadOnlyList<ConceptIrTemplateInstantiation>? templateInstantiations = null) =>
-        Bind(FirmamentSyntaxParser.Parse(source), templateInstantiations);
+        IReadOnlyList<ConceptIrTemplateInstantiation>? templateInstantiations = null)
+    {
+        var syntax = FirmamentSyntaxParser.Parse(source);
+        if (!FirmamentSyntaxTraversal.Declarations(syntax.Document).Any(d => d.Type.Name.Text == "Surface"))
+            return Bind(syntax, templateInstantiations);
+
+        // The ordinary frontend owns Function inlining, Concept scope and source spans.
+        // Its Panel branch calls Bind directly with the resolved construction catalog.
+        var start = Stopwatch.GetTimestamp();
+        var parsed = FirmamentV2Parser.Parse(source);
+        var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        var doc = parsed.Document;
+        return new(doc?.ModelName ?? "InvalidPanelModel",doc?.Panels ?? [],
+            parsed.IsSuccess ? doc?.Panels is { Count: > 0 } ? [] : ["firmament-panel-missing"] : parsed.Diagnostics,
+            new(elapsed,0),templateInstantiations ?? doc?.TemplateInstantiations);
+    }
 
     internal static FirmamentPanelCompilation Bind(SyntaxParseResult syntax,
-        IReadOnlyList<ConceptIrTemplateInstantiation>? templateInstantiations = null)
+        IReadOnlyList<ConceptIrTemplateInstantiation>? templateInstantiations = null,
+        IReadOnlyList<FirmamentEquationSurface>? surfaces = null)
     {
         var parseWatch = Stopwatch.StartNew();
         var diagnostics = syntax.Diagnostics.Select(d => d.Code + ": " + d.Message).ToList();
@@ -47,11 +62,11 @@ public static class FirmamentPanelCompiler
             try
             {
                 var fields = new FirmamentSyntaxFields(declaration, diagnostics);
-                var panel = CompilePanel(fields, diagnostics);
+                var panel = CompilePanel(fields, diagnostics, surfaces);
                 fields.Complete();
                 if (panel is not null) panels.Add(panel);
             }
-            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException)
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or NotSupportedException or ArithmeticException)
             { diagnostics.Add($"{InvalidPanel}:{declaration.Name?.Text}:{exception.Message}"); }
         }
         constructionWatch.Stop();
@@ -82,15 +97,13 @@ public static class FirmamentPanelCompiler
         }
     }
 
-    private static PanelIr? CompilePanel(FirmamentSyntaxFields fields, List<string> diagnostics)
+    private static PanelIr? CompilePanel(FirmamentSyntaxFields fields, List<string> diagnostics, IReadOnlyList<FirmamentEquationSurface>? surfaces)
     {
         var declaration = fields.Declaration;
         var name = declaration.Name?.Text ?? "";
         if (declaration.Type.Arguments.Count > 0 || declaration.Modifiers.Count > 0 || name.Length == 0)
             diagnostics.Add($"{InvalidPanel}:{name}:header");
-        if (fields.Take("Surface") is not ObjectSyntax surface)
-        { diagnostics.Add($"{MissingSurface}:{name}"); return null; }
-        var values = FirmamentSyntaxFields.Object(surface, name, diagnostics);
+        var surfaceField = fields.Take("Surface");
         var orientationExpression = fields.Take("Orientation");
         var orientationText = orientationExpression is null ? "Front" : FirmamentSyntaxValues.Reference(orientationExpression);
         if (orientationText is not ("Front" or "Back")) fields.Invalid("Orientation");
@@ -101,6 +114,16 @@ public static class FirmamentPanelCompiler
         var materialExpression = fields.Take("Material");
         var material = FirmamentSyntaxValues.Reference(materialExpression);
         if (materialExpression is not null && material is null) fields.Invalid("Material");
+        if (surfaceField is not ObjectSyntax surface)
+        {
+            var id = FirmamentSyntaxValues.Reference(surfaceField);
+            if (id is null || surfaces?.SingleOrDefault(s => s.Name == id) is not { } law)
+            { diagnostics.Add($"{MissingSurface}:{name}:Select a named Concept surface or provide a surface definition."); return null; }
+            var panel = PanelFactory.FromEquation(name, law.Construction, orientation, thickness, material);
+            foreach (var d in panel.Diagnostics) diagnostics.Add($"{d.Code}:{name}:{d.Message}");
+            return panel.Panel;
+        }
+        var values = FirmamentSyntaxFields.Object(surface, name, diagnostics);
         double Length(string field) => Required(values, field, "mm");
         PanelResult result = values.Declaration.Type.Name.Text switch
         {
@@ -189,24 +212,33 @@ public static class FirmamentPanelCompiler
 
     // The surface expression algebra still owns dimensional and mathematical admission.
     // The shared parser supplies syntax; there is no second character expression parser.
-    private static SurfaceScalarExpression Expression(ExpressionSyntax? value) => value switch
+    internal static SurfaceScalarExpression Expression(ExpressionSyntax? input, string u = "u", string v = "v")
     {
-        ReferenceSyntax { Name.Text: "u" } => SurfaceExpression.U,
-        ReferenceSyntax { Name.Text: "v" } => SurfaceExpression.V,
-        LiteralSyntax { Kind: LiteralKind.Number } => SurfaceExpression.Number(Measure(value, "", "expression")),
-        QuantitySyntax => SurfaceExpression.Length(Measure(value, "mm", "expression")),
-        SequenceSyntax { Kind: SequenceKind.Tuple, Items.Count: 1 } group => Expression(group.Items[0].Value),
-        UnarySyntax { Operator: UnaryOperator.Positive } unary => Expression(unary.Operand),
-        UnarySyntax { Operator: UnaryOperator.Negative } unary => SurfaceExpression.Multiply(SurfaceExpression.Number(-1), Expression(unary.Operand)),
-        BinarySyntax { Operator: BinaryOperator.Add } binary => SurfaceExpression.Add(Expression(binary.Left), Expression(binary.Right)),
-        BinarySyntax { Operator: BinaryOperator.Subtract } binary => SurfaceExpression.Subtract(Expression(binary.Left), Expression(binary.Right)),
-        BinarySyntax { Operator: BinaryOperator.Multiply } binary => SurfaceExpression.Multiply(Expression(binary.Left), Expression(binary.Right)),
-        BinarySyntax { Operator: BinaryOperator.Divide } binary => SurfaceExpression.Divide(Expression(binary.Left), Expression(binary.Right)),
-        BinarySyntax { Operator: BinaryOperator.Power } binary when FirmamentSyntaxValues.TryMeasure(binary.Right, "", out var exponent)
-            && exponent == Math.Truncate(exponent) && exponent is >= int.MinValue and <= int.MaxValue => SurfaceExpression.Power(Expression(binary.Left), (int)exponent),
-        CallSyntax { Target: ReferenceSyntax { Name.Text: "sin" or "cos" } function, Arguments.Count: 1 } call
-            when call.Arguments[0].Name is null && call.Arguments[0].Default is null =>
-                function.Name.Text == "sin" ? SurfaceExpression.Sin(Expression(call.Arguments[0].Value)) : SurfaceExpression.Cos(Expression(call.Arguments[0].Value)),
-        _ => throw new ArgumentException("Unsupported or missing parametric surface expression.")
-    };
+        return Lower(input);
+        SurfaceScalarExpression Lower(ExpressionSyntax? value) => value switch
+        {
+            ReferenceSyntax ru when ru.Name.Text == u => SurfaceExpression.U,
+            ReferenceSyntax rv when rv.Name.Text == v => SurfaceExpression.V,
+            LiteralSyntax { Kind: LiteralKind.Number } => SurfaceExpression.Number(Measure(value, "", "expression")),
+            QuantitySyntax { Unit.Text: "deg" or "rad" } angle => SurfaceExpression.Multiply(Lower(angle.Value), SurfaceExpression.Number(angle.Unit.Text == "deg" ? Math.PI/180 : 1)),
+            QuantitySyntax => SurfaceExpression.Length(Measure(value, "mm", "expression")),
+            SequenceSyntax { Kind: SequenceKind.Tuple, Items.Count: 1 } group => Lower(group.Items[0].Value),
+            UnarySyntax { Operator: UnaryOperator.Positive } unary => Lower(unary.Operand),
+            UnarySyntax { Operator: UnaryOperator.Negative } unary => SurfaceExpression.Multiply(SurfaceExpression.Number(-1), Lower(unary.Operand)),
+            BinarySyntax { Operator: BinaryOperator.Add } binary => SurfaceExpression.Add(Lower(binary.Left), Lower(binary.Right)),
+            BinarySyntax { Operator: BinaryOperator.Subtract } binary => SurfaceExpression.Subtract(Lower(binary.Left), Lower(binary.Right)),
+            BinarySyntax { Operator: BinaryOperator.Multiply } binary => SurfaceExpression.Multiply(Lower(binary.Left), Lower(binary.Right)),
+            BinarySyntax { Operator: BinaryOperator.Divide } binary => SurfaceExpression.Divide(Lower(binary.Left), Lower(binary.Right)),
+            BinarySyntax { Operator: BinaryOperator.Power } binary when FirmamentSyntaxValues.TryMeasure(binary.Right, "", out var exponent)
+                && exponent == Math.Truncate(exponent) && exponent is >= -32 and <= 32 => SurfaceExpression.Power(Lower(binary.Left), (int)exponent),
+            CallSyntax { Target: ReferenceSyntax { Name.Text: "Pow" }, Arguments.Count: 2 } power
+                when FirmamentNumericEvaluation.TryEvaluate(power.Arguments[1].Value, out var n) && n.Unit == ""
+                    && n.Number == Math.Truncate(n.Number) && n.Number is >= -32 and <= 32 =>
+                    SurfaceExpression.Power(Lower(power.Arguments[0].Value), (int)n.Number),
+            CallSyntax { Target: ReferenceSyntax { Name.Text: "sin" or "cos" or "Sin" or "Cos" } function, Arguments.Count: 1 } call
+                when call.Arguments[0].Name is null && call.Arguments[0].Default is null =>
+                    function.Name.Text is "sin" or "Sin" ? SurfaceExpression.Sin(Lower(call.Arguments[0].Value)) : SurfaceExpression.Cos(Lower(call.Arguments[0].Value)),
+            _ => throw new ArgumentException("Unsupported or missing parametric surface expression.")
+        };
+    }
 }

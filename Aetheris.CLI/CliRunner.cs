@@ -2248,6 +2248,7 @@ Model CanonicalPanel {
         if (document?.ConceptIr is { } conceptIr) semanticValues.AddRange(FirmamentSemanticValues.FromConceptIr(conceptIr, fullPath));
         if (document?.RecognizedRegions?.Count > 0) semanticValues.AddRange(FirmamentSemanticValues.FromRecognizedRegions(document, fullPath, inspectionSource));
         var inspectionDiagnostics = libraryDiagnostics.Concat(buildInspection?.Diagnostics.Select(diagnostic => diagnostic.Message) ?? parse.Diagnostics)
+            .Concat(parse.SyntaxDiagnostics.Where(d => d.Severity is "error" or "fatal").Select(d => d.Message))
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         var report = new
         {
@@ -2338,6 +2339,7 @@ Model CanonicalPanel {
             linearPatterns = document?.StaticAuthoring?.LinearPatterns ?? [],
             planarAxes = document?.StaticAuthoring?.PlanarAxes ?? [],
             equationCurves = document?.StaticAuthoring?.EquationCurves ?? [],
+            equationSurfaces = document?.StaticAuthoring?.EquationSurfaces ?? [],
             templateControls = json && source.Contains("Template", StringComparison.Ordinal)
                 ? FirmamentLanguageOutlineService.Outline(source, fullPath, "").Nodes
                     .Where(n => n.TemplateControls is not null).Select(n => new { n.Id, n.Name, Controls = n.TemplateControls }).ToArray()
@@ -2414,6 +2416,11 @@ Model CanonicalPanel {
         {
             stdout.WriteLine($"Model: {document!.ModelName}");
             stdout.WriteLine($"Bodies: {document.Solids.Count}");
+            foreach (var surface in report.equationSurfaces)
+            {
+                var fit = surface.Certificate;
+                stdout.WriteLine(FormattableString.Invariant($"Surface: {surface.Name} {surface.GeometryKind}, {fit.ControlCountU} x {fit.ControlCountV} controls, interpolation bound {fit.InterpolationErrorBound:G6} mm, sampled residual {fit.MaximumSampledPositionResidual:G6} mm"));
+            }
             foreach (var feature in features) stdout.WriteLine($"Feature: {feature}");
             foreach (var item in document.Pmi ?? []) stdout.WriteLine($"PMI: {item.Kind} {item.Name}");
             foreach (var assertion in document.VolumeAssertions ?? []) stdout.WriteLine($"Assertion: Volume {assertion.TargetBodyId}");

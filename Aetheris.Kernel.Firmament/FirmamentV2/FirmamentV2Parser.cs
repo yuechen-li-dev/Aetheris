@@ -676,14 +676,14 @@ public static partial class FirmamentV2Parser
         }
         if (domainDeclarations.Any(d => d.Type.Name.Text == "Panel" && !d.Modifiers.Any(m => m.Name.Text == "Template")))
         {
-            var panelCompilation = FirmamentPanelCompiler.Bind(syntax, templateExpansion.Instantiations);
+            var panelCompilation = FirmamentPanelCompiler.Bind(syntax, templateExpansion.Instantiations, canonicalStaticExpansion.Document?.EquationSurfaces);
             diagnostics.AddRange(panelCompilation.Diagnostics);
             diagnostics.Add(panelCompilation.IsSuccess ? "firmament-v2-parse-succeeded" : "firmament-v2-parse-failed");
             if (!panelCompilation.IsSuccess)
                 return FirmamentV2ParseResult.Failure(diagnostics.Distinct(StringComparer.Ordinal).Order().ToArray())
                     with { ParserRoute = "UnifiedPanel", OwnsUnifiedAdmission = true, SyntaxDiagnostics = syntax.Diagnostics };
             var panelDocument = new FirmamentV2Document(panelCompilation.ModelName, "mm", [],
-                TemplateInstantiations: templateExpansion.Instantiations, Panels: panelCompilation.Panels,
+                TemplateInstantiations: templateExpansion.Instantiations, Panels: panelCompilation.Panels, StaticAuthoring: canonicalStaticExpansion.Document,
                 FeatureDefinitions: featureExpansion.Definitions, FeatureInvocations: featureExpansion.Invocations,
                 FeatureExpansion: featureExpansion.Metrics, Polygons: polygonExpansion.Polygons, Boundaries: polygonExpansion.Boundaries);
             return FirmamentV2ParseResult.Success(panelDocument, diagnostics.Distinct(StringComparer.Ordinal).Order().ToArray())

@@ -27,6 +27,12 @@ internal static partial class ConceptPointAuthoring
         }
         math = new MathCatalog(Error, scalars); source = math.Parse(source);
         if (diagnostics.Any(d => d.StartsWith(Prefix, StringComparison.Ordinal))) return null;
+        if (source.Contains("Surface", StringComparison.Ordinal))
+        {
+            source = ExpandSurfaces(source, math, scalars, Error);
+            math.SourceContext = source;
+            if (diagnostics.Any(d => d.StartsWith(Prefix, StringComparison.Ordinal))) return null;
+        }
         var curves = EquationCurveAuthoring.Expand(source, math, scalars, Error);
         source = curves.Source;
         if (diagnostics.Any(d => d.StartsWith(Prefix, StringComparison.Ordinal))) return null;

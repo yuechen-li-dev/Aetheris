@@ -66,6 +66,29 @@ public sealed class SurfacingM1Tests
         Assert.Equal("helicoid",materialized.Certificate.SourceIdentity);Assert.True(materialized.Certificate.MaximumSampledPositionResidual>0);
     }
 
+    [Fact]
+    public void OscillationAliasedAtEveryGridNodeAndMidpointIsBoundedOrRefused()
+    {
+        var wave = SurfaceExpression.Sin(SurfaceExpression.Multiply(SurfaceExpression.Number(16*double.Pi), SurfaceExpression.U));
+        var surface = new ParametricSurfaceIr("wave",SurfaceConstructionKind.ParametricSurface,new(new(-1,1),new(-1,1)),
+            new(SurfaceExpression.Multiply(SurfaceExpression.Length(20),SurfaceExpression.U),
+                SurfaceExpression.Multiply(SurfaceExpression.Length(15),SurfaceExpression.V),
+                SurfaceExpression.Multiply(SurfaceExpression.Length(1),wave)),"test");
+        var result = ParametricSurfaceMaterializer.Materialize(surface,17,17,.1);
+        Assert.Equal(SurfaceMaterializationKind.ApproximatedNonRationalBSpline,result.Kind);
+        var cert = result.Certificate;
+        Assert.Equal((129,17),(cert.ControlCountU,cert.ControlCountV));
+        Assert.Equal(1,result.Surface.Evaluate(.515625,.5).Z,10);
+        Assert.InRange(cert.InterpolationErrorBound!.Value,cert.MaximumSampledPositionResidual,.1);
+        Assert.InRange(cert.MaximumNormalDeviationDegrees!.Value,.1,90);
+        Assert.Throws<InvalidOperationException>(() => ParametricSurfaceMaterializer.Materialize(surface,17,17,.001));
+        for (int i=0; i<=1024; i++)
+        {
+            var u = i/1024d;
+            Assert.InRange(double.Abs(result.Surface.Evaluate(u,.3).Z - surface.Evaluate(2*u-1,-.4).Point.Z),0,cert.InterpolationErrorBound.Value);
+        }
+    }
+
     [Fact] public void ParametricPointComponentsAreUnitChecked()
     {
         Assert.Throws<ArgumentException>(()=>new ParametricSurfaceIr("bad",SurfaceConstructionKind.ParametricSurface,new(new(0,1),new(0,1)),new(SurfaceExpression.U,SurfaceExpression.Length(1),SurfaceExpression.Length(1)),"test"));

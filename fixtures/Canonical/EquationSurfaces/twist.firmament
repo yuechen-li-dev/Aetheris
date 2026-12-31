@@ -1,0 +1,17 @@
+Function Twist(r: Float, t: Float, length: Length, sweep: Angle) -> Point3 =
+    Point3(30mm * r * Cos(t * sweep), 30mm * r * Sin(t * sweep), length * t);
+
+Model TwistedStrip {
+    units: mm
+    Concept Struct Layout {
+        Surface Skin {
+            parameters: [r, t]
+            domainU: [-1, 1]
+            domainV: [0, 1]
+            from: Twist(r, t, 120mm, 90deg)
+            representation: Approximate
+            maxDeviation: 0.05mm
+        }
+    }
+    Panel Strip { surface: Layout.Skin }
+}

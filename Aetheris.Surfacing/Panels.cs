@@ -32,7 +32,10 @@ public sealed record PanelConstruction(
     SurfaceMaterializationKind MaterializationKind,
     ApproximationCertificate? Approximation,
     DevelopabilityEvidence Developability,
-    IReadOnlyList<BoundaryProvenance> Provenance);
+    IReadOnlyList<BoundaryProvenance> Provenance)
+{
+    public CurvatureBlendEvidence? Blend { get; init; }
+}
 
 public sealed record PanelEdgeIr(
     string StableId,

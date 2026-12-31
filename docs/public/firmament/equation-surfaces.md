@@ -132,8 +132,62 @@ sampled locations. The curvature metric is the Frobenius norm of the difference
 of the second fundamental forms in corresponding orthonormal tangent frames.
 A successful review can contain failed joins. Check `review.joins` and the
 optional `boundary` record for status and normalized witnesses. The review
-requires regular polynomial bicubic patches. It does not locate matching
+supports regular polynomial patches of degree three or five on each axis. It does not locate matching
 trimmed edges, bound unsampled curvature or certify Class A quality.
+
+## Blend two surface edges
+
+The [blade root](../../../fixtures/Canonical/EquationSurfaces/blade-root.firmament)
+connects a planar platform to a twisted skin. Declare both supports first,
+then pick the edge where the first ends and the second begins.
+
+```firmament
+Surface Root {
+    blendG2: [Airfoil.Platform.V1, Airfoil.Skin.V0]
+    startSpeed: 2.5
+    endSpeed: 0.06
+}
+```
+
+Use `blendG2` inside a Concept Struct in place of `from`, the parameter list
+and domains. Both supports must be non-rational bicubics. Follow the same
+direction along U on both rails. Normalized U pairs the stations, even if
+the two domains or knot vectors differ. V increases through all three panels.
+A blend spans [0, 1] in both directions. Query it with `Airfoil.Root.At(u,v)`
+and include it in a sheet model with `Panel Transition { surface: Airfoil.Root;
+orientation: Back }`. The blade uses `Back` consistently across all three
+panels. Select each Panel orientation separately to suit the intended outside.
+
+The speeds multiply each support's derivative with respect to **normalized V**.
+For instance, a 120 mm span and `endSpeed: 0.06` give a 7.2 mm Z component
+at the skin. Start near the gap length divided by the support's transverse
+speed. The optional `startAcceleration` and `endAcceleration` let you redistribute
+the bend without changing the boundary curvature. These four controls are
+dimensionless. Speeds default to one and must be positive. Accelerations
+default to zero. Give any control a pair such as `startSpeed: [2.2, 2.8]`
+to vary it linearly from U0 to U1. This raises the blend degree along U
+from three to five. Use a constant when a single value works across the
+whole rail. If the strip folds, check the rail order and direction,
+reduce the speeds and try zero acceleration.
+
+```sh
+aetheris surface-review fixtures/Canonical/EquationSurfaces/blade-root.firmament --surface Airfoil.Root --svg root.svg --json
+aetheris surface-review fixtures/Canonical/EquationSurfaces/fender.firmament --surface Body.Shoulder --svg shoulder.svg --json
+```
+
+The first image includes both adjoining surfaces. The second unwraps their
+reflections and marks the two joins with green ticks. The third maps absolute
+normal curvature along V over the transition alone. The comb crosses both
+joins at midspan. Inspect `review.blend.startJoin` and `review.blend.endJoin`
+separately from `review.joins`, which measures the knots inside the patch.
+
+The transition follows the **realized splines**. Its reported position error
+compares the spline to the construction from those rails. Errors in the
+original support fit and deviations from a separate target shape need their
+own checks. The [fender](../../../fixtures/Canonical/EquationSurfaces/fender.firmament)
+shows how to fit the controls to a design field. Export gives three open
+sheets with matching boundaries. The sampled fold check cannot exclude every
+self-intersection. Arbitrary trims, corners and sewing are outside this operation.
 
 ## Fields and limits
 

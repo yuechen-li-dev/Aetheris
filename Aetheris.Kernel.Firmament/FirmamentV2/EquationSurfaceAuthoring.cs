@@ -10,6 +10,7 @@ public sealed record FirmamentEquationSurface(string Name, string ParameterU, st
     string Equation, string Representation, double? MaxDeviation, FirmamentV2SourceSpan SourceSpan,
     [property: JsonIgnore] PanelConstruction Construction)
 {
+    public CurvatureBlendEvidence? Blend => Construction.Blend;
     public string StableId => Construction.StableId;
     public ParametricDomain Domain => Construction.ParameterDomain;
     public string GeometryKind => Construction.MaterializationKind.ToString();
@@ -67,6 +68,44 @@ internal static partial class ConceptPointAuthoring
                 {
                     var pair = Pair(key);
                     return new(Scalar(pair.Items[0].Value,""),Scalar(pair.Items[1].Value,""));
+                }
+                if (fields.ContainsKey("blendG2"))
+                {
+                    var rails = Pair("blendG2");
+                    PanelConstruction Rail(int index, string suffix)
+                    {
+                        var name = FirmamentSyntaxValues.Reference(rails.Items[index].Value);
+                        if (name == null || !name.EndsWith(suffix,StringComparison.Ordinal) ||
+                            !math.Surfaces.TryGetValue(name[..^suffix.Length],out var parent))
+                            throw new FormatException($"Use a previously declared surface ending in {suffix} for rail {index+1}.");
+                        return parent.Construction;
+                    }
+                    (double Left,double Right) Rate(string key, double fallback)
+                    {
+                        if (!fields.TryGetValue(key,out var value)) return (fallback,fallback);
+                        try
+                        {
+                            if (value is SequenceSyntax)
+                            {
+                                var pair = Pair(key);
+                                return (Scalar(pair.Items[0].Value,""),Scalar(pair.Items[1].Value,""));
+                            }
+                            var constant = Scalar(Take(key)!,"");
+                            return (constant,constant);
+                        }
+                        catch (FormatException) { throw new FormatException($"Use one finite dimensionless value or a pair at U0 and U1 for {key}."); }
+                    }
+                    var speedA = Rate("startSpeed",1);
+                    var speedB = Rate("endSpeed",1);
+                    var accelA = Rate("startAcceleration",0);
+                    var accelB = Rate("endAcceleration",0);
+                    var blend = CurvatureBlend.Build("concept-surface:"+id,Rail(0,".V1"),Rail(1,".V0"),
+                        speedA.Left,speedB.Left,accelA.Left,accelB.Left,new(speedA.Right,speedB.Right,accelA.Right,accelB.Right));
+                    if (fields.Count != 0) throw new FormatException($"Unknown blend field '{fields.Keys.First()}'.");
+                    math.Surfaces.Add(id,new(id,"u","v",FirmamentSyntaxWriter.Expression(rails),"BlendG2",null,
+                        scalars?.OriginalPointSpan(d.Span,source) ?? d.Span,blend));
+                    changes.Add((d.Span,Blank(source.Substring(d.Span.Start,d.Span.Length))));
+                    continue;
                 }
                 var parameters = Pair("parameters");
                 if (parameters.Items[0].Value is not ReferenceSyntax a || parameters.Items[1].Value is not ReferenceSyntax b ||

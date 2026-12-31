@@ -13,22 +13,24 @@ public sealed class CubicSurfaceJets
 
     public CubicSurfaceJets(BSplineSurfaceWithKnots surface)
     {
-        if (surface.IsRational || surface.DegreeU != 3 || surface.DegreeV != 3)
-            throw new ArgumentException("Surface review requires a polynomial bicubic support.");
+        if (surface.KnotMultiplicitiesU[0] != surface.DegreeU+1 || surface.KnotMultiplicitiesV[0] != surface.DegreeV+1)
+            throw new ArgumentException("Expected clamped surface boundaries.");
+        if (surface.IsRational || surface.DegreeU is not (3 or 5) || surface.DegreeV is not (3 or 5))
+            throw new ArgumentException("Surface review requires a polynomial cubic or quintic support.");
         this.surface = surface;
         u = new(surface.KnotValuesU,surface.KnotMultiplicitiesU);
         v = new(surface.KnotValuesV,surface.KnotMultiplicitiesV);
     }
 
-    private readonly record struct Weight(double Value, double First, double Second);
+    internal readonly record struct Weight(double Value, double First, double Second);
 
-    private sealed class Axis
+    internal sealed class Axis
     {
         private readonly double[] expanded;
         private readonly int[] indices;
         public Axis(IReadOnlyList<double> knots, IReadOnlyList<int> counts)
         {
-            if (knots[0] != 0 || knots[^1] != 1 || counts[0] != 4 || counts[^1] != 4)
+            if (knots[0] != 0 || knots[^1] != 1 || counts[0] != counts[^1])
                 throw new ArgumentException("Expected a clamped spline with normalized knots.");
             expanded = knots.SelectMany((k,i) => Enumerable.Repeat(k,counts[i])).ToArray();
             indices = new int[knots.Count-1];
@@ -41,12 +43,13 @@ public sealed class CubicSurfaceJets
         {
             var k = indices[span];
             if (t < expanded[k] || t > expanded[k+1]) throw new ArgumentOutOfRangeException(nameof(t));
+            var p = w.Length-1;
             w.Clear();
-            w[3] = new(1,0,0);
-            for (int degree=1; degree<=3; degree++)
-            for (int i=3-degree; i<=3; i++)
+            w[p] = new(1,0,0);
+            for (int degree=1; degree<=p; degree++)
+            for (int i=p-degree; i<=p; i++)
             {
-                var j = k-3+i;
+                var j = k-p+i;
                 Weight Blend(int lo, int hi, Weight b, bool right)
                 {
                     var width = expanded[hi]-expanded[lo];
@@ -56,10 +59,10 @@ public sealed class CubicSurfaceJets
                     return new(f*b.Value,f*b.First+slope*b.Value,f*b.Second+2*slope*b.First);
                 }
                 var a = Blend(j,j+degree,w[i],false);
-                var b = i == 3 ? default : Blend(j+1,j+degree+1,w[i+1],true);
+                var b = i == p ? default : Blend(j+1,j+degree+1,w[i+1],true);
                 w[i] = new(a.Value+b.Value,a.First+b.First,a.Second+b.Second);
             }
-            return k-3;
+            return k-p;
         }
     }
 
@@ -76,12 +79,12 @@ public sealed class CubicSurfaceJets
 
     public PatchJet2 Evaluate(int i, int j, double x, double y)
     {
-        Span<Weight> a = stackalloc Weight[4], b = stackalloc Weight[4];
+        Span<Weight> a = stackalloc Weight[surface.DegreeU+1], b = stackalloc Weight[surface.DegreeV+1];
         int row = u.Basis(i,x,a), col = v.Basis(j,y,b);
         var origin = surface.ControlPoints[row][col];
         Vector3D p = default, du = default, dv = default, duu = default, duv = default, dvv = default;
-        for (var m=0; m<4; m++)
-        for (var n=0; n<4; n++)
+        for (var m=0; m<a.Length; m++)
+        for (var n=0; n<b.Length; n++)
         {
             var d = surface.ControlPoints[row+m][col+n]-origin;
             p += d*(a[m].Value*b[n].Value);

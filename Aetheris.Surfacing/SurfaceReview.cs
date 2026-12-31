@@ -5,12 +5,14 @@ using Aetheris.Kernel.Core.Math;
 namespace Aetheris.Surfacing;
 
 public sealed record SurfacePeak(double Value, double U, double V);
+public sealed record SurfaceFieldReview(int Samples, SurfacePeak AbsoluteResidual, double RootMeanSquare);
 public sealed record SurfaceJoin(string Axis, double Knot, int Samples, string Status,
     SurfacePeak GapMm, SurfacePeak NormalDegrees, SurfacePeak CurvatureJumpPerMm);
 public sealed record SurfaceReviewReport(string Name, int Samples, SurfacePeak PositionMm, SurfacePeak NormalDegrees,
     SurfacePeak CurvatureErrorPerMm, SurfacePeak ReflectionDegrees, SurfacePeak CurvatureJumpPerMm,
     IReadOnlyList<SurfaceJoin> Joins)
 {
+    public CurvatureBlendEvidence? Blend { get; init; }
     public string Evidence => "Sampled in normalized UV, including each one-sided knot limit. " +
         "Shape operator Frobenius norm in inverse mm. G0 1e-7 mm, G1 0.001 deg, G2 1e-6/mm.";
 }
@@ -25,7 +27,33 @@ public static class SurfaceReview
 
     public static SurfaceReviewReport Measure(PanelConstruction panel) =>
         Analyze(panel.AuthoredPatch,panel.Support.BSplineSurfaceWithKnots
-            ?? throw new ArgumentException("Expected a fitted spline.")).Report;
+            ?? throw new ArgumentException("Expected a fitted spline."),rightLimitOnly:panel.Blend != null).Report with { Blend = panel.Blend };
+
+    /// <summary>Sample a CIR evaluator or another implicit target on the realized
+    /// net. A residual has the field's units. It only measures distance for an SDF.</summary>
+    public static SurfaceFieldReview MeasureField(PanelConstruction panel, Func<Point3D,double> field)
+    {
+        ArgumentNullException.ThrowIfNull(field);
+        var spline = panel.Support.BSplineSurfaceWithKnots ?? throw new ArgumentException("Expected a fitted spline.");
+        var jets = new CubicSurfaceJets(spline);
+        static IEnumerable<double> Grid(IReadOnlyList<double> knots) =>
+            knots.Concat(Enumerable.Range(0,128).Select(i=>i/127d))
+                 .Concat(knots.Zip(knots.Skip(1),(a,b)=>(a+b)/2)).Distinct().Order();
+        var vs = Grid(spline.KnotValuesV).ToArray();
+        SurfacePeak? peak = null;
+        double sum = 0;
+        int samples = 0;
+        foreach (var u in Grid(spline.KnotValuesU))
+        foreach (var v in vs)
+        {
+            var value = field(jets.Evaluate(u,v).Point);
+            peak = Max(peak,Math.Abs(value),u,v);
+            sum += value*value;
+            samples++;
+        }
+        if (!double.IsFinite(sum)) throw new ArithmeticException("Overflow measuring the target field.");
+        return new(samples,peak!,Math.Sqrt(sum/samples));
+    }
 
     internal sealed record Review(SurfaceReviewReport Report, HashSet<int> SplitU, HashSet<int> SplitV);
 
@@ -38,9 +66,11 @@ public static class SurfaceReview
         return peak == null || value > peak.Value ? new(value,u,v) : peak;
     }
 
+    private static readonly double[] QuinticStations = Enumerable.Range(0,65).Select(i=>i/64d).ToArray();
+
     // Each span contributes its own boundary limits, even at a four-way knot crossing.
     internal static Review Analyze(BoundedParametricPatch3 source, BSplineSurfaceWithKnots spline,
-        double goal = double.PositiveInfinity, double jumpGoal = double.PositiveInfinity)
+        double goal = double.PositiveInfinity, double jumpGoal = double.PositiveInfinity, bool rightLimitOnly = false)
     {
         var jets = new CubicSurfaceJets(spline);
         var us = spline.KnotValuesU;
@@ -50,13 +80,19 @@ public static class SurfaceReview
         SurfacePeak? position = null, angle = null, error = null, reflection = null, jump = null;
         int count = 0;
         ReadOnlySpan<double> offsets = [0,.1127016653792583,.21132486540518713,.25,.5,.75,.7886751345948129,.8872983346207417,1];
+        // A quintic transition may have a narrow interior peak in the
+        // curvature jump along a U knot. Include closely spaced V stations.
+        ReadOnlySpan<double> transverse = spline.DegreeV == 5 ? QuinticStations : offsets;
         for (int i=0; i<us.Count-1; i++)
         for (int j=0; j<vs.Count-1; j++)
         foreach (var x in offsets)
-        foreach (var y in offsets)
+        foreach (var y in transverse)
         {
             var u = At(us,i,x);
             var v = At(vs,j,y);
+            // The procedural blend law selects the right span at an interior U knot.
+            // Measure both limits against each other in Join below.
+            if (rightLimitOnly && x==1 && i<us.Count-2) continue;
             var exact = source.EvaluateJet2(source.Domain.U.Map(u),source.Domain.V.Map(v));
             var fit = jets.Evaluate(i,j,u,v);
             var diff = Compare(exact,fit,u,v);

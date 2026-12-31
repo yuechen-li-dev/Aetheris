@@ -49,7 +49,7 @@ internal static class SurfaceReviewCommand
             else if (reverse) throw new ArgumentException("--reverse requires a --join edge pair.");
             if (output != null)
             {
-                var svg = SurfaceReviewSheet.Draw(law,review);
+                var svg = SurfaceReviewSheet.Draw(law,review,laws);
                 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
                 File.WriteAllText(output,svg);
             }
@@ -60,6 +60,12 @@ internal static class SurfaceReviewCommand
                 stdout.WriteLine($"{law.Name}   {law.Certificate.ControlCountU} × {law.Certificate.ControlCountV} controls   {review.Samples} samples");
                 stdout.WriteLine($"Peak deviation {review.PositionMm.Value:G6} mm   Normal {review.NormalDegrees.Value:G6}°   Reflection {review.ReflectionDegrees.Value:G6}°");
                 stdout.WriteLine($"Curvature error {review.CurvatureErrorPerMm.Value:G6}/mm   Jump {review.CurvatureJumpPerMm.Value:G6}/mm");
+                if (review.Blend is { } blend)
+                {
+                    stdout.WriteLine("Fit errors refer to the boundary construction on realized supports.");
+                    foreach (var (rail,seam) in new[]{(blend.Start,blend.StartJoin),(blend.End,blend.EndJoin)})
+                        stdout.WriteLine($"Rail {rail}   {seam.Status}   gap {seam.GapMm.Value:G5} mm   normals {seam.NormalDegrees.Value:G5}°   curvature {seam.CurvatureJumpPerMm.Value:G5}/mm");
+                }
                 foreach (var join in review.Joins)
                     stdout.WriteLine($"{join.Axis} = {join.Knot:G6}   {join.Status}   gap {join.GapMm.Value:G5} mm   normals {join.NormalDegrees.Value:G5}°   curvature {join.CurvatureJumpPerMm.Value:G5}/mm");
                 if (boundary != null)

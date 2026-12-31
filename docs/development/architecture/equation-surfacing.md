@@ -123,3 +123,97 @@ jump against the starting fit. It directs splits toward the dominant tangent
 component. Splitting both directions on any mixed term took 102 × 130 poles
 on the tight case, with little benefit. The position proof remains the
 conservative parent-cell bound after subdivision.
+
+### S4 — two-support transitions
+
+The [authoring guide](../../public/firmament/equation-surfaces.md#blend-two-surface-edges)
+shows the syntax and the review command. The constant-control surface is cubic in U, quintic in V.
+Use the union of both support knot vectors along U. Each boundary restriction and
+its first two transverse derivatives are C1 piecewise cubic curves there. Cubic
+Hermite reconstruction at the union stations reproduces all three, including
+mixed derivatives. In V use a quintic Hermite section with endpoint derivatives
+
+```text
+P  = S
+Pv = speed Sv
+Pvv = speed² Svv + acceleration Sv
+```
+
+Each speed must stay positive. The speed and acceleration can vary linearly
+along normalized U. In this case the squared speed times the rail curvature
+curve is piecewise quintic. Use quintic Hermite reconstruction along U,
+with one-sided second derivatives on the union intervals and interior
+multiplicity four. Carry the U derivatives of the controls through the product
+rule, including the mixed derivative. This reparameterization preserves the tangent
+plane and second fundamental form while giving the designer control over the
+transition. The shape comparison transports orthonormal frames. A direct
+difference of raw second derivatives would reject valid changes of speed.
+The fold guard samples each U interval and compares interior normals with the
+interpolated rail normals. It is conservative for strongly turning sections.
+It cannot prove global injectivity or detect interference with distant faces.
+
+The signed field remains a reference. `SurfaceReview.MeasureField` samples
+a CIR evaluator such as `stock.Evaluate` on the realized spline. The land
+test detects a 0.5 mm setback error independently of the G2 result. The
+coupe target is the original Python field, including gradient normalization
+and the cubic smooth maximum in `demos/cars/pipeline/surf.py`. Reusing that
+oracle avoids changing the target during porting. No new CIR opcode or
+automatic implicit-to-patch layout is involved.
+
+#### Independent readback
+
+Build `blade-root.firmament` and `fender.firmament` in
+`fixtures/Canonical/EquationSurfaces` with `aetheris build <file> --out <name>.step`.
+Use FreeCAD Python for the first two commands, then regular Python with NumPy
+and SciPy. The final command prints the editable fender source. Optimizer
+termination can change the last digits across platforms.
+
+```sh
+python scripts/check-blend-step.py blade blade.step
+python scripts/check-blend-step.py fender fender.step --points points.json
+python scripts/fit-coupe-fender.py --compare points.json
+python scripts/fit-coupe-fender.py
+```
+
+FreeCAD with OCCT 7.8.1 read three valid, separately oriented sheet faces per
+fixture. Each row gives the worst result across the two rails. Derivatives came
+from the STEP reader at 510 stations plus both sides of each interior U knot.
+
+| Transition | Poles | Samples per rail | Gap (mm) | Normal (degrees) | Curvature jump (/mm) |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Blade root | 110 × 6 | 616 | 7.28e-14 | 3.00e-12 | 9.59e-13 |
+| Fender | 6 × 6 | 510 | 1.63e-12 | 3.45e-12 | 1.47e-14 |
+
+A flat land can still have a poorly fitted rail. On the blade, keeping the
+curvature-aware skin fixed and tightening the platform position budget from
+0.005 to 0.00005 mm reduced the worst **internal** jump from 7.885e-5 to
+3.9625e-5/mm. Nine V samples initially missed part of the peak. The native
+review now takes 65 samples across a quintic and reports 3.9624e-5/mm.
+21 of the 53 internal knots still score G1. The two rail results cannot be
+extrapolated to all internal knots.
+
+The isolated front fender covers X = 1245–1300 mm on the positive Y side.
+It includes 25 mm lands on the hood and flank and stays clear of the wheel cut.
+For the 200 mm field width, minimizing RMS alone gave 0.873 mm peak field error
+and 0.227 mm RMS. Reweighting toward the worst points brought that to 0.587 mm
+peak and 0.255 mm RMS. Errors varied systematically along the car, suggesting
+that constant controls were too restrictive. The endpoint-pair fit uses eight
+scalars instead of four. It gets the peak field error down to 0.089 mm and
+RMS to 0.038 mm. The hood and flank stay within 0.006 mm field residual.
+
+This field is only approximately distance-like. On 11,448 OCCT samples per
+face, intersect each blend normal with the original field within ±2 mm. At
+those hits, use central differences with a 0.01 mm step for target normals.
+The results are sampled normal-line offsets and view-dependent reflections.
+They do not bound closest-point distance.
+
+| Fender controls | Poles | Peak offset (mm) | RMS offset (mm) | Normal (°) | Peak reflected ray (°) | RMS reflected ray (°) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Constant | 4 × 6 | 0.6434 | 0.2779 | 2.601 | 3.011 | 1.088 |
+| Linear in U | 6 × 6 | 0.0978 | 0.0408 | 0.759 | 0.964 | 0.259 |
+
+To replay the constant control, replace the four pairs in order by
+`26.6628277174`, `14.4718009109`, `-13.7102628467` and `18.7096721062`.
+The constant fit should miss the tighter highlight and offset gates. The
+largest remaining reflected-ray change occurs near (1245, 853.74, 765.51) mm.
+Wheel trims and multi-support junctions remain separate work.

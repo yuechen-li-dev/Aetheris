@@ -9,6 +9,104 @@ public sealed class EquationSurfaceTests
     private static string Source(string name) => File.ReadAllText(FirmamentCorpusHarness.ResolveFixtureFullPath(
         "fixtures/Canonical/EquationSurfaces/" + name + ".firmament"));
 
+    [Theory]
+    [InlineData("blade-root")]
+    [InlineData("fender")]
+    public void BothRealizedRailsMatchAcrossTheExportedQuintic(string fixture)
+    {
+        var text = Source(fixture);
+        var parsed = FirmamentV2Parser.Parse(text);
+        Assert.True(parsed.IsSuccess,string.Join("; ",parsed.Diagnostics));
+        var laws = parsed.Document!.StaticAuthoring!.EquationSurfaces!;
+        var law = Assert.Single(laws,s=>s.Blend != null);
+        var patch = law.Construction.Support.BSplineSurfaceWithKnots!;
+        Assert.Equal(fixture=="fender" ? 5 : 3,patch.DegreeU);
+        Assert.Equal(5,patch.DegreeV);
+        var review = SurfaceReview.Measure(law.Construction);
+        Assert.InRange(review.PositionMm.Value,0,1e-9);
+        Assert.InRange(review.CurvatureErrorPerMm.Value,0,1e-8);
+        var blend = review.Blend!;
+        Assert.True(blend.MinimumNormalAlignment > 0 && blend.MinimumTransverseSpeed > 0);
+        foreach (var seam in new[]{blend.StartJoin,blend.EndJoin})
+            Assert.Equal("G2WithinSampledTolerance",seam.Status);
+        if (fixture=="blade-root")
+        {
+            // The land and skin have genuinely different break sets.
+            var breaks = laws.Where(l=>l.Blend==null).Select(l=>l.Construction.Support.BSplineSurfaceWithKnots!.KnotValuesU).ToArray();
+            Assert.NotEqual(breaks[0].Count,breaks[1].Count);
+            Assert.Equal(breaks.SelectMany(b=>b).Distinct().Order(),patch.KnotValuesU);
+            Assert.Contains(review.Joins,j=>j.Status=="G1");
+            Assert.InRange(review.CurvatureJumpPerMm.Value,1e-6,1e-4);
+        }
+        else Assert.Empty(review.Joins);
+        for (int i=0;i<=113;i++)
+        {
+            var u = i/113d;
+            var v = (i*17%71)/71d;
+            Assert.InRange((law.Source.Evaluate(u,v).Point-patch.Evaluate(u,v)).Length,0,1e-9);
+        }
+        var build = FirmamentBuildAndExport.CompileSource(text);
+        Assert.True(build.IsSuccess,string.Join("; ",build.Diagnostics));
+        Assert.Equal(3,build.Value.StepText.Split("=ADVANCED_FACE(").Length-1);
+    }
+
+    [Fact]
+    public void LinearControlsPreserveOneSidedJetsOnUnequalKnotVectors()
+    {
+        var source = Source("blade-root").Replace("startSpeed: 2.5","startSpeed: [2.2, 2.8]");
+        var parsed = FirmamentV2Parser.Parse(source);
+        Assert.True(parsed.IsSuccess,string.Join("; ",parsed.Diagnostics));
+        var law = parsed.Document!.StaticAuthoring!.EquationSurfaces!.Single(s=>s.Blend!=null);
+        Assert.Equal(5,law.Construction.Support.BSplineSurfaceWithKnots!.DegreeU);
+        Assert.Equal(2.8,law.Blend!.AtU1!.StartSpeed);
+        Assert.InRange(law.Certificate.MaximumSampledPositionResidual,0,1e-9);
+        Assert.InRange(law.Certificate.MaximumSampledCurvatureErrorPerMm!.Value,0,1e-8);
+    }
+
+    [Fact]
+    public void BlendIsQueryableAsAConceptSurface()
+    {
+        var source = Source("fender");
+        var gauge = source[..source.IndexOf("Panel Bonnet",StringComparison.Ordinal)] +
+            "Box Gauge { size: [10mm, Body.Shoulder.At(0.5, 0.37).Y, 2mm] } }";
+        var parsed = FirmamentV2Parser.Parse(gauge);
+        Assert.True(parsed.IsSuccess,string.Join("; ",parsed.Diagnostics));
+        var law = parsed.Document!.StaticAuthoring!.EquationSurfaces!.Single(s=>s.Blend!=null);
+        var box = Assert.IsType<FirmamentV2BoxRecord>(Assert.Single(parsed.Document.Solids).Primitive);
+        Assert.Equal(law.Construction.Support.BSplineSurfaceWithKnots!.Evaluate(.5,.37).Y,box.Size[1],7);
+    }
+
+    [Fact]
+    public void RootLandMatchesCirStockAndDetectsAnIncorrectSetback()
+    {
+        var parsed = FirmamentV2Parser.Parse(Source("blade-root"));
+        var land = parsed.Document!.StaticAuthoring!.EquationSurfaces!.Single(s=>s.Name=="Airfoil.Platform");
+        var stock = new Aetheris.Continuum.Backends.Sdf.SdfBoxNode(200,200,10);
+        var check = SurfaceReview.MeasureField(land.Construction,stock.Evaluate);
+        Assert.InRange(check.AbsoluteResidual.Value,0,1e-10);
+        var wrong = stock with { Depth = 9 };
+        Assert.Equal(.5,SurfaceReview.MeasureField(land.Construction,wrong.Evaluate).RootMeanSquare,9);
+        Assert.Throws<InvalidOperationException>(()=>SurfaceReview.MeasureField(land.Construction,_=>double.NaN));
+    }
+
+    [Theory]
+    [InlineData("Body.Hood.V1","Body.Hood.V0","ending in .V1")]
+    [InlineData("Body.Flank.V0","Body.Missing.V0","ending in .V0")]
+    [InlineData("startSpeed","startSpeed: 0","positive")]
+    [InlineData("startSpeed","startSpeed: [12, -2]","positive")]
+    [InlineData("startSpeed","startSpeed: [12, 13, 14]","dimensionless")]
+    [InlineData("startSpeed","startSpeed: 3mm","dimensionless")]
+    [InlineData("startSpeed","startSpeed: 200","Folded")]
+    [InlineData("startSpeed","badField: 19","Unknown blend field")]
+    public void BlendRefusesInvalidInputs(string from,string to,string reason)
+    {
+        var source = Source("fender");
+        var original = source.Split('\n').Single(line=>line.TrimStart().StartsWith("startSpeed:",StringComparison.Ordinal)).Trim();
+        var parsed = FirmamentV2Parser.Parse(source.Replace(from=="startSpeed" ? original : from,to));
+        Assert.False(parsed.IsSuccess);
+        Assert.Contains(parsed.SyntaxDiagnostics,d=>d.Message.Contains(reason,StringComparison.Ordinal));
+    }
+
     [Fact]
     public void TypedCrownFeedsSeriesAndOrdinarySolidDimensions()
     {

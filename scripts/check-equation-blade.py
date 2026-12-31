@@ -8,6 +8,7 @@ from pathlib import Path
 
 import FreeCAD as App
 import Part
+from step_surface_jets import derivatives, curvature_residual
 
 
 def reference(r, t):
@@ -43,26 +44,6 @@ def reference_derivatives(u, v):
 
 def curvature_check(spline, observe):
     """Use OCCT derivatives at independent stations, approaching knots on both sides."""
-    def derivatives(u, v):
-        return tuple(spline.getDN(u, v, i, j) for i, j in [(1,0), (0,1), (2,0), (1,1), (0,2)])
-
-    def form(jet, n, x, y):
-        du, dv, duu, duv, dvv = jet
-        area = du.cross(dv).Length
-        def uv(direction):
-            return (direction.cross(dv).dot(n)/area, du.cross(direction).dot(n)/area)
-        a, b = uv(x), uv(y)
-        def curvature(p, q):
-            return (duu.dot(n)*p[0]*q[0] + duv.dot(n)*(p[0]*q[1]+p[1]*q[0]) + dvv.dot(n)*p[1]*q[1])
-        return (curvature(a, a), math.sqrt(2)*curvature(a, b), curvature(b, b))
-
-    def residual(a, b):
-        n = a[0].cross(a[1]).normalize()
-        m = b[0].cross(b[1]).normalize()
-        x = App.Vector(a[0]).normalize()
-        y = x-(n+m)*(m.dot(x)/(1+n.dot(m)))
-        return math.dist(form(a, n, x, n.cross(x)), form(b, m, y, m.cross(y)))
-
     us, vs = spline.getUKnots(), spline.getVKnots()
     eye = App.Vector(-.36, -.8, .48)
     def ray(j):
@@ -70,9 +51,9 @@ def curvature_check(spline, observe):
         return normal*(2*normal.dot(eye))-eye
     for u in sorted(set(us+[i/509 for i in range(510)])):
         for v in sorted(set(vs+[i/71 for i in range(72)])):
-            actual = derivatives(u,v)
+            actual = derivatives(spline,u,v)
             design = reference_derivatives(u,v)
-            observe("curvature_per_mm", residual(design,actual), v, 2*u-1)
+            observe("curvature_per_mm", curvature_residual(design,actual), v, 2*u-1)
             observe("reflection_deg", math.degrees(ray(design).getAngle(ray(actual))), v, 2*u-1)
     eps = 1e-10
     for axis, knots, other in [(0, us, vs), (1, vs, us)]:
@@ -80,10 +61,10 @@ def curvature_check(spline, observe):
             for t in sorted(set(other+[i/137 for i in range(138)])):
                 u,v = (k,t) if axis == 0 else (t,k)
                 du,dv = (eps,0) if axis == 0 else (0,eps)
-                a, b = derivatives(u-du,v-dv), derivatives(u+du,v+dv)
-                observe("jump_per_mm", residual(a,b), v, 2*u-1)
-                observe("curvature_per_mm", residual(reference_derivatives(u-du,v-dv),a),v,2*u-1)
-                observe("curvature_per_mm", residual(reference_derivatives(u+du,v+dv),b),v,2*u-1)
+                a, b = derivatives(spline,u-du,v-dv), derivatives(spline,u+du,v+dv)
+                observe("jump_per_mm", curvature_residual(a,b), v, 2*u-1)
+                observe("curvature_per_mm", curvature_residual(reference_derivatives(u-du,v-dv),a),v,2*u-1)
+                observe("curvature_per_mm", curvature_residual(reference_derivatives(u+du,v+dv),b),v,2*u-1)
 
 
 def check(path, budget, curvature):

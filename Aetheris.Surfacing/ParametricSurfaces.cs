@@ -4,7 +4,7 @@ using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.Surfacing;
 
-public enum SurfaceConstructionKind { ParametricSurface, HyperbolicParaboloid, ParabolicCylinder, EllipticParaboloid, Helicoid, RuledSurface, RuledTransition, SectionSurface, BoundaryPatch }
+public enum SurfaceConstructionKind { ParametricSurface, HyperbolicParaboloid, ParabolicCylinder, EllipticParaboloid, Helicoid, RuledSurface, RuledTransition, SectionSurface, BoundaryPatch, CurvatureBlend }
 public enum SurfaceMaterializationKind { ExactAnalytic, ExactPolynomialBSpline, ApproximatedNonRationalBSpline }
 public sealed record ApproximationCertificate(double RequestedTolerance, double MaximumSampledPositionResidual,
     double? MaximumNormalDeviationDegrees, int ControlCountU, int ControlCountV, string SamplingPolicy, string SourceIdentity)
@@ -202,7 +202,7 @@ public static class ParametricSurfaceMaterializer
 
     // At a double knot the two neighbouring Bezier handles determine the shared
     // point by linear interpolation. Omit that redundant point, even for uneven spans.
-    private static (double At, double Scale)[] Handles(double[] knots, ParameterInterval2 axis)
+    internal static (double At, double Scale)[] Handles(double[] knots, ParameterInterval2 axis)
     {
         var handles = new (double,double)[2*knots.Length];
         handles[0] = (axis.Minimum,0);

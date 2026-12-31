@@ -18,10 +18,13 @@ internal static class SurfaceReviewSheet
     private static string Metric(double x) => x.ToString("G4",CultureInfo.InvariantCulture);
     private static string Escape(string label) => SecurityElement.Escape(label)!;
 
-    internal static string Draw(FirmamentEquationSurface law, SurfaceReviewReport report)
+    internal static string Draw(FirmamentEquationSurface law, SurfaceReviewReport report,IReadOnlyList<FirmamentEquationSurface> laws)
     {
         var spline = law.Construction.Support.BSplineSurfaceWithKnots!;
         var jets = new CubicSurfaceJets(spline);
+        CubicSurfaceJets Parent(string id) => new(laws.Single(s=>s.StableId==id).Construction.Support.BSplineSurfaceWithKnots!);
+        var blend = report.Blend;
+        var strip = blend == null ? null : new Strip(Parent(blend.Start),jets,Parent(blend.End),blend);
         var svg = new StringBuilder();
         void Text(int x,int y,string label,int size=17,string color="#526478",int weight=400) =>
             svg.AppendLine($"""<text x="{x}" y="{y}" font-size="{size}" font-weight="{weight}" fill="{color}">{Escape(label)}</text>""");
@@ -37,33 +40,51 @@ internal static class SurfaceReviewSheet
         Text(50,46,"AETHERIS     /     SURFACE REVIEW",16,"#09695f",700);
         Text(50,96,law.Name.Length > 42 ? law.Name[..39]+"…" : law.Name,32,"#112c47",700);
         Text(870,53,$"{law.Certificate.ControlCountU} × {law.Certificate.ControlCountV} controls     /     {report.Samples} one-sided samples",19);
-        Text(870,92,$"Peak position {Metric(report.PositionMm.Value*1000)} µm     /     Normal {Metric(report.NormalDegrees.Value)}°",19);
-        Heading(50,171,"01    Equation");
-        Heading(510,171,"02    Fitted spline");
-        Heading(970,171,"03    Reflection error");
-        var (source,fit,heat) = Raster(law,jets);
+        if (blend != null) Text(870,92,$"Boundary law residual {Metric(report.PositionMm.Value)} mm",19);
+        else Text(870,92,$"Peak position {Metric(report.PositionMm.Value*1000)} µm     /     Normal {Metric(report.NormalDegrees.Value)}°",19);
+        Heading(50,171,strip == null ? "01    Equation" : "01    Joined surfaces");
+        Heading(510,171,strip == null ? "02    Fitted spline" : "02    Unwrapped stripes");
+        Heading(970,171,strip == null ? "03    Reflection error" : "03    Normal curvature");
+        var (source,fit,heat,peak) = Raster(law,jets,strip);
         Image(50,source);
         Image(510,fit);
         Image(970,heat);
-        Text(50,562,"Orthographic zebra stripes   /   same camera and light field on both surfaces");
-        Text(970,562,$"UV   ·   0 to 0.05°   ·   Peak {Metric(report.ReflectionDegrees.Value)}°");
+        Text(50,562,strip != null ? "Zebra reflections    /    Green ticks mark the two rails in the unwrapped view" : "Orthographic zebra stripes   /   same camera and light field on both surfaces");
+        Text(970,562,strip != null ? $"Blend UV   ·   |kV|   ·   0 to {Metric(peak)} /mm" : $"UV   ·   0 to 0.05°   ·   Peak {Metric(report.ReflectionDegrees.Value)}°");
         Heading(50,639,"04    Section curvature");
-        var station = report.CurvatureErrorPerMm.V;
-        Text(50,672,$"U section at normalized V = {F(station)}   ·   Equation in teal, fit in orange");
-        Comb(svg,law,jets,station);
-        Heading(820,639,"05    Continuity across knots");
+        var station = strip == null ? report.CurvatureErrorPerMm.V : .5;
+        Text(50,672,strip != null ? "V section at U = 0.5    ·    Supports in teal, transition in orange" : $"U section at normalized V = {F(station)}   ·   Equation in teal, fit in orange");
+        Comb(svg,law,jets,station,strip);
+        Heading(820,639,strip == null ? "05    Continuity across knots" : "05    Boundary continuity");
         var g2 = report.Joins.Count(j => j.Status == "G2WithinSampledTolerance");
         var g1 = report.Joins.Count(j => j.Status == "G1");
         Text(820,678,report.Joins.Count == 0 ? "Single span   ·   No internal joins" :
-            $"{g2} sampled G2    /    {g1} G1 only    /    {report.Joins.Count-g2-g1} below G1");
+            $"Knots    /    {g2} sampled G2    /    {g1} G1 only    /    {report.Joins.Count-g2-g1} below G1");
         void Peak(int y,string label,SurfacePeak value)
         {
             Text(820,y,label,18,"#122d46",600);
             Text(1080,y,Metric(value.Value)+" /mm",18,"#122d46",600);
             Text(820,y+27,$"Normalized U {F(value.U)}    V {F(value.V)}");
         }
-        Peak(732,"Peak curvature error",report.CurvatureErrorPerMm);
-        if (report.Joins.Count > 0) Peak(815,"Worst curvature jump",report.CurvatureJumpPerMm);
+        if (blend != null)
+        {
+            void Seam(int y,string label,SurfaceJoin seam)
+            {
+                var grade = seam.Status == "G2WithinSampledTolerance" ? "Sampled G2" : seam.Status;
+                Text(820,y,label+"    /    "+grade,18,"#09695f",600);
+                Text(820,y+25,$"{Metric(seam.GapMm.Value)} mm    ·    {Metric(seam.NormalDegrees.Value)}°    ·    {Metric(seam.CurvatureJumpPerMm.Value)} /mm");
+            }
+            Seam(718,"Start rail",blend.StartJoin);
+            Seam(783,"End rail",blend.EndJoin);
+            Text(820,853,$"Peak internal jump    {Metric(report.CurvatureJumpPerMm.Value)} /mm");
+            foreach (var y in new[]{266,464})
+                svg.AppendLine($"""<path d="M499 {y}h11 M930 {y}h11" stroke="#00877c" stroke-width="4"/>""");
+        }
+        else
+        {
+            Peak(732,"Peak curvature error",report.CurvatureErrorPerMm);
+            if (report.Joins.Count > 0) Peak(815,"Worst curvature jump",report.CurvatureJumpPerMm);
+        }
         Text(50,921,"Sampled tolerances    /    Position 0.0000001 mm     ·     Normal 0.001°     ·     Curvature 0.000001 /mm");
         return svg.AppendLine("</svg>").ToString();
     }
@@ -82,27 +103,59 @@ internal static class SurfaceReviewSheet
         return new(p.Dot(Right),p.Dot(Up),p.Dot(Eye),ray.X*.89+ray.Z*.456);
     }
 
+    // Reserve a fifth of the review domain for each support, clipping long
+    // surfaces locally so the boundary behavior remains visible.
+    private sealed class Strip(CubicSurfaceJets start,CubicSurfaceJets middle,CubicSurfaceJets end,CurvatureBlendEvidence evidence)
+    {
+        private static double Fraction(CubicSurfaceJets side,double v,CubicSurfaceJets middle)
+        {
+            var chord = (middle.Evaluate(.5,1).Point-middle.Evaluate(.5,0).Point).Length;
+            return Math.Min(1,.6*chord/side.Evaluate(.5,v).Dv.Length);
+        }
+        private readonly double before = Fraction(start,1,middle), after = Fraction(end,0,middle);
+        // Match display speed on both sides of the seam. Linear rescaling
+        // of the lands would introduce an artificial kink into the stripes.
+        private static double Offset(double t,double span,double speed)
+        {
+            double slope = speed/3;
+            return span*(slope*t/(span*(1-t)+slope*t));
+        }
+        private static double Speed(double u,double left,double? right) => left*(1-u)+(right ?? left)*u;
+        public PatchJet2 At(double u,double t) => t < .2
+            ? start.Evaluate(u,1-Offset(1-5*t,before,Speed(u,evidence.StartSpeed,evidence.AtU1?.StartSpeed)))
+            : t > .8 ? end.Evaluate(u,Offset(5*t-4,after,Speed(u,evidence.EndSpeed,evidence.AtU1?.EndSpeed)))
+            : middle.Evaluate(u,Math.Clamp((5*t-1)/3,0,1));
+    }
+
     // Both meshes use the same world projection and depth test. The error map
     // stays in UV so that the hidden side of a folded sheet is still visible.
-    private static (byte[],byte[],byte[]) Raster(FirmamentEquationSurface law,CubicSurfaceJets jets)
+    private static (byte[],byte[],byte[],double) Raster(FirmamentEquationSurface law,CubicSurfaceJets jets,Strip? strip)
     {
         const int nx=420, ny=165;
         var a = new Node[(nx+1)*(ny+1)];
         var b = new Node[a.Length];
         var heat = new byte[Width*Height*4];
+        var values = new double[nx*ny];
         for (var j=0; j<=ny; j++)
         for (var i=0; i<=nx; i++)
         {
             var u = i/(double)nx;
             var v = j/(double)ny;
             var k = j*(nx+1)+i;
-            var src = Source(law,u,v);
+            var src = strip?.At(u,v) ?? Source(law,u,v);
             var fit = jets.Evaluate(u,v);
             a[k] = Project(src);
-            b[k] = Project(fit);
+            b[k] = strip == null ? Project(fit) : a[k] with { X=u*Width,Y=v*Height };
             if (i == nx || j == ny) continue;
-            var error = SurfaceReview.Angle(SurfaceReview.Reflection(Normal(src)),SurfaceReview.Reflection(Normal(fit)));
-            var t = Math.Sqrt(Math.Min(1,error/.05));
+            values[j*nx+i] = strip == null
+                ? SurfaceReview.Angle(SurfaceReview.Reflection(Normal(src)),SurfaceReview.Reflection(Normal(fit)))
+                : Math.Abs(fit.Dvv.Dot(Normal(fit)))/fit.Dv.LengthSquared;
+        }
+        var peak = strip == null ? .05 : values.Max();
+        for (var j=0; j<ny; j++)
+        for (var i=0; i<nx; i++)
+        {
+            var t = peak == 0 ? 0 : Math.Sqrt(Math.Min(1,values[j*nx+i]/peak));
             for (int r=0;r<4;r++)
             for (int c=0;c<2;c++)
             {
@@ -125,7 +178,7 @@ internal static class SurfaceReviewSheet
             for (var k=0; k<nodes.Length; k++)
             {
                 var node = nodes[k];
-                nodes[k] = node with { X = Width*.5+scale*(node.X-(minX+maxX)*.5),
+                nodes[k] = strip != null && nodes == b ? node with { Y = Height-node.Y } : node with { X = Width*.5+scale*(node.X-(minX+maxX)*.5),
                     Y = Height*.5-scale*(node.Y-(minY+maxY)*.5) };
                 if (k <= nx || k%(nx+1)==0) continue;
                 Triangle(nodes[k-nx-2],nodes[k-nx-1],nodes[k],pixels,depth);
@@ -133,7 +186,7 @@ internal static class SurfaceReviewSheet
             }
             return pixels;
         }
-        return (Paint(a),Paint(b),heat);
+        return (Paint(a),Paint(b),heat,peak);
     }
 
     private static void Triangle(Node a,Node b,Node c,byte[] pixels,double[] depth)
@@ -169,17 +222,20 @@ internal static class SurfaceReviewSheet
         }
     }
 
-    private static void Comb(StringBuilder svg,FirmamentEquationSurface law,CubicSurfaceJets jets,double v)
+    private static void Comb(StringBuilder svg,FirmamentEquationSurface law,CubicSurfaceJets jets,double v,Strip? strip)
     {
-        const int count=256;
+        var count = strip == null ? 256 : 300;
         var data = new List<(Vector3D Point,Vector3D K,bool Fit)>();
         for (int i=0;i<=count;i++)
         foreach (var fit in new[]{false,true})
         {
             var u = i/(double)count;
-            var jet = fit ? jets.Evaluate(u,v) : Source(law,u,v);
-            if (!jet.Du.TryNormalize(out var tangent)) throw new InvalidOperationException("Singular section tangent.");
-            var k = (jet.Duu-tangent*jet.Duu.Dot(tangent))*(1/jet.Du.LengthSquared);
+            if (strip != null && fit != (u >= .2 && u <= .8)) continue;
+            var jet = strip?.At(v,u) ?? (fit ? jets.Evaluate(u,v) : Source(law,u,v));
+            var d = strip == null ? jet.Du : jet.Dv;
+            var dd = strip == null ? jet.Duu : jet.Dvv;
+            if (!d.TryNormalize(out var tangent)) throw new InvalidOperationException("Singular section tangent.");
+            var k = (dd-tangent*dd.Dot(tangent))*(1/d.LengthSquared);
             data.Add((jet.Point-Point3D.Origin,k,fit));
         }
         var origin = data[0].Point;
@@ -203,9 +259,18 @@ internal static class SurfaceReviewSheet
             var drawing = new StringBuilder();
             for (int i=fit ? 1 : 0; i<row.Length; i+=2)
                 drawing.Append("M"+XY(row[i].Point)+"L"+XY(row[i].Point-row[i].K*gain));
-            drawing.Append("M"+string.Join(" L",row.Select(p=>XY(p.Point-p.K*gain))));
+            if (strip != null)
+            {
+                // Keep the two separated support combs disconnected.
+                var split = fit ? row.Length : row.Length/2;
+                void Envelope(IEnumerable<(Vector3D Point,Vector3D K,bool Fit)> part) =>
+                    drawing.Append("M"+string.Join(" L",part.Select(p=>XY(p.Point-p.K*gain))));
+                Envelope(row.Take(split));
+                if (!fit) Envelope(row.Skip(split));
+            }
+            else drawing.Append("M"+string.Join(" L",row.Select(p=>XY(p.Point-p.K*gain))));
             svg.AppendLine($"""<path d="{drawing}" fill="none" stroke="{color}" stroke-width="{(fit?"1.3":"2.6")}"/>""");
         }
-        svg.AppendLine($"""<path d="M{string.Join(" L",data.Where(p=>p.Fit).Select(p=>XY(p.Point)))}" fill="none" stroke="#122d46" stroke-width="1.4"/>""");
+        svg.AppendLine($"""<path d="M{string.Join(" L",data.Where(p=>strip != null || p.Fit).Select(p=>XY(p.Point)))}" fill="none" stroke="#122d46" stroke-width="1.4"/>""");
     }
 }

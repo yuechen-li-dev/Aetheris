@@ -192,6 +192,29 @@ public sealed class ReleaseAdmissionRegressionTests
     }
 
     [Fact]
+    public void BlendReviewIncludesBothRailsWithoutAnExplicitJoin()
+    {
+        var file = Path.Combine(Root(),"fixtures/Canonical/EquationSurfaces/fender.firmament");
+        var folder = Directory.CreateTempSubdirectory("aetheris-review-");
+        try
+        {
+            var path = Path.Combine(folder.FullName,"review.svg");
+            var output = new StringWriter();
+            var code = CliRunner.Run(["surface-review",file,"--surface","Body.Shoulder",
+                "--svg",path,"--json"],output,new StringWriter());
+            Assert.True(code == 0,output.ToString());
+            using var json = JsonDocument.Parse(output.ToString());
+            var blend = json.RootElement.GetProperty("review").GetProperty("blend");
+            foreach (var seam in new[]{"startJoin","endJoin"})
+                Assert.Equal("G2WithinSampledTolerance",blend.GetProperty(seam).GetProperty("status").GetString());
+            var sheet = System.Xml.Linq.XDocument.Load(path).Root!.Value;
+            Assert.Contains("Start rail",sheet);
+            Assert.Contains("End rail",sheet);
+        }
+        finally { folder.Delete(true); }
+    }
+
+    [Fact]
     public void ReviewEmitsReflectionImagesCombAndMeasuredJoin()
     {
         var file = Path.Combine(Root(),"fixtures/Canonical/EquationSurfaces/joins.firmament");

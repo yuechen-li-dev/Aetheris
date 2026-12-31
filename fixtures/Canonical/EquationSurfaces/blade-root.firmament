@@ -1,0 +1,48 @@
+// Synthetic twisted turbine blade. r runs from the lower trailing edge over
+// the nose to the upper trailing edge. t runs from root to tip.
+Record BladeSpec { root: Length; tip: Length; span: Length; twist: Angle; sweep: Length; lean: Length }
+Function Chord(t: Float, b: BladeSpec) -> Length = b.root + (b.tip - b.root) * t;
+Function Section(r: Float) -> Float =
+    0.28 * r * r * (1 - r * r) + 0.16 * r * (1 - 0.95 * r * r) * (1 - 0.34 * r * r);
+Function SkinPoint(r: Float, t: Float, b: BladeSpec) -> Point3 =
+    Point3(b.sweep * t * t + Chord(t,b) * ((r * r - 0.25) * Cos(t * b.twist) - Section(r) * Sin(t * b.twist)),
+           b.lean * t + Chord(t,b) * ((r * r - 0.25) * Sin(t * b.twist) + Section(r) * Cos(t * b.twist)),
+           b.span * t);
+
+Model TwistedBlade {
+    units: mm
+    Static Design: BladeSpec = BladeSpec {
+        root: 80mm; tip: 45mm; span: 120mm; twist: 35deg; sweep: 8mm; lean: 3mm
+    }
+    Concept Struct Airfoil {
+        // The root land broadens outwards from a 5 mm setback.
+        Surface Platform {
+            parameters: [r, v]
+            domainU: [-1, 1]
+            domainV: [0, 1]
+            from: Point3(80mm * (r * r - 0.25) + (8mm - 3mm * v) * (2 * r * r - 1),
+                         80mm * Section(r) + (8mm - 3mm * v) * 2 * r * (1 - r * r * 0.5), -5mm)
+            representation: Approximate
+            // A flat land still needs an accurate rail for the root transition.
+            maxDeviation: 0.00005mm
+        }
+        Surface Skin {
+            parameters: [r, t]
+            domainU: [-1, 1]
+            domainV: [0, 1]
+            from: SkinPoint(r, t, Design)
+            maxCurvatureErrorPerMm: 0.0001
+            representation: Approximate
+            maxDeviation: 0.005mm
+        }
+        Surface Root {
+            blendG2: [Airfoil.Platform.V1, Airfoil.Skin.V0]
+            startSpeed: 2.5
+            endSpeed: 0.06
+        }
+    }
+    // Increasing r crosses the nose in +Y. Reverse the face to point outwards.
+    Panel Land { surface: Airfoil.Platform; orientation: Back }
+    Panel Transition { surface: Airfoil.Root; orientation: Back }
+    Panel Blade { surface: Airfoil.Skin; orientation: Back }
+}

@@ -36,6 +36,8 @@ public sealed record PanelConstruction(
 {
     public CurvatureBlendEvidence? Blend { get; init; }
     public JunctionEvidence? Junction { get; init; }
+    public OpeningEvidence? Opening { get; init; }
+    internal BrepBody? OpeningSheet { get; init; }
 }
 
 public sealed record PanelEdgeIr(

@@ -105,25 +105,12 @@ public static class SurfaceJunction
                 : peak>tolerance ? FormattableString.Invariant($"Guide miss {peak:G6} mm exceeds {tolerance:G6} mm.") : null;
             // Dimensionless costs. Peak error is a hard limit. RMS rewards
             // following the guide field even when several fits qualify.
-            double guideCost=tolerance is {} budget ? rms/budget : 0;
-            double utility=1/(1+w*h*(normal+reflection*.25)+guideCost);
+            double utility=Utility(w,h,normal,reflection,rms,tolerance);
             trials.Add((patch,new(name,peak,rms,normal,reflection,utility,refusal),joins));
         }
-        Try("Bending",2,0);
-        Try("Variation",3,0);
-        if (guides.Length>0)
-        {
-            Try("Guided",3,1);
-            Try("Close",3,32);
-            Try("Tight",3,1024);
-        }
+        EvaluateTrials(Try,guides.Length>0);
         var candidates=trials.Select(t=>t.Evidence).ToArray();
-        var judgment=new JudgmentEngine<JunctionCandidate[]>().Evaluate(candidates,candidates.Select((c,i)=>
-            new JudgmentCandidate<JunctionCandidate[]>(c.Name,_=>c.Refusal==null,_=>c.Utility,_=>c.Refusal??"",i)).ToArray());
-        if (!judgment.IsSuccess)
-            throw new ArgumentException("No fair junction satisfies the rails and guides. Check guide heights or refine the supports. "+
-                string.Join(" ",candidates.Select(c=>c.Name+": "+c.Refusal)));
-        var chosen=trials.Single(t=>t.Evidence.Name==judgment.Selection!.Value.Candidate.Name);
+        var chosen=trials[Choose(candidates)];
         var parents=supports.Select(p=>p.StableId).ToArray();
         return chosen.Patch with
         {
@@ -136,9 +123,32 @@ public static class SurfaceJunction
         };
     }
 
+    internal static void EvaluateTrials(Action<string,int,double> evaluate,bool guided)
+    {
+        evaluate("Bending",2,0);
+        evaluate("Variation",3,0);
+        if (!guided) return;
+        evaluate("Guided",3,1);
+        evaluate("Close",3,32);
+        evaluate("Tight",3,1024);
+    }
+
+    internal static int Choose(JunctionCandidate[] candidates)
+    {
+        var judgment=new JudgmentEngine<JunctionCandidate[]>().Evaluate(candidates,candidates.Select((c,i)=>
+            new JudgmentCandidate<JunctionCandidate[]>(c.Name,_=>c.Refusal==null,_=>c.Utility,_=>c.Refusal??"",i)).ToArray());
+        if (!judgment.IsSuccess)
+            throw new ArgumentException("No fair junction satisfies the rails and guides. Check guide heights or refine the supports. "+
+                string.Join(" ",candidates.Select(c=>c.Name+": "+c.Refusal)));
+        return Array.FindIndex(candidates,c=>c.Name==judgment.Selection!.Value.Candidate.Name);
+    }
+
+    internal static double Utility(double w,double h,double normal,double reflection,double rms,double? tolerance)
+        => 1/(1+w*h*(normal+reflection*.25)+(tolerance is {} budget ? rms/budget : 0));
+
     // RMS second spatial differences of unit normals and reflected rays
     // along the two axes of the projection plane, in inverse square mm.
-    private static (double Normal,double Reflection) Variation(CubicSurfaceJets jets,double w,double h,int nu,int nv)
+    internal static (double Normal,double Reflection) Variation(CubicSurfaceJets jets,double w,double h,int nu,int nv)
     {
         int m=6*(nu-3),n=6*(nv-3),count=0;
         var normals=new Vector3D[m+1,n+1];

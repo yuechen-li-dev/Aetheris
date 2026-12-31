@@ -64,6 +64,11 @@ internal sealed class JunctionFairing
     private readonly List<(double[] U,double[] V,double Height)> guides=[];
 
     internal JunctionFairing(double[][] net,double width,double height,double[][] targets)
+        : this(net,width,height,targets.SelectMany((row,i)=>row.Select((z,j)=>
+            ((i+1d)/(targets.Length+1),(j+1d)/(row.Length+1),z)))) { }
+
+    internal JunctionFairing(double[][] net,double width,double height,
+        IEnumerable<(double U,double V,double Height)> targets)
     {
         boundary=net;
         nu=net.Length;
@@ -71,23 +76,28 @@ internal sealed class JunctionFairing
         double unit=Math.Sqrt(width/(nu-3)*(height/(nv-3)));
         u=new(nu,width/unit);
         v=new(nv,height/unit);
-        for(int i=0;i<targets.Length;i++)
-        for(int j=0;j<targets[i].Length;j++)
-            guides.Add((u.At((i+1d)/(targets.Length+1)),v.At((j+1d)/(targets[i].Length+1)),targets[i][j]));
+        foreach(var g in targets) guides.Add((u.At(g.U),v.At(g.V),g.Height));
     }
 
     public double[][] Solve(int order,double attraction)
     {
-        int count=(nu-6)*(nv-6);
+        // NaN identifies the unknowns. A polygon can lock additional
+        // controls anywhere inside the outer three rows.
+        int count=0;
+        var indices=new int[nu,nv];
+        for(int i=0;i<nu;i++)
+        for(int j=0;j<nv;j++)
+            indices[i,j]=double.IsNaN(boundary[i][j]) ? count++ : -1;
         var matrix=new SparseBuilder(count,count);
         var rhs=new double[count];
-        int Index(int i,int j)=>(i-3)*(nv-6)+j-3;
+
         // Integrate the squared Hessian or third derivative tensor. Mixed
         // components have multiplicity two or three respectively.
         for(int i=3;i<nu-3;i++)
         for(int j=3;j<nv-3;j++)
         {
-            int row=Index(i,j);
+            int row=indices[i,j];
+            if (row<0) continue;
             if (attraction>0)
                 foreach(var g in guides) rhs[row]+=g.U[i]*g.V[j]*g.Height*attraction/guides.Count;
             for(int a=i-3;a<=i+3;a++)
@@ -98,8 +108,8 @@ internal sealed class JunctionFairing
                     value+=(k==0 || k==order ? 1 : order)*u.Gram[k,i,a]*v.Gram[order-k,j,b];
                 if (attraction>0)
                     foreach(var g in guides) value+=g.U[i]*g.V[j]*g.U[a]*g.V[b]*attraction/guides.Count;
-                if (a>=3 && a<nu-3 && b>=3 && b<nv-3)
-                    matrix.Add(row,Index(a,b),value);
+                if (indices[a,b]>=0)
+                    matrix.Add(row,indices[a,b],value);
                 else rhs[row]-=value*boundary[a][b];
             }
         }
@@ -107,7 +117,7 @@ internal sealed class JunctionFairing
         var solution=new double[count];
         SparseCholesky.Factor(matrix.Freeze()).Solve(rhs,solution);
         for(int i=3;i<nu-3;i++)
-        for(int j=3;j<nv-3;j++) result[i][j]=solution[Index(i,j)];
+        for(int j=3;j<nv-3;j++) if (indices[i,j]>=0) result[i][j]=solution[indices[i,j]];
         return result;
     }
 }

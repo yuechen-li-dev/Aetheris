@@ -13,7 +13,7 @@ public sealed partial class ProjectedTrim
     private static double Distance(OutlineVertex p,OutlineVertex q)=>double.Hypot(p.X-q.X,p.Y-q.Y);
     private static double Cross(OutlineVertex p,OutlineVertex q,OutlineVertex r)=>(q.X-p.X)*(r.Y-p.Y)-(q.Y-p.Y)*(r.X-p.X);
 
-    private static double ValidatePolygon(OutlineVertex[] a)
+    internal static double ValidatePolygon(OutlineVertex[] a)
     {
         if (a.Length is < 3 or > 4096 || a.Any(p=>!double.IsFinite(p.X+p.Y)))
             throw new ArgumentException("Use 3 to 4096 finite vertices for a closed outline.");
@@ -88,7 +88,10 @@ public sealed partial class ProjectedTrim
             if (!Limit(p.X-x,q.X-p.X,w) || !Limit(p.Y-y,q.Y-p.Y,h)) continue;
             OutlineVertex ClipPoint(double t)
             {
-                double u=(p.X-x+t*(q.X-p.X))/w,v=(p.Y-y+t*(q.Y-p.Y))/h;
+                // Consecutive segments must use the identical dictionary key at
+                // a shared vertex. Reconstructing q as p + (q - p) can lose a bit.
+                double u=t==1 ? (q.X-x)/w : (p.X-x+t*(q.X-p.X))/w;
+                double v=t==1 ? (q.Y-y)/h : (p.Y-y+t*(q.Y-p.Y))/h;
                 var column=u*w<=eps || (1-u)*w<=eps;
                 var row=v*h<=eps || (1-v)*h<=eps;
                 if (!column && !row) return new(u,v);
@@ -202,7 +205,7 @@ public sealed partial class ProjectedTrim
                 WireCount=ordered.Length },edges) { OuterCount=ordered.Length==2 ? ordered[0].Edges.Count : 0, Mask=Retained, SourceOutline=source };
     }
 
-    private static Func<double,double,bool> PolygonMask(OutlineVertex[] a,bool inside,double x,double y,double w,double h)
+    internal static Func<double,double,bool> PolygonMask(OutlineVertex[] a,bool inside,double x,double y,double w,double h)
     {
         int Next(int i)=>(i+1)%a.Length;
         // Index crossing candidates once. The review raster asks this same

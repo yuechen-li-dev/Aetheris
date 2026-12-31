@@ -15,7 +15,7 @@ public static partial class SurfacePatchBrepMaterializer
     /// a qualified STEP solid export. Clamped full-domain polynomial supports only.</summary>
     public static BrepBody MaterializeSheet(BSplineSurfaceWithKnots spline) => MaterializeSheet(spline,null);
 
-    public static BrepBody MaterializeSheet(PanelIr panel) => MaterializeSheet(
+    public static BrepBody MaterializeSheet(PanelIr panel) => panel.SurfaceConstruction.OpeningSheet ?? MaterializeSheet(
         panel.RealizedSpline ?? throw new ArgumentException("Expected a spline support."),
         panel.Trim);
 
@@ -72,7 +72,10 @@ public static partial class SurfacePatchBrepMaterializer
         return BuildSheets(nets.Select(n=>(n,(ProjectedTrim?)null)).ToArray());
     }
 
-    private static BrepBody BuildSheets(IReadOnlyList<(BSplineSurfaceWithKnots Surface, ProjectedTrim? Trim)> sheets, IReadOnlyList<bool>? senses=null)
+    internal static BrepBody SewOpening(IReadOnlyList<(BSplineSurfaceWithKnots,ProjectedTrim?)> sheets)
+        => BuildSheets(sheets,fill:true);
+
+    private static BrepBody BuildSheets(IReadOnlyList<(BSplineSurfaceWithKnots Surface, ProjectedTrim? Trim)> sheets, IReadOnlyList<bool>? senses=null,bool fill=false)
     {
         var builder=new TopologyBuilder();
         var geometry=new BrepGeometryStore();
@@ -113,7 +116,7 @@ public static partial class SurfacePatchBrepMaterializer
                 {
                     var (name,curve,trace)=boundary[i];
                     var start=ids[i]; var end=ids[(i+1)%count];
-                    bool rim=senses!=null || sheets.Count>1 && !name.StartsWith("Trim",StringComparison.Ordinal);
+                    bool rim=fill || senses!=null || sheets.Count>1 && !name.StartsWith("Trim",StringComparison.Ordinal);
                     if(start==end || rim && seams.ContainsKey((start,end)))
                         throw new ArgumentException("A seam collapsed or runs in the same direction on both panels.");
                     EdgeId edge;
@@ -167,6 +170,8 @@ public static partial class SurfacePatchBrepMaterializer
         // must be accounted for, even when the faces are already connected.
         if (senses!=null && seams.Any(s=>s.Value.Face>=0))
             throw new ArgumentException("Panel solid has an open edge. Check the return and support seams.");
+        if (fill && (seams.Values.Count(s=>s.Face==0)!=4 || seams.Values.Any(s=>s.Face>0)))
+            throw new ArgumentException("Unmatched opening seam. Check the polygon and local patch boundaries.");
         if (sheets.Count>1 && senses==null && sheets[0].Trim!=null)
         {
             var unmatched=seams.Where(s=>s.Value.Face>=0).ToArray();

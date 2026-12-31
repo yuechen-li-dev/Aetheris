@@ -17,6 +17,7 @@ public sealed record SurfaceReviewReport(string Name, int Samples, SurfacePeak P
 {
     public CurvatureBlendEvidence? Blend { get; init; }
     public JunctionEvidence? Junction { get; init; }
+    public OpeningEvidence? Opening { get; init; }
     public string Evidence => "Sampled in normalized UV, including each one-sided knot limit. " +
         "Shape operator Frobenius norm in inverse mm. G0 1e-7 mm, G1 0.001 deg, G2 1e-6/mm.";
 }
@@ -31,7 +32,7 @@ public static class SurfaceReview
 
     public static SurfaceReviewReport Measure(PanelConstruction panel) =>
         Analyze(panel.AuthoredPatch,panel.Support.BSplineSurfaceWithKnots
-            ?? throw new ArgumentException("Expected a fitted spline."),rightLimitOnly:panel.Blend != null).Report with { Blend = panel.Blend, Junction = panel.Junction };
+            ?? throw new ArgumentException("Expected a fitted spline."),rightLimitOnly:panel.Blend != null).Report with { Blend = panel.Blend, Junction = panel.Junction, Opening = panel.Opening };
 
     /// <summary>Sample a CIR evaluator or another implicit target on the realized
     /// net. A residual has the field's units. It only measures distance for an SDF.</summary>
@@ -178,7 +179,7 @@ public static class SurfaceReview
         return acc.Finish(edgeA+" / "+edgeB,ax);
     }
 
-    private sealed class JoinAccumulator
+    internal sealed class JoinAccumulator
     {
         private SurfacePeak? gap, angle, curvature, reflection;
         private int count;
@@ -198,7 +199,7 @@ public static class SurfaceReview
         }
     }
 
-    private readonly record struct Difference(double Gap, double Angle, double Reflection,
+    internal readonly record struct Difference(double Gap, double Angle, double Reflection,
         double U, double Mixed, double V)
     {
         public double Curvature => Math.Sqrt(U*U+2*Mixed*Mixed+V*V);
@@ -206,7 +207,7 @@ public static class SurfaceReview
 
     // Transport the tangent basis by the shortest normal rotation. Comparing raw
     // parameter second derivatives would depend on chart speed and units.
-    private static Difference Compare(PatchJet2 a, PatchJet2 b, double u, double v)
+    internal static Difference Compare(PatchJet2 a, PatchJet2 b, double u, double v)
     {
         InvalidOperationException Bad() => new($"Undefined surface frame at normalized ({u:G6}, {v:G6}). Check for a fold or singularity.");
         if (!a.IsRegular || !b.IsRegular || !a.Du.TryNormalize(out var e1) ||

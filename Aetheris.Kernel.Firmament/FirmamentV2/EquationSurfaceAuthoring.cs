@@ -132,6 +132,37 @@ internal static partial class ConceptPointAuthoring
                     changes.Add((d.Span,Blank(source.Substring(d.Span.Start,d.Span.Length))));
                     continue;
                 }
+                if (Take("fillG2") is { } fill)
+                {
+                    var parentName=FirmamentSyntaxValues.Reference(fill);
+                    var openingName=FirmamentSyntaxValues.Reference(Take("opening"));
+                    if (parentName==null || !math.Surfaces.TryGetValue(parentName,out var parent) ||
+                        outlines.SingleOrDefault(o=>o.Name==openingName) is not { GeometryKind:"Polyline" } path)
+                        throw new FormatException("Use fillG2 with an earlier cubic skin and opening with an earlier polygonal Outline2.");
+                    var polygon=path.Segments.Select(s=>new OutlineVertex(s.Controls[0][0],s.Controls[0][1])).ToArray();
+                    double? limit=Take("maxGuideError") is { } bound ? Scalar(bound,"mm") : null;
+                    OpeningGuide[] guides=Take("guideStations") switch
+                    {
+                        null=>[],
+                        SequenceSyntax { Kind:SequenceKind.List,Items.Count:>=1 and <=256 } list=>
+                            list.Items.Select(item=>
+                            {
+                                if (item.Name!=null || item.Default!=null ||
+                                    item.Value is not SequenceSyntax { Kind:SequenceKind.List,Items.Count:3 } row ||
+                                    row.Items.Any(v=>v.Name!=null || v.Default!=null))
+                                    throw new FormatException("Specify each station as [first axis, second axis, height] in lengths.");
+                                return new OpeningGuide(Scalar(row.Items[0].Value,"mm"),Scalar(row.Items[1].Value,"mm"),
+                                    Scalar(row.Items[2].Value,"mm"));
+                            }).ToArray(),
+                        _=>throw new FormatException("Supply 1 to 256 guide stations or omit guideStations.")
+                    };
+                    if (fields.Count!=0) throw new FormatException($"Unknown fill field '{fields.Keys.First()}'.");
+                    var result=SurfaceOpening.Fill("concept-surface:"+id,parent.Construction,path.StableId,path.Frame,polygon,guides,limit);
+                    math.Surfaces.Add(id,new(id,"u","v",parentName,"FillG2",null,
+                        scalars?.OriginalPointSpan(d.Span,source) ?? d.Span,result));
+                    changes.Add((d.Span,Blank(source.Substring(d.Span.Start,d.Span.Length))));
+                    continue;
+                }
                 if (Take("junctionG2") is { } junction)
                 {
                     if (junction is not SequenceSyntax { Kind: SequenceKind.List, Items.Count:4 } edges)

@@ -239,6 +239,53 @@ residual compares the representation to the constructed patch. To check
 fidelity to an original scan or equation, compare at separate points that
 were withheld from the fit.
 
+## Repair a polygonal opening
+
+If you have a continuous surrounding skin, use `fillG2` with a closed
+polygonal `Outline2`. The [street coupe example](../../../fixtures/Canonical/EquationSurfaces/coupe-opening.firmament)
+rebuilds the nose through a six-sided rim. Its `Body` struct contains
+the original `Surface Skin` and `Outline2 Rim` followed by this declaration
+with optional guide stations.
+
+```firmament
+Surface Repair {
+    fillG2: Body.Skin
+    opening: Body.Rim
+    guideStations: [[466mm, 662mm, 812.057mm]]
+    maxGuideError: 0.04mm
+}
+```
+
+Use `Panel Front { surface: Body.Repair; orientation: Back }` to export
+the surrounding frame and all the repair faces as a single open sheet.
+The compiler creates the cut and selects a layout. Omit `projectTrim`,
+`stitch` and `form` on this panel. Inspect the actual sector outlines,
+extraordinary vertices, candidate scores and seam errors in `review.opening`.
+
+```sh
+aetheris surface-review fixtures/Canonical/EquationSurfaces/coupe-opening.firmament --surface Body.Repair --json
+aetheris build fixtures/Canonical/EquationSurfaces/coupe-opening.firmament --output corner.step
+```
+
+- The skin must be a single cubic height graph with simple uniform
+  internal knots. The outline selects the projection plane. Place 3–64
+  straight sides entirely inside the skin. Concave outlines are allowed.
+  Avoid self-intersections, repeated points, tiny edges and sliver sectors.
+- Each optional station is a triple of lengths in **plane order, then height**.
+  For XZ that means X, Z, Y. Supply up to 256 interior stations with a
+  positive `maxGuideError`, or omit both fields for an unguided fair fill.
+- The solver replaces only coefficients whose entire four-span influence
+  fits in the opening. Controls that reach the surrounding skin stay fixed,
+  even when the control point lies inside the outline. Use a finer skin
+  if the locked band leaves too little freedom to meet the guides.
+- The compiler can halve the knot spacing until a control becomes free.
+  Limits are 48 spans per axis and 1–1024 free controls. A narrow cut can
+  exhaust that budget. Crop the parent domain more tightly or move the rim.
+- All sectors are trimmed cubic restrictions of one recovered graph.
+  Their shared topology can have any number of patches around a vertex
+  within the layout budget. This route requires a common projection and a
+  surviving parent surface. Use `junctionG2` for four separate supports.
+
 ## Cut a wheel opening
 
 The [wheel arch](../../../fixtures/Canonical/EquationSurfaces/wheel-arch.firmament)

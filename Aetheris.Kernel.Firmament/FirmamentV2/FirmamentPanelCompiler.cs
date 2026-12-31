@@ -68,6 +68,8 @@ public static class FirmamentPanelCompiler
                 var radius=fields.Take("bendRadius");
                 var hem=fields.Take("hemLength");
                 var panel = CompilePanel(fields, diagnostics, surfaces, curves);
+                if (panel?.SurfaceConstruction.Opening!=null && (group!=null || form!=null))
+                    throw new ArgumentException("A filled opening already owns a sewn sheet. Omit stitch and form.");
                 if (form!=null || depth!=null || radius!=null || hem!=null)
                 {
                     if (FirmamentSyntaxValues.Reference(form)!="Solid" || panel?.Thickness is not >0)
@@ -162,6 +164,8 @@ public static class FirmamentPanelCompiler
             PanelResult panel;
             if (fields.Take("projectTrim") is { } trim)
             {
+                if (law.Construction.Opening!=null)
+                    throw new ArgumentException("Apply projectTrim to the parent skin separately from the opening fill.");
                 var curveName=FirmamentSyntaxValues.Reference(trim);
                 var source=curves?.SingleOrDefault(c=>c.Name==curveName);
                 if (source is {ElementType:"Point2",GeometryKind:"Polyline" or "PeriodicCubic",Closed:true})

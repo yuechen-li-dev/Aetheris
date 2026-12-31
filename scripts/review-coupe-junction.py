@@ -11,10 +11,11 @@ source=runpy.run_path(str(here/"fit-coupe-junction.py"))
 from surf import normals, smax
 
 
-def grid(file,x,z):
+def grid(file,x,z,with_mask=False):
     data=json.loads(file.read_text())
     result=np.full((len(z),len(x),6),np.nan)
-    for patch in data["nets"]:
+    filled=np.zeros(result.shape[:2],dtype=bool)
+    for patch in sorted(data["nets"],key=lambda p:not p.get("frame",False)):
         p=np.array(patch["poles"])
         x0,_,z0=p[0,0]
         x1,_,z1=p[-1,-1]
@@ -26,10 +27,22 @@ def grid(file,x,z):
             return np.stack([b(v,n)@c.T@a(u,m).T for c in p.transpose(2,0,1)],axis=-1)
         normal=np.cross(sample(0,1),sample(1,0))
         normal/=np.linalg.norm(normal,axis=-1,keepdims=True)
-        result[np.ix_(j,i)]=np.concatenate([sample(0,0),normal],axis=-1)
+        values=np.concatenate([sample(0,0),normal],axis=-1)
+        if "polygon" in patch and not patch["frame"]:
+            # Only use the portion inside the actual sector wire. The
+            # rectangular support also extends under neighboring faces.
+            from matplotlib.path import Path as Polygon
+            xx,zz=np.meshgrid(x[i],z[j])
+            inside=Polygon(patch["polygon"]).contains_points(
+                np.column_stack([xx.ravel(),zz.ravel()])).reshape(xx.shape)
+            rows,cols=np.where(inside)
+            result[j[rows],i[cols]]=values[rows,cols]
+            filled[j[rows],i[cols]]=True
+        else:
+            result[np.ix_(j,i)]=values
     if not np.isfinite(result).all():
         raise ValueError("Missing patch")
-    return result
+    return (result,filled) if with_mask else result
 
 
 def reflect(n,eye):
@@ -102,14 +115,19 @@ def compare(paths, output):
     print("Three-field stations",int(np.sum(overlap&centre)),int(centre.sum()))
     maps=[]
     for path in paths:
-        pts=grid(path,x,z)
+        pts,filled=grid(path,x,z,with_mask=True)
         normals_fit=pts[...,3:]
         if output:
             diff=angle(reflect(n,eyes[0]),reflect(normals_fit,eyes[0]))
             maps.append(diff[np.ix_(centre.any(axis=1),centre.any(axis=0))])
         delta=pts[...,:3]-ref*1000
         report={}
-        for label,mask in (("fill",centre),("ring",~centre),("all",np.ones_like(centre))):
+        masks={"fill":centre,"ring":~centre,"all":np.ones_like(centre)}
+        if filled.any():
+            if not filled[centre].all():
+                raise ValueError("A sector is missing in the benchmark area")
+            masks["opening"]=filled
+        for label,mask in masks.items():
             report[label]=dict(samples=int(mask.sum()),height_mm=stats(abs(delta[...,1]),mask),
                 normal_deg=stats(angle(n,normals_fit),mask),
                 reflections_deg=[stats(angle(reflect(n,eye),reflect(normals_fit,eye)),mask) for eye in eyes])

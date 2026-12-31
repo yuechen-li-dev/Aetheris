@@ -79,6 +79,15 @@ internal static class SurfaceReviewCommand
                     stdout.WriteLine($"Trim {trim.Outline} across {trim.SplitSide}   {trim.Spans} spans   outline {trim.MaximumProjectionErrorMm:G5} mm   lift {trim.MaximumLiftErrorMm:G5} mm");
                 if (trim is { GapMm: >0 }) stdout.WriteLine($"{trim.GapMode} panel gap {trim.GapMm:G6} mm");
                 if (trim is { RecessMm: >0 }) stdout.WriteLine($"Normal recess {trim.RecessMm:G6} mm   peak sampled error {trim.MaximumRecessResidualMm:G5} mm   support review refers to the master");
+                if (review.Opening is { } fill)
+                {
+                    stdout.WriteLine($"Opening {fill.Outline}   {fill.Layout}   {fill.Quads.Length} quads   {fill.FreeHeights} free heights   {fill.Fairing}");
+                    foreach(var node in fill.InteriorVertices.Where(n=>n.Valence!=4))
+                        stdout.WriteLine($"Extraordinary vertex ({node.Location.X:G6}, {node.Location.Y:G6}) mm   valence {node.Valence}");
+                    foreach(var c in fill.Candidates)
+                        stdout.WriteLine($"{c.Name}   guide peak {c.GuidePeakMm:G5} mm   utility {c.Utility:G5}   {c.Refusal}");
+                    stdout.WriteLine($"{fill.Joins.Length} sampled G2 joins   peak ray jump {fill.Joins.Max(j=>j.ReflectionDegrees!.Value):G5}°");
+                }
                 if (review.Junction is { } junction)
                 {
                     stdout.WriteLine($"Selected {junction.Selected} using {junction.GuideCount} interior guides. Deviations above refer to the constructed net.");

@@ -24,6 +24,7 @@ contract before transfer to engineering geometry.
 | S6 | Panel returns and inward thickness | Close a stitched door, preserve the installed gap, thicken the recessed glass |
 | S6a | Finite-radius returns and open hems | Hold the physical opening to the rolled nose through AP242 exchange |
 | S6b | Multi-support junctions, patch layout and fairness | Nose meets shoulder. Qualify trims, shared edges, reflection quality and patch complexity |
+| S6c | Polygonal openings on a shared skin | Recover a missing interior, choose a quad layout and measure extraordinary vertices through AP242 |
 | S7 | Complete editable body and downstream checks | Rebuild the car, inspect highlights, reimport STEP, attempt offsets and flanges |
 | S8 | Analysis and manufacturing consumers | Compare sampled equation, engineering support, finishing paths and analysis boundary |
 
@@ -739,3 +740,108 @@ grid comparison.
 This establishes one aligned four-sided cubic construction on the coupe.
 Arbitrary N-sided holes, extraordinary vertices, unrelated tangential knot
 layouts, automatic patch partitioning, G3 and a closed vehicle remain open.
+
+### S6c — Polygonal openings and automatic quad layout
+
+[Street coupe fixture](../../../fixtures/Canonical/EquationSurfaces/coupe-opening.firmament).
+Remove an oblique six-sided area enclosing the earlier 84 × 65 mm blank.
+Repeat with an eight-sided outline that turns inward at the shoulder.
+Keep the original Python field, outside measurements and comparison grid.
+The new examples use 81 independent guide stations. Comparisons to the
+unguided version isolate their contribution. Comparisons to the previous
+rectangular case also change the domain, constraints and station count.
+
+#### Construction and decisions
+
+1. Validate the projected polygon and normalize winding and start corner.
+   Consider a direct quad or a radial layout on convex polygons. On reentrant
+   polygons try up to eight deterministic ear orders. Use the kernel planar
+   triangulator and merge convex cells, using direct quadrilaterals when
+   possible. Otherwise split all cell edges at their midpoints and connect
+   them to interior hubs. Shared midpoints avoid T junctions.
+2. Reject folded and narrow quads. JudgmentEngine compares the worst
+   projected corner quality `2 cross(a,b) / (|a|² + |b|²)` with penalties
+   for patch count and hub valence beyond six. The selected layout and all
+   scores appear under `review.opening`. This is a bounded search.
+3. Lock any coefficient whose tensor basis support reaches beyond the
+   opening. Test the entire rectangle against the rim, including reentrant
+   edges. The remaining basis functions vanish through second order outside
+   the opening. When none are free, halve both knot spacings by knot
+   insertion within the span budget. The sparse S6b fairing solve uses an
+   irregular index mask and the same candidate ranking. A station constrains
+   a height at a physical location in the projection plane.
+4. Export a trimmed outer frame and local trimmed restrictions of the
+   recovered cubic. Insert knots to expose each sector's bounding rectangle.
+   Measure the original master against the fill on the rim and the actual
+   neighboring restrictions on each interior segment. Verify these joins
+   before sewing. Reuse spatial edges with a separate UV trace per face.
+   An extraordinary vertex is an ordinary multi-face point on the regular
+   graph. No parametric pole collapses at the hub.
+
+#### Measured results
+
+FreeCAD 1.0.2 with OCCT 7.8.1 read, checked, rewrote and rechecked
+each AP242 sheet. The checker verifies incident face count at each interior
+vertex and samples every shared edge 129 times including endpoints.
+A second script evaluates the rewritten control nets inside their sector
+wires. The reference uses the original Python field and three review eyes.
+
+| Opening | Fill quads | Shared edges | Free heights | Peak Y miss | Peak reflected ray error |
+|---|---:|---:|---:|---:|---:|
+| Six sides, unguided | 6 | 18 | 96 | 20.476 µm | 0.08000° |
+| Six sides, guided | 6 | 18 | 96 | 0.455 µm | 0.00852° |
+| Eight sides, concave, guided | 3 | 10 | 90 | 0.797 µm | 0.01682° |
+
+The six-way hub is at X 466, Z 662 mm. The guided fills cover 15,824 and
+15,536 comparison points. All measured G2 joins passed. Across the two
+guided examples the largest sampled gap was below 1.4e-10 mm, pcurve
+lift below 4.9e-8 mm, reflected mismatch below 9.1e-11 degrees and shape
+operator mismatch below 2.7e-13/mm. The full 27,081-point comparison still
+peaks at 0.02072° on the surrounding skin. Changing hidden placeholders
+from 800 to 950 mm produced byte-identical STEP on this build.
+
+An initial single ear order chose 18 quads for the concave cut. The best
+direct pairing found by changing ear order uses three. Worst projected
+quality rose from 0.16 to 0.54. Total exported control points including
+the frame dropped from 2,721 to 1,332. Across the same 27,081 locations,
+the two rewritten sheets differed by at most 6.6e-11 mm and 4.1e-11°
+in reflected direction. The layout can therefore change substantially
+without changing the highlights at this resolution.
+
+All 62 regular polygons with 3 through 64 sides passed CLI review on a
+100 mm square XY bilinear skin, height 10uv mm, radius 43 mm at (50,50).
+For independent exchange, use XZ as the plane with Back orientation.
+FreeCAD preserved the three-way centre of the triangle and the 61-way
+centre of the 61-sided ring. The latter had 183 shared edges and a peak
+sampled ray jump of 9.36e-12 degrees. The 64-sided ring paired directly
+into 31 quads with 94 shared edges. High valence is a stress test. These
+examples also expose a limitation of the layout heuristic. It can accept
+a large radial fan when alternative partitions contain worse slivers.
+
+#### Replay
+
+Use the S6b Python dependencies. Run from the repository root with the
+current CLI on PATH and FreeCAD Python in `FREECAD_PYTHON`.
+
+```powershell
+$out = "artifacts/local/s06c"
+New-Item -ItemType Directory -Force $out | Out-Null
+python scripts/fit-coupe-opening.py > $out/corner.firmament
+python scripts/fit-coupe-opening.py --concave > $out/concave.firmament
+python scripts/fit-coupe-opening.py --unguided > $out/unguided.firmament
+python scripts/fit-coupe-opening.py --placeholder 950 > $out/poison.firmament
+foreach ($name in "corner","concave","unguided","poison") {
+    aetheris surface-review $out/$name.firmament --surface Body.Repair --json > $out/$name.json
+    aetheris build $out/$name.firmament --output $out/$name.step
+}
+Get-FileHash $out/corner.step,$out/poison.step
+& $env:FREECAD_PYTHON scripts/check-coupe-opening.py $out/corner.step $out/concave.step $out/unguided.step
+python scripts/review-coupe-junction.py $out/corner.occt.json $out/concave.occt.json $out/unguided.occt.json
+python scripts/review-coupe-opening.py $out/corner.occt.json $out/concave.occt.json --plot $out/patches.png
+```
+
+This covers one simple 3–64 sided interior polygon on a common cubic graph.
+A loop of unrelated trimmed surfaces in space, curved rim segments, holes
+within holes, non-graph overhangs and automatic layout over a whole vehicle
+remain separate work. The guide tolerance and sampled seam thresholds do
+not certify G3, styling acceptance or manufacturing offsets.

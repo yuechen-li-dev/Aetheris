@@ -9,7 +9,7 @@ using Aetheris.Kernel.Core.Topology;
 namespace Aetheris.Surfacing;
 
 /// <summary>Materializes bounded polynomial supports as open midsurfaces or thin closed CAD panels.</summary>
-public static class SurfacePatchBrepMaterializer
+public static partial class SurfacePatchBrepMaterializer
 {
     /// <summary>One open, exactly bound midsurface face. This is not a closed solid or
     /// a qualified STEP solid export. Clamped full-domain polynomial supports only.</summary>
@@ -41,7 +41,7 @@ public static class SurfacePatchBrepMaterializer
         return BuildSheets(panels.Select(p=>(p.RealizedSpline!,p.Trim)).ToArray());
     }
 
-    private static BrepBody BuildSheets(IReadOnlyList<(BSplineSurfaceWithKnots Surface, ProjectedTrim? Trim)> sheets)
+    private static BrepBody BuildSheets(IReadOnlyList<(BSplineSurfaceWithKnots Surface, ProjectedTrim? Trim)> sheets, IReadOnlyList<bool>? senses=null)
     {
         var builder=new TopologyBuilder();
         var geometry=new BrepGeometryStore();
@@ -70,8 +70,10 @@ public static class SurfacePatchBrepMaterializer
             geometry.AddSurface(support,SurfaceGeometry.FromBSplineSurfaceWithKnots(spline));
             var loops=new List<LoopId>();
             var traces=new List<(CoedgeId Use,PcurveGeometry Trace)>();
-            foreach(var boundary in trim?.Loops ?? [Rectangle(spline)])
+            bool aligned=senses?[faces.Count] ?? true;
+            foreach(var raw in trim?.Loops ?? [Rectangle(spline)])
             {
+                var boundary=aligned ? raw : raw.Reverse().Select(ReverseSegment).ToArray();
                 var count=boundary.Count;
                 var ids=boundary.Select(e=>Vertex(e.Curve.Evaluate(e.Curve.DomainStart))).ToArray();
                 var loop=builder.AllocateLoopId();
@@ -80,7 +82,7 @@ public static class SurfacePatchBrepMaterializer
                 {
                     var (name,curve,trace)=boundary[i];
                     var start=ids[i]; var end=ids[(i+1)%count];
-                    bool rim=sheets.Count>1 && !name.StartsWith("Trim",StringComparison.Ordinal);
+                    bool rim=senses!=null || sheets.Count>1 && !name.StartsWith("Trim",StringComparison.Ordinal);
                     if(start==end || rim && seams.ContainsKey((start,end)))
                         throw new ArgumentException("A seam collapsed or runs in the same direction on both panels.");
                     EdgeId edge;
@@ -101,7 +103,7 @@ public static class SurfacePatchBrepMaterializer
                         }
                         edge=peer.Edge;
                         reversed=true;
-                        trace=PcurveGeometry.Line(new(0,1),trace.Evaluate(1),trace.Evaluate(0));
+                        trace=ReverseTrace(trace);
                         joins.Add((peer.Face,faces.Count));
                         seams[(end,start)]=(edge,peer.Curve,-1);
                     }
@@ -120,7 +122,7 @@ public static class SurfacePatchBrepMaterializer
                 loops.Add(loop);
             }
             var face=builder.AddFace(loops);
-            bindings.AddFaceBinding(new(face,support));
+            bindings.AddFaceBinding(new(face,support,aligned));
             foreach(var (use,trace) in traces) bindings.AddPcurveBinding(new(use,face,support,trace));
             faces.Add(face);
         }
@@ -133,7 +135,9 @@ public static class SurfacePatchBrepMaterializer
         // A partial match on an outside cut can hide a crack in the second
         // half of a seam. Every rim incident on the same cut across the seam
         // must be accounted for, even when the faces are already connected.
-        if (sheets.Count>1)
+        if (senses!=null && seams.Any(s=>s.Value.Face>=0))
+            throw new ArgumentException("Panel solid has an open edge. Check the return and support seams.");
+        if (sheets.Count>1 && senses==null)
         {
             var unmatched=seams.Where(s=>s.Value.Face>=0).ToArray();
             foreach(var (key,value) in unmatched)

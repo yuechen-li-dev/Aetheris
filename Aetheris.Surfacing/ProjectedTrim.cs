@@ -41,6 +41,7 @@ public sealed partial class ProjectedTrim
         }
     }
     public int LoopCount => OuterCount == 0 ? 1 : 2;
+    internal PeriodicOutline? SourceOutline { get; init; }
     internal Func<double,double,bool>? Mask { get; private init; }
     public bool Contains(double u,double v)
     {
@@ -186,7 +187,20 @@ public sealed partial class ProjectedTrim
         return new(new(outline.StableId,outline.Plane,label,arch.Curve.KnotValues.Count-1,cx,cy,rx,ry,left,right,fit.Projection,fit.Lift),segments);
     }
 
-    private sealed class EdgeFit(CubicSurfaceJets jets)
+    // Elevate the cubic endpoint Hermite interpolant to degree five.
+    // Only the two middle poles remain free. Interpolating at thirds
+    // avoids a second-derivative convention at a C1 support break.
+    internal static Point3D[] QuinticSpan(Point3D x,Vector3D d,Point3D y,Vector3D e,Point3D m,Point3D n)
+    {
+        Vector3D Error(double t,Point3D value) =>
+            value-(x+(y-x)*(t*t*(3-2*t))+d*(t*(1-t)*(1-t))+e*(-t*t*(1-t)));
+        var r=Error(1d/3,m);
+        var s=Error(2d/3,n);
+        return [x,x+d*.2,x+(y-x)*.3+d*.2+e*(-.1)+(r*2-s)*(81d/40),
+            y+(x-y)*.3+e*(-.2)+d*.1+(s*2-r)*(81d/40),y+e*(-.2),y];
+    }
+
+    private sealed class EdgeFit(CubicSurfaceJets? jets)
     {
         internal double Projection { get; private set; }
         internal double Lift { get; private set; }
@@ -200,19 +214,7 @@ public sealed partial class ProjectedTrim
                 var dt = t1-t0;
                 var s1 = sample(t0+dt/3);
                 var s2 = sample(t1-dt/3);
-                // Elevate the cubic endpoint Hermite interpolant to degree five.
-                // Only the two middle poles remain free. Interpolating at thirds
-                // avoids a second-derivative convention at a C1 support break.
-                Point3D[] Span(Point3D x,Vector3D d,Point3D y,Vector3D e,Point3D m,Point3D n)
-                {
-                    Vector3D Error(double t,Point3D value) =>
-                        value-(x+(y-x)*(t*t*(3-2*t))+d*(t*(1-t)*(1-t))+e*(-t*t*(1-t)));
-                    var r=Error(1d/3,m);
-                    var s=Error(2d/3,n);
-                    return [x,x+d*.2,x+(y-x)*.3+d*.2+e*(-.1)+(r*2-s)*(81d/40),
-                        y+(x-y)*.3+e*(-.2)+d*.1+(s*2-r)*(81d/40),y+e*(-.2),y];
-                }
-                var poles=Span(p.P,p.Dp*dt,q.P,q.Dp*dt,s1.P,s2.P);
+                var poles=QuinticSpan(p.P,p.Dp*dt,q.P,q.Dp*dt,s1.P,s2.P);
                 var trial=new BSpline3Curve(5,poles,[6,6],[0,1],"UNSPECIFIED",false,false,"UNSPECIFIED");
                 for (int j=1;j<8;j++)
                 {
@@ -232,7 +234,7 @@ public sealed partial class ProjectedTrim
                 var begin=t0==0 ? 0 : 1;
                 var end=t1==1 ? 6 : 5;
                 world.AddRange(poles[begin..end]);
-                plane.AddRange(Span(p.UV,p.Duv*dt,q.UV,q.Duv*dt,s1.UV,s2.UV)[begin..end]);
+                plane.AddRange(QuinticSpan(p.UV,p.Duv*dt,q.UV,q.Duv*dt,s1.UV,s2.UV)[begin..end]);
                 knots.Add(t1);
             }
             var previous=0d;
@@ -256,8 +258,11 @@ public sealed partial class ProjectedTrim
                 var uv=trace.Evaluate(t);
                 if (uv.X is < -1e-12 or > 1.000000000001 || uv.Y is < -1e-12 or > 1.000000000001)
                     throw new ArgumentException("Projected trim leaves the panel domain. Increase clearance to the sides.");
-                var actual=jets.Evaluate(Math.Clamp(uv.X,0,1),Math.Clamp(uv.Y,0,1));
-                Lift=Math.Max(Lift,(actual.Point-p).Length);
+                if (jets!=null)
+                {
+                    var actual=jets.Evaluate(Math.Clamp(uv.X,0,1),Math.Clamp(uv.Y,0,1));
+                    Lift=Math.Max(Lift,(actual.Point-p).Length);
+                }
                 Projection=Math.Max(Projection,(sample(t).P-p).Length);
             }
             if (!(Lift<=2e-7 && Projection<=2e-7))

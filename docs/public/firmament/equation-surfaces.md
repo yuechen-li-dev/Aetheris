@@ -370,6 +370,60 @@ Panel ForwardGlazing {
   the realized pane. Preserve surface curves (pcurves) during STEP exchange
   to keep each edge's parameterization on its face.
 
+## Close an insert into a solid
+
+Use `form: Solid` to give a trimmed panel an inside face and close its
+perimeter. The authored face remains the exterior. Thickness grows inward,
+opposite the oriented normal. Add `returnDepth` to turn the free edge
+inward. This is an ideal sharp return with a closed end strip.
+
+```firmament
+Model Cover {
+    units: mm
+    Concept Struct Layout {
+        Outline2 Edge {
+            on: XY
+            interpolation: PeriodicCubic
+            vertices: [[75mm,50mm],[50mm,75mm],[25mm,50mm],[50mm,25mm]]
+        }
+        Surface Skin {
+            parameters: [u,v]
+            domainU: [0,1]
+            domainV: [0,1]
+            from: Point3(100mm*u,100mm*v,0mm)
+        }
+    }
+    Panel Cap {
+        surface: Layout.Skin
+        projectTrim: Layout.Edge
+        retain: Inside
+        form: Solid
+        thickness: 1mm
+        returnDepth: 5mm
+    }
+}
+```
+
+- `thickness` alone remains descriptive metadata on an open sheet. A solid
+  requires a positive thickness. Omit `returnDepth` for simple thickening.
+  A recess and simple thickening can coexist, for example on a glass pane.
+- Measure `returnDepth` from the outer skin, including the gauge. It must
+  exceed the thickness. A return requires a flush insert. If the outline has
+  a gap, choose `PhysicalClearance` or `SurfaceDistance` and set `gapOn`.
+- Export one complete insert per model. To use the
+  [door](../../../fixtures/Canonical/EquationSurfaces/coupe-shutline.firmament),
+  keep the Concept surfaces, remove `Panel Surround`, set `gapMode: PhysicalClearance` and `gapOn: Body.Skin` on the perimeter, and set
+  `form: Solid`, `thickness: 0.8mm` and `returnDepth: 6mm` on **both**
+  door panels. Their seam stays internal to the skins. Keep the material,
+  orientation, outline, gauge, depth and stitch name consistent.
+- Use a closed `PeriodicCubic` insert on regular bicubic graphs with simple
+  internal knots. A stitched return needs a common gap reference. Reduce
+  the gauge or depth if a wall folds or the inset changes seam crossings.
+  The back face must pass the sampled 0.01 mm normal-offset fit check.
+  Check the resulting STEP independently for self-intersections and fit.
+  A valid solid does not establish bend allowance, minimum bend radius,
+  forming feasibility or a flat pattern.
+
 ## Fields and limits
 
 - Declare up to 32 named surfaces in plain, unplaced Concept Structs. For equation

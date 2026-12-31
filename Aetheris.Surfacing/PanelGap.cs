@@ -22,6 +22,16 @@ public sealed partial class PeriodicOutline
         knots=[0,..fitted.Select(c=>c.End)];
     }
 
+    // Both measured modes put the insert half a gap along the geodesic.
+    // Advance that same ray another gauge to define the inside of a return.
+    internal PeriodicOutline Inset(double gauge,string plane,BSplineSurfaceWithKnots local)
+    {
+        if (metric==null && GapMm>0)
+            throw new ArgumentException("Choose a measured gap with gapOn before adding a return to a gapped rim.");
+        return new PeriodicOutline(Spans.ToArray()).WithMetricGap("SurfaceDistance",GapMm+2*gauge,
+            GapOn ?? "Panel",plane,metric?.Skin.Support ?? local).Rim(true);
+    }
+
     internal void CheckSupport(Vector3D p,Point3D actual)
     {
         if (metric!=null && (metric.Skin.At(p).Point-actual).Length>1e-5)
@@ -34,8 +44,10 @@ public sealed partial class PeriodicOutline
     {
         private readonly double x,y,w,h;
         private readonly CubicSurfaceJets jets;
+        internal BSplineSurfaceWithKnots Support { get; }
         internal GapSkin(string plane,BSplineSurfaceWithKnots net)
         {
+            Support=net;
             (x,y,w,h)=ProjectedTrim.Graph(net,plane);
             if (net.KnotMultiplicitiesU.Skip(1).SkipLast(1).Any(m=>m>net.DegreeU-2)
                 || net.KnotMultiplicitiesV.Skip(1).SkipLast(1).Any(m=>m>net.DegreeV-2))

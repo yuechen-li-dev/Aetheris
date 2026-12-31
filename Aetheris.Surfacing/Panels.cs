@@ -84,6 +84,10 @@ public sealed record PanelIr(
     /// <summary>The exported sheet. The construction retains the unrecessed master.</summary>
     public BSplineSurfaceWithKnots? RealizedSpline => Trim?.RecessedSupport ?? SurfaceConstruction.Support.BSplineSurfaceWithKnots;
     public string? Stitch { get; init; }
+    // Null preserves sheet export, including legacy thickness metadata.
+    public double? SolidReturnDepth { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public BrepBody? FormedBody { get; init; }
     public ProjectedTrim? Trim { get; internal init; }
     public BoundedParametricPatch3 AuthoredPatch => SurfaceConstruction.AuthoredPatch;
     public ParametricDomain ParameterDomain => SurfaceConstruction.ParameterDomain;

@@ -135,6 +135,31 @@ def compare(folder):
         print(name,results)
 
 
+def door(mode):
+    text = (fixtures/"coupe-shutline.firmament").read_text()
+    if mode!="Projected":
+        field = "gap: 4.2mm"
+        if text.count(field)!=1:
+            raise ValueError("Expected one 4.2 mm gap in coupe-shutline")
+        text = text.replace(field,field+f"\n            gapMode: {mode}\n            gapOn: Body.Skin")
+    return text
+
+
+def formed(name):
+    if name=="glass":
+        text = (fixtures/"coupe-pane.firmament").read_text()
+        return text.replace("stitch: Glazing","stitch: Glazing\n        form: Solid\n        thickness: 3mm")
+    text = door("PhysicalClearance")
+    start = text.index("    Panel Surround")
+    stop = text.index("    Panel ForwardDoor")
+    if name=="frame":
+        return text[:stop]+"}\n"
+    properties = "stitch: Door\n        thickness: 0.8mm\n        form: Solid"
+    if name!="thin":
+        properties += f"\n        returnDepth: {6 if name=='door' else 10}mm"
+    return (text[:start]+text[stop:]).replace("stitch: Door",properties)
+
+
 if __name__=="__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
@@ -142,16 +167,15 @@ if __name__=="__main__":
     mode.add_argument("--compare",type=Path)
     mode.add_argument("--gap-mode",choices=["Projected","PhysicalClearance","SurfaceDistance"],
                       help="Print a door variant using the checked-in centre spline and skin")
+    mode.add_argument("--form",choices=["frame","thin","door","deep","glass"],
+                      help="Print a solid panel or the adjacent reference surround")
     args = parser.parse_args()
     if args.compare:
         compare(args.compare)
     elif args.gap_mode:
-        text = (fixtures/"coupe-shutline.firmament").read_text()
-        if args.gap_mode!="Projected":
-            field = "gap: 4.2mm"
-            if text.count(field)!=1:
-                raise ValueError("Expected one 4.2 mm gap in coupe-shutline")
-            text = text.replace(field,field+f"\n            gapMode: {args.gap_mode}\n            gapOn: Body.Skin")
+        print(door(args.gap_mode),end="")
+    elif args.form:
+        text = formed(args.form)
         print(text,end="")
     else:
         print(generate(args.glass),end="")

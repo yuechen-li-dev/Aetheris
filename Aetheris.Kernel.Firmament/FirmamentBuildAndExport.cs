@@ -968,6 +968,7 @@ public static partial class FirmamentBuildAndExport
                             KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
                             $"firmament-sheet-support: Panel '{panel.StableId}' requires a regular rectangular polynomial spline with exact or bounded approximation evidence.",
                             "FirmamentV2.Panel")]);
+                    if (v2Parse.Document.Panels[0].FormedBody!=null) continue;
                     if (panel.Stitch==null)
                         sheets.Add((Surfacing.SurfacePatchBrepMaterializer.MaterializeSheet(panel),panel.Orientation.SameSense));
                     else
@@ -976,6 +977,16 @@ public static partial class FirmamentBuildAndExport
                         if (ReferenceEquals(group[0],panel))
                             sheets.Add((Surfacing.SurfacePatchBrepMaterializer.Stitch(group),panel.Orientation.SameSense));
                     }
+                }
+                if (v2Parse.Document.Panels[0].FormedBody is { } formed)
+                {
+                    var name=v2Parse.Document.ModelName;
+                    var solid=Step242Exporter.ExportBody(formed,new Step242ExportOptions
+                    { ProductName=name, BrepExportPreflightMode=BrepExportPreflightMode.Enforce });
+                    if (!solid.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(solid.Diagnostics);
+                    return KernelResult<FirmamentStepExportResult>.Success(new FirmamentStepExportResult(
+                        solid.Value,name,0,"Solid","Panel","FormedPanel","Closed panel with inward thickness")
+                        { RuntimeBody=formed, RuntimeBodySourceName=name },solid.Diagnostics);
                 }
                 var stepSheet = Step242Exporter.ExportSheets(v2Parse.Document.ModelName,sheets);
                 if (!stepSheet.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(stepSheet.Diagnostics);

@@ -21,7 +21,8 @@ contract before transfer to engineering geometry.
 | S3 | Zebra, combs, curvature, deviation and join evidence in a consistent review sheet | Blade and deliberately damaged patches, locate the worst witness |
 | S4 | CIR targets and constrained two-support G2 transitions | Blade root and isolated hood-to-flank strip. Compare second jets geometrically along both boundaries |
 | S5 | Projected outlines, pcurves, trimming, persistent attachments and gaps | Door, glazing and wheel arch after width and rake changes |
-| S6 | Multi-support junctions, patch layout and fairness | Nose meets shoulder. Qualify trims, shared edges, reflection quality and patch complexity |
+| S6 | Panel returns and inward thickness | Close a stitched door, preserve the installed gap, thicken the recessed glass |
+| S6b | Multi-support junctions, patch layout and fairness | Nose meets shoulder. Qualify trims, shared edges, reflection quality and patch complexity |
 | S7 | Complete editable body and downstream checks | Rebuild the car, inspect highlights, reimport STEP, attempt offsets and flanges |
 | S8 | Analysis and manufacturing consumers | Compare sampled equation, engineering support, finishing paths and analysis boundary |
 
@@ -32,7 +33,7 @@ and visual quality. The latter is a Python reference. Fit the named masters
 before fitting transitions. In `coupe.py` the nose blend modifies part of the
 hood-side blend, and the wheel cut removes part of it. Isolate the two-support
 case first (approximately 1.01–1.25 m along the street car, check the active
-fields again after every edit). Reserve the overlap for S6. Preserve station
+fields again after every edit). Reserve the overlap for S6b. Preserve station
 curves, reflection symmetry and view-projected cut intent instead of reconstructing
 design intent from the GLB triangles.
 
@@ -465,3 +466,95 @@ FreeCAD Python configured for AP242. The checker explicitly tests both
 retaining and stripping pcurves. Only the `-reread.step` files qualify.
 The skin must be a regular C2 graph. These studies cover open sheets,
 without thickness, returns, seals or motion.
+
+### S6 — Close a trimmed insert and turn its edge inward
+
+The design face owns the exterior. Existing `thickness` metadata keeps
+its sheet behavior until the panel opts into `form: Solid`. All members
+of a stitched insert declare the same properties. The compiler builds one
+body, validates bindings and checks pcurve reconstruction on every use.
+The solid exporter receives that same body. A failed solid never falls back
+to a shell. Keep the mating surround in a separate sheet export.
+
+The back is the normal-offset fit from the recessed pane construction.
+For simple thickening the back shares the same UV footprint. For a return
+advance the insert rim another gauge along the cross-gap geodesics, then
+clip the back to that inset. Use the shared full master across panel seams.
+
+A first attempt to fit an entire 6 mm offset skin for the return end missed
+its displacement target by 0.012618 mm against a 0.01 mm budget. At 10 mm
+the miss reached 0.02103 mm. The end only needs an edge. Evaluate the
+surface normal and its derivative along the trim and fit the rail directly.
+Following normals on both sides left a 0.770–0.842 mm end strip at 10 mm
+depth. Fix the exterior rail and set the strip width along the section
+between the two rails. Check the transverse width separately for skew.
+
+Opposing curves can have different knot vectors. Reconstruct their quintic
+spans on the union of knot partitions before ruling each strip. A shared
+edge carries two UV traces. Reverse both spatial and parametric direction
+when flipping a loop. Close only free rims. A computational seam receives
+no material wall.
+
+The recessed glass originally passed ordinary solid validation but failed
+OCCT’s interference check. Rounding the master poles left slightly different
+one-sided normals. Fitting each offset independently separated the back
+seam by 1.54e−7 mm. Matching clamped boundaries now share an offset row
+at each depth if their original control points and knot vectors agree
+and the new poles differ by at most 2e−7 mm. Each patch still has to pass
+its own displacement and fold checks. The corrected glass passed the
+interference check after the STEP round trip.
+
+#### AP242 witness
+
+FreeCAD with OCCT 7.8.1 opened each solid, rewrote it with pcurves enabled
+and reopened one valid closed solid with positive volume in each file.
+All four reopened solids passed OCCT’s additional interference check.
+Measured values below are in mm. The adjacent reference is an open skin.
+
+| File | Faces / edges | Normal skin thickness | Minimum distance to surround |
+| --- | --- | --- | --- |
+| thin | 10 / 20 | 0.799939–0.800043 | 4.199976 |
+| door | 22 / 44 | 0.799939–0.800043 | 4.199976 |
+| deep | 22 / 44 | 0.799939–0.800043 | 4.199976 |
+| glass | 10 / 20 | 2.999971–3.000017 | — |
+
+Depth was 6 or 10 mm within 0.000001 mm at 6,006 samples per return.
+The end strip measured 0.8 mm within 0.000001 mm along its rulings.
+The transverse component reached a minimum of 0.798345 mm on the 6 mm
+return and 0.795667 mm on the 10 mm return. Peak sampled trim lift
+error after exchange was below 7.1e−8 mm. Native STEP reimport also
+preserved all 22 faces on the 6 mm door. The 240 mm depth trial folded
+and was refused. Inconsistent gauge, half a stitch pair, mixed sheet and
+solid declarations and depth equal to gauge were all refused.
+
+The first offset row supplies the common seam. Swapping declaration order
+and matching the exported supports on a 41 × 21 grid changed glass points
+by at most 1.39e−7 mm and 6 mm door points by at most 8.4e−9 mm in that
+sample. Both reversed models reopened as valid solids. Equivalent geometry
+within the fit budget does not imply identical control nets.
+
+#### Reproduce
+
+Run from the repository root with the S5b Python dependencies and the
+Release CLI. The scripts only select and check fixtures. Firmament and
+the kernel construct the entire body.
+
+```sh
+out=artifacts/local/s06
+mkdir -p "$out"
+for part in thin door deep glass frame
+do
+  python scripts/smooth-coupe-panels.py --form "$part" > "$out/$part.firmament"
+  aetheris build "$out/$part.firmament" --output "$out/$part.step"
+done
+```
+
+Run `scripts/check-formed-coupe.py artifacts/local/s06` using FreeCAD
+Python with AP242 output. Add `--bop` for the slower OCCT interference
+checks. `formed-exchange.json` reports the two reads and the measurements.
+
+The general analytic export preflight still warns that containment on
+B-spline surfaces is unsupported. The paired trim, topology and external
+checks above cover this case. They cannot certify arbitrary self-contact.
+This is sharp, idealized geometry. Bend radii, a hem, seals, motion,
+thick mating stock and forming feasibility need separate checks.

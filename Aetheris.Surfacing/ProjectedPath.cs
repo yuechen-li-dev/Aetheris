@@ -199,7 +199,7 @@ public sealed partial class ProjectedTrim
         return new(new(id,plane,split.Count==0 ? "Interior" : string.Join("+",split),spans,0,0,0,0,0,1,
             fit.Projection,fit.Lift) { OutlineKind=path==null ? "Polyline" : "PeriodicCubic", GapMm=source?.GapMm ?? 0,
                 GapMode=source?.GapMode ?? "Projected", GapOn=source?.GapOn, MaximumGapFitErrorMm=source?.MaximumGapFitErrorMm ?? 0, RetainedSide=inside ? "Inside" : "Outside",
-                WireCount=ordered.Length },edges) { OuterCount=ordered.Length==2 ? ordered[0].Edges.Count : 0, Mask=Retained };
+                WireCount=ordered.Length },edges) { OuterCount=ordered.Length==2 ? ordered[0].Edges.Count : 0, Mask=Retained, SourceOutline=source };
     }
 
     private static Func<double,double,bool> PolygonMask(OutlineVertex[] a,bool inside,double x,double y,double w,double h)

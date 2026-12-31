@@ -7,8 +7,43 @@ public sealed partial class ProjectedTrim
 {
     internal BSplineSurfaceWithKnots? RecessedSupport { get; private set; }
 
+    // Two clamped restrictions of one height net can have identical boundary
+    // poles but slightly different one-sided normals after decimal rounding.
+    // Give an identical boundary one offset row before fitting any trim.
+    // The ordinary fold and displacement checks still use each original law.
+    internal sealed class OffsetSeams
+    {
+        private readonly Dictionary<(double,Point3D,Point3D),(Point3D[] Source,double[] Knots,Point3D[] Target)> rows=new();
+
+        internal void Share(BSplineSurfaceWithKnots master,Point3D[][] poles,double depth)
+        {
+            int lastU=poles.Length-1,lastV=poles[0].Length-1;
+            void Boundary(int count,IReadOnlyList<double> knots,Func<int,(int,int)> index)
+            {
+                var keys=Enumerable.Range(0,count).Select(index).ToArray();
+                var line=keys.Select(k=>master.ControlPoints[k.Item1][k.Item2]).ToArray();
+                var key=(depth,line[0],line[^1]);
+                if (!rows.TryGetValue(key,out var prior))
+                {
+                    rows[key]=(line,knots.ToArray(),keys.Select(k=>poles[k.Item1][k.Item2]).ToArray());
+                    return;
+                }
+                if (!line.SequenceEqual(prior.Source) || !knots.SequenceEqual(prior.Knots)) return;
+                for(int i=0;i<count;i++)
+                {
+                    var (u,v)=keys[i];
+                    if ((poles[u][v]-prior.Target[i]).Length>2e-7)
+                        throw new ArgumentException("Offset seam separates. Match the skin normals before adding thickness.");
+                    poles[u][v]=prior.Target[i];
+                }
+            }
+            foreach(var u in new[]{0,lastU}) Boundary(lastV+1,master.KnotValuesV,i=>(u,i));
+            foreach(var v in new[]{0,lastV}) Boundary(lastU+1,master.KnotValuesU,i=>(i,v));
+        }
+    }
+
     internal static ProjectedTrim Project(BSplineSurfaceWithKnots master,string id,string plane,
-        IReadOnlyList<OutlineVertex> vertices,bool inside,PeriodicOutline? outline,double recess,bool sameSense)
+        IReadOnlyList<OutlineVertex> vertices,bool inside,PeriodicOutline? outline,double recess,bool sameSense,OffsetSeams? seams=null)
     {
         if (recess==0) return Clip(master,id,plane,vertices,inside,outline);
         if (master.DegreeU!=3 || master.DegreeV!=3 || master.KnotMultiplicitiesU.Skip(1).SkipLast(1).Any(m=>m!=1)
@@ -30,6 +65,7 @@ public sealed partial class ProjectedTrim
         Solve(us,master.KnotValuesU,master.KnotMultiplicitiesU,offsets,false);
         Solve(vs,master.KnotValuesV,master.KnotMultiplicitiesV,offsets,true);
         var poles=master.ControlPoints.Select((row,i)=>row.Select((p,j)=>p+offsets[i][j]).ToArray()).ToArray();
+        seams?.Share(master,poles,recess);
         var result=new BSplineSurfaceWithKnots(3,3,poles,"UNSPECIFIED",false,false,false,
             master.KnotMultiplicitiesU,master.KnotMultiplicitiesV,master.KnotValuesU,master.KnotValuesV,"UNSPECIFIED");
         var trim=Clip(master,id,plane,vertices,inside,outline,result);

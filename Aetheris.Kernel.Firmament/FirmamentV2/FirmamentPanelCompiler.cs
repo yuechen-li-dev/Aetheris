@@ -63,7 +63,18 @@ public static class FirmamentPanelCompiler
             {
                 var fields = new FirmamentSyntaxFields(declaration, diagnostics);
                 var group=fields.Take("stitch");
+                var form=fields.Take("form");
+                var depth=fields.Take("returnDepth");
                 var panel = CompilePanel(fields, diagnostics, surfaces, curves);
+                if (form!=null || depth!=null)
+                {
+                    if (FirmamentSyntaxValues.Reference(form)!="Solid" || panel?.Thickness is not >0)
+                        throw new ArgumentException("Use form: Solid with a positive thickness for a solid panel or return.");
+                    var length=depth==null ? 0 : Measure(depth,"mm","returnDepth");
+                    if (depth!=null && !(length>panel.Thickness.Value && double.IsFinite(length)))
+                        throw new ArgumentException("Measure returnDepth from the outer skin. Exceed the thickness or omit returnDepth.");
+                    panel=panel with { SolidReturnDepth=length };
+                }
                 if (panel!=null && group!=null)
                 {
                     if (group is not ReferenceSyntax key || panel.Trim==null)
@@ -80,6 +91,15 @@ public static class FirmamentPanelCompiler
         {
             try { SurfacePatchBrepMaterializer.Stitch(group.ToArray()); }
             catch (ArgumentException ex) { diagnostics.Add($"{InvalidPanel}:stitch:{group.Key}:{ex.Message}"); }
+        }
+        if (diagnostics.Count==0 && panels.Any(p=>p.SolidReturnDepth!=null))
+        {
+            try
+            {
+                panels[0]=panels[0] with { FormedBody=SurfacePatchBrepMaterializer.Form(panels) };
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or ArithmeticException or NotSupportedException)
+            { diagnostics.Add($"{InvalidPanel}:solid:{ex.Message}"); }
         }
         constructionWatch.Stop();
         return new(model?.Name?.Text ?? "InvalidPanelModel", panels,

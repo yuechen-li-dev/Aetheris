@@ -7,12 +7,16 @@ namespace Aetheris.Surfacing;
 public sealed record SurfacePeak(double Value, double U, double V);
 public sealed record SurfaceFieldReview(int Samples, SurfacePeak AbsoluteResidual, double RootMeanSquare);
 public sealed record SurfaceJoin(string Axis, double Knot, int Samples, string Status,
-    SurfacePeak GapMm, SurfacePeak NormalDegrees, SurfacePeak CurvatureJumpPerMm);
+    SurfacePeak GapMm, SurfacePeak NormalDegrees, SurfacePeak CurvatureJumpPerMm)
+{
+    public SurfacePeak? ReflectionDegrees { get; init; }
+}
 public sealed record SurfaceReviewReport(string Name, int Samples, SurfacePeak PositionMm, SurfacePeak NormalDegrees,
     SurfacePeak CurvatureErrorPerMm, SurfacePeak ReflectionDegrees, SurfacePeak CurvatureJumpPerMm,
     IReadOnlyList<SurfaceJoin> Joins)
 {
     public CurvatureBlendEvidence? Blend { get; init; }
+    public JunctionEvidence? Junction { get; init; }
     public string Evidence => "Sampled in normalized UV, including each one-sided knot limit. " +
         "Shape operator Frobenius norm in inverse mm. G0 1e-7 mm, G1 0.001 deg, G2 1e-6/mm.";
 }
@@ -27,7 +31,7 @@ public static class SurfaceReview
 
     public static SurfaceReviewReport Measure(PanelConstruction panel) =>
         Analyze(panel.AuthoredPatch,panel.Support.BSplineSurfaceWithKnots
-            ?? throw new ArgumentException("Expected a fitted spline."),rightLimitOnly:panel.Blend != null).Report with { Blend = panel.Blend };
+            ?? throw new ArgumentException("Expected a fitted spline."),rightLimitOnly:panel.Blend != null).Report with { Blend = panel.Blend, Junction = panel.Junction };
 
     /// <summary>Sample a CIR evaluator or another implicit target on the realized
     /// net. A residual has the field's units. It only measures distance for an SDF.</summary>
@@ -176,12 +180,13 @@ public static class SurfaceReview
 
     private sealed class JoinAccumulator
     {
-        private SurfacePeak? gap, angle, curvature;
+        private SurfacePeak? gap, angle, curvature, reflection;
         private int count;
         public void Observe(Difference d, double u, double v)
         {
             gap = Max(gap,d.Gap,u,v);
             angle = Max(angle,d.Angle,u,v);
+            reflection = Max(reflection,d.Reflection,u,v);
             curvature = Max(curvature,d.Curvature,u,v);
             count++;
         }
@@ -189,7 +194,7 @@ public static class SurfaceReview
         {
             var status = gap!.Value > 1e-7 ? "BelowG0" : angle!.Value > .001 ? "G0" :
                 curvature!.Value > 1e-6 ? "G1" : "G2WithinSampledTolerance";
-            return new(axis,knot,count,status,gap,angle!,curvature!);
+            return new(axis,knot,count,status,gap,angle!,curvature!) { ReflectionDegrees=reflection };
         }
     }
 

@@ -79,6 +79,14 @@ internal static class SurfaceReviewCommand
                     stdout.WriteLine($"Trim {trim.Outline} across {trim.SplitSide}   {trim.Spans} spans   outline {trim.MaximumProjectionErrorMm:G5} mm   lift {trim.MaximumLiftErrorMm:G5} mm");
                 if (trim is { GapMm: >0 }) stdout.WriteLine($"{trim.GapMode} panel gap {trim.GapMm:G6} mm");
                 if (trim is { RecessMm: >0 }) stdout.WriteLine($"Normal recess {trim.RecessMm:G6} mm   peak sampled error {trim.MaximumRecessResidualMm:G5} mm   support review refers to the master");
+                if (review.Junction is { } junction)
+                {
+                    stdout.WriteLine($"Selected {junction.Selected} using {junction.GuideCount} interior guides. Deviations above refer to the constructed net.");
+                    foreach(var c in junction.Candidates)
+                        stdout.WriteLine($"{c.Name}   guide peak {c.GuidePeakMm:G5} mm   normal variation {c.NormalVariation:G5}/mm²   reflection variation {c.ReflectionVariation:G5}/mm²   utility {c.Utility:G5}   {c.Refusal}");
+                    foreach(var (support,seam) in junction.Supports.Zip(junction.Rails))
+                        stdout.WriteLine($"Rail {support} {seam.Axis}   reflection {seam.ReflectionDegrees!.Value:G5}°   {seam.Status}   gap {seam.GapMm.Value:G5} mm   normals {seam.NormalDegrees.Value:G5}°   curvature {seam.CurvatureJumpPerMm.Value:G5}/mm");
+                }
                 if (review.Blend is { } blend)
                 {
                     stdout.WriteLine("Fit errors refer to the boundary construction on realized supports.");

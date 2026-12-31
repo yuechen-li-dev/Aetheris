@@ -132,6 +132,35 @@ internal static partial class ConceptPointAuthoring
                     changes.Add((d.Span,Blank(source.Substring(d.Span.Start,d.Span.Length))));
                     continue;
                 }
+                if (Take("junctionG2") is { } junction)
+                {
+                    if (junction is not SequenceSyntax { Kind: SequenceKind.List, Items.Count:4 } edges)
+                        throw new FormatException("Supply four junctionG2 boundaries in U1, U0, V1, V0 order.");
+                    string[] suffixes=[".U1",".U0",".V1",".V0"];
+                    var supports=edges.Items.Select((item,i)=>
+                    {
+                        var name=FirmamentSyntaxValues.Reference(item.Value);
+                        if (item.Name!=null || item.Default!=null || name==null ||
+                            !name.EndsWith(suffixes[i],StringComparison.Ordinal) ||
+                            !math.Surfaces.TryGetValue(name[..^3],out var parent))
+                            throw new FormatException($"Use an earlier surface ending in {suffixes[i]} at junction rail {i+1}.");
+                        return parent.Construction;
+                    }).ToArray();
+                    static SequenceSyntax GridRow(ExpressionSyntax e) =>
+                        e is SequenceSyntax { Kind:SequenceKind.List, Items.Count:>=1 and <=32 } list &&
+                        list.Items.All(x=>x.Name==null && x.Default==null) ? list :
+                        throw new FormatException("Supply 1 to 32 rows and columns of guide heights.");
+                    var guides=Take("guideHeights") is { } guide ? GridRow(guide).Items.Select(row=>
+                        GridRow(row.Value).Items.Select(h=>Scalar(h.Value,"mm")).ToArray()).ToArray() : [];
+                    double? limit=Take("maxGuideError") is { } bound ? Scalar(bound,"mm") : null;
+                    var plane=Choice("on","XY");
+                    if (fields.Count!=0) throw new FormatException($"Unknown junction field '{fields.Keys.First()}'.");
+                    var patchNet=SurfaceJunction.Build("concept-surface:"+id,plane,supports,guides,limit);
+                    math.Surfaces.Add(id,new(id,"u","v",FirmamentSyntaxWriter.Expression(edges),"JunctionG2",null,
+                        scalars?.OriginalPointSpan(d.Span,source) ?? d.Span,patchNet));
+                    changes.Add((d.Span,Blank(source.Substring(d.Span.Start,d.Span.Length))));
+                    continue;
+                }
                 if (fields.ContainsKey("blendG2"))
                 {
                     var rails = Pair("blendG2");

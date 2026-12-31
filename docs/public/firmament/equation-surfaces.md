@@ -189,6 +189,56 @@ shows how to fit the controls to a design field. Export gives three open
 sheets with matching boundaries. The sampled fold check cannot exclude every
 self-intersection. Arbitrary trims, corners and sewing are outside this operation.
 
+## Fill a four-sided opening
+
+Use `junctionG2` when the curves and slopes on all four sides are already
+part of the design. The [front corner](../../../fixtures/Canonical/EquationSurfaces/coupe-junction.firmament)
+joins the street coupe's nose, shoulder, flank and hood. Here is the
+unguided version of its centre surface inside `Concept Struct Body`.
+
+```firmament
+Surface Corner {
+    on: XZ
+    junctionG2: [Body.Nose.U1, Body.Shoulder.U0, Body.Flank.V1, Body.Hood.V0]
+}
+```
+
+Name four earlier surfaces in order of increasing U, then increasing V.
+The first contributes its high U edge, the second its low U edge, and
+the other pair contributes the high and low V edges. Use clamped cubic
+graphs with simple uniform interior knots over XY, XZ or YZ. Their full
+edges must bound a rectangle in the projection plane. Opposite sides
+must have the same number of controls along the boundary, from 7 to 24.
+Supports can have different widths and depths.
+
+The solver fixes three rows against each neighbor. If two sides demand
+different heights, slopes or second derivatives at a corner, adjust those
+supports together. Loosening the guide tolerance cannot fix them.
+
+To steer the interior, add both `guideHeights` and `maxGuideError`. For
+example, `guideHeights: [[811.735mm]]` and `maxGuideError: 0.04mm` ask
+for a Y height at the centre of this XZ patch. A grid of M rows by N
+columns gives heights at normalized U = i/(M+1) and V = j/(N+1), counting
+from 1. Use up to 32 rows and 32 columns. These points guide the surface
+between its edges. Their tolerance applies only at those stations.
+
+Give the four neighboring panels and the fill the same `stitch` name and
+orientation for a single open sheet. You can include surrounding corner
+panels when their whole boundaries meet with sampled G2 continuity.
+For a cut across this network, use the same projected outline and retained
+side on the panels crossed by the cut, as described below.
+
+```sh
+aetheris surface-review fixtures/Canonical/EquationSurfaces/coupe-junction.firmament --surface Body.Corner --json
+aetheris build fixtures/Canonical/EquationSurfaces/coupe-junction.firmament --output corner.step
+```
+
+Read `review.junction` for the accepted candidate, refused alternatives,
+guide errors, fairness scores and four measured joins. The general spline
+residual compares the representation to the constructed patch. To check
+fidelity to an original scan or equation, compare at separate points that
+were withheld from the fit.
+
 ## Cut a wheel opening
 
 The [wheel arch](../../../fixtures/Canonical/EquationSurfaces/wheel-arch.firmament)

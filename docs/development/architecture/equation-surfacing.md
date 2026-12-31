@@ -633,3 +633,109 @@ The shortest distance between the two rails of a folded strip was
 perpendicular to its starting edge tangent reached 3.602939 mm.
 Those are different quantities. Neither establishes how much material
 would capture a separate inner panel.
+
+### S6b — Reconstruct the street coupe's front corner
+
+The nose modifies the hood to flank transition on the positive Y side of
+`demos/cars/pipeline/coupe.py`. The witness spans X 396–536 and Z 604–721 mm.
+The wheel cut is clear of it. `scripts/fit-coupe-junction.py` solves for Y
+on the original field and fits a common cubic perimeter using only exterior
+samples. Restricting that spline to eight rectangles gives compatible edge
+derivatives. The middle 84 × 65 mm is missing. All 8,925 independent test
+stations inside it have contributions from the three fields.
+
+The [Firmament fixture](../../../fixtures/Canonical/EquationSurfaces/coupe-junction.firmament)
+keeps those eight surfaces and 49 guide heights. `SurfaceJunction` constructs
+the ninth patch at build time. It transfers the first three control rows
+at each boundary with the physical span ratio, including the single-span
+Bézier case. It refuses incompatible corner data before solving. Aetheris.Sparse
+solves the remaining scalar heights. Integrate squared second or third
+derivatives of graph height over the projected domain with four Gauss
+points per span per direction. Use the geometric mean knot spacing as the
+unit of length. The full fill has 15 × 13 poles and 63 free heights. The
+coarse option has 9 × 8 poles and six free heights.
+
+JudgmentEngine has a narrow job. The two free fits minimize bending and
+third derivative variation respectively. With guides, three more trials
+add mean square guide attraction with weights 1, 32 and 1024 to the latter.
+Reject a trial on a failed G2 rail or excessive peak guide miss. Among
+eligible fits maximize
+
+```text
+1 / (1 + width * height * (normalVariation + 0.25 * rayVariation) + rmsGuideError / maxGuideError)
+```
+
+Omit the last term for an unguided fill. Variations are RMS second differences
+per square mm along both projected axes, six intervals per knot span, for
+unit normals and the fixed review eye's reflections. These weights express
+a preference. A purely smoothness-based choice preferred the unguided shape
+even when guides were available. The sparse solver owns geometry. Judgment
+chooses among candidates with the same pole budget and preserves the scores
+and refusal reasons in `review.junction`. The author still chooses the
+layout and outer supports.
+
+#### Exchange and highlights
+
+FreeCAD 1.0.2 with OCCT 7.8.1 opened and rewrote the AP242 sheet. Both
+copies passed shape and BOP checks with nine faces, 12 two-face edges,
+12 perimeter edges, 16 vertices and 36 pcurves. Maximum sampled pcurve
+lift error was 3.18e-11 mm or less. Across 3,244 seam stations on the
+rewrite, including knots and their two sides, the largest observed values
+were 3.20e-11 mm separation, 3.60e-10 degrees normal mismatch, 3.15e-12/mm
+shape operator mismatch and 7.00e-10 degrees reflected ray mismatch.
+The two zebra light fields show no visible step at a join. An oblique
+projected cut crossing the lower left four-way vertex also survived with
+four faces, four shared edges, 16 pcurves and 3.23e-8 mm peak lift error.
+Its area changed by less than 1e-9 square mm.
+
+The independent check evaluates the exchanged poles at an offset 177 × 153
+lattice against the original Python field. Heights compare Y at equal X,Z.
+The first eye matches surface review. Two more eyes test sensitivity to
+view direction. Values below are sampled on the interior fill only.
+
+| Case | Selection | Peak height error (mm) | Peak ray error, first eye | RMS, first eye | Worst of three eyes |
+|---|---|---:|---:|---:|---:|
+| Coarse, 49 guides | Tight | 0.008445 | 0.06712° | 0.01713° | 0.07404° |
+| Full, rails only | Variation | 0.011177 | 0.06404° | 0.02190° | 0.06404° |
+| Full, 49 guides | Tight | 0.000832 | 0.01412° | 0.00228° | 0.01661° |
+| Centre guide +0.03 mm | Close | 0.016569 | 0.12405° | 0.02286° | 0.14777° |
+| Same error, tolerance 0.005 mm | Tight | 0.028239 | 0.29476° | 0.04057° | 0.32844° |
+
+The clean fill's largest three-eye deviation was at X 493.00, Z 684.73 mm.
+Across all nine patches it reached 0.02072° at X 396.92, Z 720.77 mm on
+the outer ring. A perfectly joined perimeter can enclose a visibly wrong
+surface. Tightening the guide tolerance when measurements are unreliable
+can worsen the highlights. The ordinary 0.04 mm budget rejected Bending
+on the clean full case (0.08260 mm guide miss). A 0.000001 mm budget
+rejected every candidate.
+
+#### Replay
+
+From the repo root with NumPy, SciPy and Matplotlib, the built CLI on PATH
+and `FREECAD_PYTHON` pointing to FreeCAD's Python, run in PowerShell 7.
+
+```powershell
+$out = "artifacts/local/s06b"
+New-Item -ItemType Directory -Force $out | Out-Null
+python scripts/fit-coupe-junction.py > $out/corner.firmament
+python scripts/fit-coupe-junction.py --coarse > $out/coarse.firmament
+python scripts/fit-coupe-junction.py --unguided > $out/unguided.firmament
+python scripts/fit-coupe-junction.py --crop > $out/reveal.firmament
+foreach ($name in "corner","coarse","unguided","reveal") {
+    aetheris build $out/$name.firmament --output $out/$name.step
+    aetheris surface-review $out/$name.firmament --surface Body.Corner --json > $out/$name.json
+}
+& $env:FREECAD_PYTHON scripts/check-coupe-junction.py $out/corner.step $out/coarse.step $out/unguided.step
+& $env:FREECAD_PYTHON scripts/check-coupe-junction.py --crop $out/reveal.step
+python scripts/review-coupe-junction.py $out/coarse.occt.json $out/unguided.occt.json $out/corner.occt.json --plot $out/junction.png
+```
+
+For the last two rows change the central guide at row 4, column 4 from
+811.73535678924 to 811.76535678924 mm. Repeat the full run at each tolerance.
+The trimmed specimen uses existing projected trimming. Check the parent
+seams including the retained intervals. Exclude the cutaway from the full
+grid comparison.
+
+This establishes one aligned four-sided cubic construction on the coupe.
+Arbitrary N-sided holes, extraordinary vertices, unrelated tangential knot
+layouts, automatic patch partitioning, G3 and a closed vehicle remain open.

@@ -85,8 +85,8 @@ public static class FirmamentPanelCompiler
                 }
                 if (panel!=null && group!=null)
                 {
-                    if (group is not ReferenceSyntax key || panel.Trim==null)
-                        throw new ArgumentException("Use a stitch group name on projected panels.");
+                    if (group is not ReferenceSyntax key)
+                        throw new ArgumentException("Use a stitch group name on projected panels or a junction network.");
                     panel=panel with { Stitch=key.Name.Text };
                 }
                 fields.Complete();

@@ -35,6 +35,7 @@ public sealed record PanelConstruction(
     IReadOnlyList<BoundaryProvenance> Provenance)
 {
     public CurvatureBlendEvidence? Blend { get; init; }
+    public JunctionEvidence? Junction { get; init; }
 }
 
 public sealed record PanelEdgeIr(

@@ -33,12 +33,43 @@ public static partial class SurfacePatchBrepMaterializer
 
     public static BrepBody Stitch(IReadOnlyList<PanelIr> panels)
     {
+        if (panels.Any(p=>p.SurfaceConstruction.Junction!=null && p.Trim==null))
+            return StitchJunction(panels);
         if (panels.Count<2 || panels.Any(p=>p.Trim==null || p.Orientation!=panels[0].Orientation ||
             p.Trim.Evidence.Outline!=panels[0].Trim?.Evidence.Outline ||
             p.Trim.Evidence.RecessMm!=panels[0].Trim?.Evidence.RecessMm ||
             p.Trim.Evidence.RetainedSide!=panels[0].Trim?.Evidence.RetainedSide))
             throw new ArgumentException("Stitch two or more panels with the same outline, retained side, recess and orientation.");
         return BuildSheets(panels.Select(p=>(p.RealizedSpline!,p.Trim)).ToArray());
+    }
+
+    private static BrepBody StitchJunction(IReadOnlyList<PanelIr> panels)
+    {
+        var junctions=panels.Select(p=>p.SurfaceConstruction.Junction).OfType<JunctionEvidence>().ToArray();
+        var plane=junctions[0].Plane;
+        if (panels.Any(p=>p.Trim!=null || p.Orientation!=panels[0].Orientation) ||
+            junctions.Any(j=>j.Plane!=plane || j.Supports.Any(id=>panels.Count(p=>p.AuthoredPatch.StableId==id)!=1)))
+            throw new ArgumentException("Stitch the full junction with its four untrimmed supports in one plane and orientation.");
+        var nets=panels.Select(p=>p.RealizedSpline ?? throw new ArgumentException("Expected a spline.")).ToArray();
+        var bounds=nets.Select(p=>SurfaceJunction.CheckGraph(p,plane)).ToArray();
+        const double eps=1e-8;
+        for(int i=0;i<nets.Length;i++)
+        for(int j=0;j<i;j++)
+        {
+            var a=bounds[i];
+            var b=bounds[j];
+            double u=Math.Min(a.X+a.W,b.X+b.W)-Math.Max(a.X,b.X);
+            double v=Math.Min(a.Y+a.H,b.Y+b.H)-Math.Max(a.Y,b.Y);
+            if (u>eps && v>eps) throw new ArgumentException("Overlapping junction supports. Trim the domains to the opening.");
+            if (u < -eps || v < -eps || (u<=eps && v<=eps)) continue;
+            bool alongU=u<=eps;
+            bool first=alongU ? a.X<b.X : a.Y<b.Y;
+            string edge=alongU ? "U" : "V";
+            var join=SurfaceReview.CompareEdges(nets[i],edge+(first?"1":"0"),nets[j],edge+(first?"0":"1"));
+            if (join.Status!="G2WithinSampledTolerance")
+                throw new ArgumentException($"Match the full G2 edges of {panels[i].StableId} and {panels[j].StableId}. Found {join.Status}.");
+        }
+        return BuildSheets(nets.Select(n=>(n,(ProjectedTrim?)null)).ToArray());
     }
 
     private static BrepBody BuildSheets(IReadOnlyList<(BSplineSurfaceWithKnots Surface, ProjectedTrim? Trim)> sheets, IReadOnlyList<bool>? senses=null)
@@ -91,8 +122,7 @@ public static partial class SurfacePatchBrepMaterializer
                     {
                         if (peer.Face<0 || peer.Face==faces.Count)
                             throw new ArgumentException("A seam requires exactly two different incident panels.");
-                        // Each UV seam is straight and affine in t. Compare both spatial
-                        // curves on the union of their knot partitions before sharing.
+                        // Compare both spatial curves on the union of their knot partitions before sharing.
                         var breaks=curve.KnotValues.Concat(peer.Curve.KnotValues.Select(k=>1-k)).Distinct().Order().ToArray();
                         for(int k=1;k<breaks.Length;k++)
                         for(int j=0;j<=12;j++)
@@ -137,7 +167,7 @@ public static partial class SurfacePatchBrepMaterializer
         // must be accounted for, even when the faces are already connected.
         if (senses!=null && seams.Any(s=>s.Value.Face>=0))
             throw new ArgumentException("Panel solid has an open edge. Check the return and support seams.");
-        if (sheets.Count>1 && senses==null)
+        if (sheets.Count>1 && senses==null && sheets[0].Trim!=null)
         {
             var unmatched=seams.Where(s=>s.Value.Face>=0).ToArray();
             foreach(var (key,value) in unmatched)

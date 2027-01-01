@@ -838,7 +838,7 @@ public static class Step242Importer
             var pcurveEvidence = BrepPcurveValidator.QualifySource(body, pcurveTolerance,
                 sourceTopology: document.SourceDistanceAccuracyMillimetres is > 0d and var sourceAccuracy
                     ? new BrepPcurveTopologyEvidence(body.Topology.Vertices.ToDictionary(v => v.Id, _ => sourceAccuracy), new HashSet<(CoedgeId, CoedgeId)>())
-                    : null);
+                    : null, document.PcurveQualificationToleranceMillimetres);
             qualificationEvidence = pcurveEvidence;
             if (!pcurveEvidence.IsValid)
             {
@@ -3043,6 +3043,10 @@ public static class Step242Importer
                 && projected is not null
                 && TryDeriveFullPeriodTraversalAlignment(projected, periodicity, out var periodicAligned)
                 ? FullTurnLoopAlignment(loop, projected, periodicAligned, isOuter)
+                // A ring round a cylinder need not lie at one height: a hole that opens on a curved face ends on a wavy one.
+                : surface.Kind == SurfaceGeometryKind.Cylinder && loops.Count > 1 && projected is { Count: > 2 }
+                    && TurnsRound(projected) is var turns && double.Abs(turns) == 1d
+                ? FullTurnLoopAlignment(loop, projected, turns > 0d, isOuter)
                 // The normal of the loop as a polygon in space turns over where the face goes more than half way round. Laid flat it does not.
                 : surface.Kind == SurfaceGeometryKind.Cone && ConeTurns(loop.Samples, surface.Cone!.Value) == 0
                     && ConeLoopArea(loop.Samples, surface.Cone!.Value) is var laidFlat && double.Abs(laidFlat) > 1e-9d * loop.Samples.Max(p => (p - surface.Cone!.Value.Apex).LengthSquared)
@@ -3063,6 +3067,17 @@ public static class Step242Importer
             resolved[loop.LoopId] = isOuter ? boundaryAligned : !boundaryAligned;
         }
         return (resolved[outer.LoopId], resolved);
+
+    static double TurnsRound(IReadOnlyList<UvPoint> projected)
+    {
+        var turned = 0d;
+        for (var i = 0; i < projected.Count; i++)
+        {
+            var step = projected[(i + 1) % projected.Count].X - projected[i].X;
+            turned += step - double.Tau * double.Round(step / double.Tau);
+        }
+        return double.Round(turned / double.Tau);
+    }
 
     // A loop running once round a cylinder or cone says nothing by itself about which side the face lies on. When the
     // face has another loop, the face lies between them; a lone loop on a cone bounds the side holding the apex: a loop with the face on its +v side bounds an aligned face

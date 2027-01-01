@@ -21,6 +21,19 @@ public static class BrepPcurveRecovery
     /// than declaring nothing. Gaps are measured and recorded, never closed.
     /// </summary>
     public const double TolerantGapFloorMillimetres = 0.01d;
+    /// <summary>
+    /// The largest gap any single imported edge may carry beyond what its file declares: 0.1 mm, and at most
+    /// <see cref="TolerantGapEdgeFraction"/> of the edge's own length. One loose edge is a fact about that edge:
+    /// it keeps its own measured tolerance, and every other edge is still held to the requested one.
+    /// </summary>
+    public const double TolerantGapCeilingMillimetres = 0.1d;
+    public const double TolerantGapEdgeFraction = 0.01d;
+
+    /// <summary>The gap an imported trim was measured and kept at, up to the ceiling; zero for a trim that fits.</summary>
+    internal static double MeasuredAllowance(CoedgePcurveBinding trim) =>
+        trim.Qualification is { } q && q.RecoveryMethod.StartsWith(SourceTolerantMethod + ":", StringComparison.Ordinal)
+        && double.IsFinite(q.QualificationToleranceMillimetres)
+            ? double.Min(q.QualificationToleranceMillimetres, TolerantGapCeilingMillimetres) : 0d;
 
     /// <param name="sourceTolerance">When set, an imported edge whose 3D curve lies off its surface by more than
     /// <paramref name="tolerance"/> but no more than this is accepted as a tolerant edge: its pcurve is kept, its
@@ -71,7 +84,8 @@ public static class BrepPcurveRecovery
                 var residual = retained.SameSense && BrepPcurveLiftBounds.TryAnalyticBound(surface, curve, retained.Pcurve, interval, out var retainedBound)
                     && retainedBound <= qualificationTolerance
                     ? retainedBound : MaximumResidual(surface, curve, retained.Pcurve, interval, sampleCount, retained.SameSense);
-                var inconsistent = retained.FaceId != face.Id || retained.SurfaceGeometryId != faceBinding.SurfaceGeometryId || residual > qualificationTolerance;
+                var inconsistent = retained.FaceId != face.Id || retained.SurfaceGeometryId != faceBinding.SurfaceGeometryId
+                    || residual > double.Max(qualificationTolerance, retained.Qualification?.QualificationToleranceMillimetres ?? 0d);
                 return new(inconsistent ? new("surf-pcurve-invalid", "Retained pcurve has inconsistent ownership or geometry.", coedge.Id.Value.ToString()) : null, null, residual);
             }
             (PcurveGeometry? Pcurve, double MaximumResidual, string? Diagnostic) built;
@@ -80,9 +94,12 @@ public static class BrepPcurveRecovery
             {
                 built = Build(surface, curve, interval, qualificationTolerance, sampleCount, preferExactNativeTrims);
                 // Measure, record, don't repair: the gap is the source's, within what it declared.
-                if (built.Pcurve is null && sourceTolerance is { } cap && cap > qualificationTolerance
-                    && double.IsFinite(built.MaximumResidual) && built.MaximumResidual <= cap)
+                if (built.Pcurve is null && sourceTolerance is { } declared
+                    && EdgeBudget(curve, interval, declared) is var limit && limit > qualificationTolerance
+                    && MeasuredGap(surface, curve, interval) is { } gap && gap <= limit)
                 {
+                    // Fit to this edge's own gap, not to the budget: a looser fit would record its own error as the source's.
+                    var cap = double.Min(limit, double.Max(qualificationTolerance, gap + 0.05d * double.Max(gap, tolerance)));
                     var retry = Build(surface, curve, interval, cap, sampleCount, preferExactNativeTrims);
                     // A looser fit must still be a trace on the surface: on a B-spline support it may not
                     // wander outside the parameter domain.
@@ -120,7 +137,8 @@ public static class BrepPcurveRecovery
             // An exact construction (a plane's projection) always yields a trace; the edge's own gap to the
             // surface is then its lift residual, admitted as tolerant within the source budget, never closed.
             if (!tolerant && double.IsFinite(liftResidual) && liftResidual > qualificationTolerance
-                && sourceTolerance is { } budget && budget > qualificationTolerance && liftResidual <= budget
+                && sourceTolerance is { } declaredBudget && EdgeBudget(curve, interval, declaredBudget) is var budget
+                && budget > qualificationTolerance && liftResidual <= budget
                 && WithinDomain(surface, built.Pcurve))
             {
                 tolerant = true;
@@ -142,6 +160,39 @@ public static class BrepPcurveRecovery
                 Qualification: new(origin, liftResidual, bindingTolerance, liftSamples,
                     tolerant ? $"{SourceTolerantMethod}:{built.Pcurve.Kind}" : analyticBounded ? "AnalyticClosedForm" : boundaryBounded ? "BezierBoundaryControlHull" : built.Pcurve.Kind.ToString(), surface.Kind.ToString())), liftResidual);
         }
+    }
+
+    /// <summary>What one edge may be off its surface: the source's declaration, or a small fraction of the edge itself.</summary>
+    private static double EdgeBudget(CurveGeometry curve, ParameterInterval interval, double declared)
+    {
+        var points = Enumerable.Range(0, 65).Select(i => EvaluateCurve(curve, interval.Start + (interval.End - interval.Start) * i / 64d)).ToArray();
+        var length = points.Zip(points.Skip(1), (a, b) => (b - a).Length).Sum();
+        return double.Max(declared, double.Min(TolerantGapCeilingMillimetres, TolerantGapEdgeFraction * length));
+    }
+
+    /// <summary>The largest sampled distance from the edge to its surface, or null where the surface offers no distance.</summary>
+    private static double? MeasuredGap(SurfaceGeometry surface, CurveGeometry curve, ParameterInterval interval)
+    {
+        var maximum = 0d;
+        SurfaceParameterPoint? seed = null;
+        for (var index = 0; index <= 256; index++)
+        {
+            var point = EvaluateCurve(curve, interval.Start + (interval.End - interval.Start) * index / 256d);
+            double distance;
+            if (surface.BSplineSurfaceWithKnots is { } spline)
+            {
+                var foot = ProjectSplinePoint(spline, point, seed, 0d);
+                (distance, seed) = (foot.Residual, foot.Uv);
+            }
+            else
+            {
+                distance = BrepExportPreflight.SurfaceDeviation(surface, point, out var supported);
+                if (!supported) return null;
+            }
+            if (!double.IsFinite(distance)) return null;
+            maximum = double.Max(maximum, distance);
+        }
+        return maximum;
     }
 
     /// <summary>

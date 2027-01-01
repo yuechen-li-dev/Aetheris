@@ -249,10 +249,28 @@ outer loops and all unrelated inner loops remain intact.
 `importTolerance` is a numeric import/trim qualification budget in mm, **not a
 manufacturing tolerance or a `tol` requirement**. It defaults to 0.001 mm. CTC-01's
 original polynomial intersection curves deviate about 0.0034 mm from their analytic
-supports and the file declares 0.01 mm source accuracy. The example explicitly
-admits that accuracy; strict 0.001 mm admission rejects. Source geometry is not
-fitted or moved to hide that discrepancy. Export carries declared distance
-accuracy rather than claiming native precision for retained imported geometry.
+supports and the file declares 0.01 mm source accuracy, which the example uses.
+Source geometry is not fitted or moved to hide that discrepancy. Export carries
+declared distance accuracy rather than claiming native precision for retained
+imported geometry.
+
+### Loose edges
+
+Supplier files often hold a few edges that lie further off their surfaces than
+the rest. Such an edge does not loosen the whole part, and it does not stop an edit:
+
+- **Each edge has its own gap.** An edge beyond the import tolerance is measured
+  against each of its two faces and kept at that gap. Every other edge is still
+  held to `importTolerance`.
+- **The limit.** The gap may be as large as the accuracy that the file declares, 0.01 mm, or
+  one percent of the edge's length up to 0.1 mm, whichever is largest. Edits never
+  admit more than 0.1 mm. Past that the edge stays unqualified and edits are refused.
+- **An edit cannot add one.** A source edge keeps its gap where its curve still
+  bounds the same surface, or where the two moved together. Every edge that the edit
+  makes new has to meet `importTolerance`.
+- **It is reported.** The import lists the edges that exceed the declared accuracy
+  (`tolerant-edges`). A file written from the part declares an accuracy no better
+  than its worst gap, because STEP states one accuracy for the whole shape.
 
 ## Imported annotations
 
@@ -615,7 +633,7 @@ run smoothly into them are added. Faces that are not listed stay.
 
 Hole edits and face moves run in source order. A hole added before a move uses its
 original entry plane. A hole added afterwards uses the new plane. After the move
-the whole solid is checked again: every trim within the import tolerance, no face
+the whole solid is checked again: every new trim within the import tolerance, no face
 through another, and a STEP file that reads back as a qualified solid.
 [Imported annotations](#imported-annotations) go with the faces.
 

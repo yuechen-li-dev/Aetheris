@@ -103,7 +103,8 @@ public static class Step242Exporter
         var preflight = options.BrepExportPreflightMode == BrepExportPreflightMode.Disabled
             ? null
             : BrepExportPreflight.Validate(body, options.ImportedBoundaryToleranceMillimetres ?? options.ImportedRecoveryToleranceMillimetres,
-                options.ImportedSourceVertexTolerancesMillimetres, options.AllowMeasuredSourceGaps);
+                // A revised body was admitted with the gaps its source already had, each on the edge it was measured on.
+                options.ImportedSourceVertexTolerancesMillimetres, options.AllowMeasuredSourceGaps || body.BoundaryEvidence is { IsRevision: true });
         if (preflight is { IsValid: false } && options.BrepExportPreflightMode == BrepExportPreflightMode.Enforce)
         {
             return KernelResult<string>.Failure(ToKernelDiagnostics(preflight, errorsAsWarnings: false));

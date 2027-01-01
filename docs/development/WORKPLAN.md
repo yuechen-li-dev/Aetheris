@@ -83,4 +83,6 @@ Agreed 2026-12-25.
   revisions in Helios. Report `reports/2027-01/supplier-step-gaps.md`. Open: AP242 surface texture entities, faster hidden lines.
 - [x] **20b. Move any planar face of an imported solid**, with constant topology, its rounds, and the source PMI through every edit.
   Report `reports/2027-01/imported-face-moves.md`.
+- [x] **20d. A tolerance per imported edge.** Every single-solid NIST part is editable at 0.01 mm. Report
+  `reports/2027-01/imported-edge-gaps.md`. Open: a gap at a vertex beyond the requested tolerance, multi-body files.
 - [ ] **20c. Moves that change topology**: a face that vanishes or appears, chamfers that follow their face, replace and rotate a face.

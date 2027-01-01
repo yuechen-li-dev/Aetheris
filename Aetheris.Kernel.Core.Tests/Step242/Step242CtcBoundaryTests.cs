@@ -20,17 +20,18 @@ public sealed class Step242CtcBoundaryTests
 
     [Theory]
     [Trait("Category", "SlowCorpus")]
-    [InlineData("04_asme1_ap242-e1", 6, .052, .050, 0, 17_519_780.190471098, 1_022_497.095912331, 1e-6)]
-    [InlineData("05_asme1_ap242-e1", 8, .022, .020, 4, 12_694_903.136909517, 861_242.3204615811, 4e-6)]
+    [InlineData("04_asme1_ap242-e1", .052, .050, 0, 17_519_780.190471098, 1_022_497.095912331, 1e-6)]
+    [InlineData("05_asme1_ap242-e1", .022, .020, 4, 12_694_903.136909517, 861_242.3204615811, 4e-6)]
     public void ScopedReferenceImportMeasuresTolerantEdgesAndRetainsRationalSurfaces(
-        string file, int defaultMissing, double tolerance, double expectedLift, int rationalCount,
+        string file, double tolerance, double expectedLift, int rationalCount,
         double volume, double area, double relative)
     {
         var path = $"testdata/step242/nist/CTC/nist_ctc_{file}.stp";
         var normal = Step242Corpus.Body(path);
-        Assert.Equal(defaultMissing, normal.Topology.Coedges.Count(c => !normal.Bindings.TryGetPcurveBinding(c.Id, out _)));
-        Assert.Contains(normal.PcurveRecoveryReport!.Diagnostics, d =>
-            d.Message.Contains("STEP face #", StringComparison.Ordinal) && d.Message.Contains("STEP edge #", StringComparison.Ordinal));
+        Assert.DoesNotContain(normal.Topology.Coedges, c => !normal.Bindings.TryGetPcurveBinding(c.Id, out _));
+        // The default import measures the same gaps and says so; it does not need a looser request to see them.
+        Assert.InRange(normal.PcurveRecoveryReport!.MaximumResidual, expectedLift, tolerance);
+        Assert.Contains(normal.ImportQualification!.Tolerances, t => t.Code == "tolerant-edges");
 
         using var preserve = Step242Importer.PreserveRationalSurfaces();
         var result = Step242Importer.ImportBody(Step242Corpus.Text(path),

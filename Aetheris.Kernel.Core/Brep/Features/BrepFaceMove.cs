@@ -295,11 +295,14 @@ public static partial class BrepThroughHoleRevision
                 if (!Motion.ContainsKey(b.FaceId)) Retrimmed.Add(b.FaceId);
                 var support = bindings.GetFaceBinding(b.FaceId).SurfaceGeometryId;
                 // Edge and face moved as one: the same trim in the face's own coordinates.
-                if (rigid.Contains(edge) && rails.GetValueOrDefault(edge) == By(b.FaceId)) { bindings.AddPcurveBinding(new(b.CoedgeId, b.FaceId, support, b.Pcurve, b.SameSense)); continue; }
+                if (rigid.Contains(edge) && rails.GetValueOrDefault(edge) == By(b.FaceId)) { bindings.AddPcurveBinding(new(b.CoedgeId, b.FaceId, support, b.Pcurve, b.SameSense, Qualification: b.Qualification)); continue; }
                 var e = bindings.GetEdgeBinding(edge);
-                var trim = BrepPcurveRecovery.TryBuildAtEdgeParameter(geometry.GetSurface(support), geometry.GetCurve(e.CurveGeometryId), e.TrimInterval!.Value, tolerance)
+                // A source edge that only got shorter or longer keeps the gap it was imported with.
+                var kept = support == b.SurfaceGeometryId && e.CurveGeometryId == body.Bindings.GetEdgeBinding(edge).CurveGeometryId ? b.Qualification : null;
+                var trim = BrepPcurveRecovery.TryBuildAtEdgeParameter(geometry.GetSurface(support), geometry.GetCurve(e.CurveGeometryId), e.TrimInterval!.Value,
+                        kept is null ? tolerance : double.Max(tolerance, BrepPcurveRecovery.MeasuredAllowance(b)))
                     ?? throw new ArgumentException($"The new boundary of {Name(b.FaceId)} cannot be proved to lie on it within {tolerance:G5} mm.");
-                bindings.AddPcurveBinding(new(b.CoedgeId, b.FaceId, support, SameTurn(after[b.FaceId].Surface, b.Pcurve, trim)));
+                bindings.AddPcurveBinding(new(b.CoedgeId, b.FaceId, support, SameTurn(after[b.FaceId].Surface, b.Pcurve, trim), Qualification: kept));
             }
             return new(body.Topology.Clone(), geometry, bindings, placed, body.ShellRepresentation);
         }

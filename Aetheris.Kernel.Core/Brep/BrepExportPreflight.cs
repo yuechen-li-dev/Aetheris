@@ -62,6 +62,12 @@ public static class BrepExportPreflight
     public static BrepExportPreflightResult Validate(BrepBody body, double? importedRecoveryToleranceMillimetres = null,
         IReadOnlyDictionary<VertexId, double>? importedSourceVertexTolerancesMillimetres = null,
         bool allowMeasuredSourceGaps = false)
+        => Validate(body, importedRecoveryToleranceMillimetres, importedSourceVertexTolerancesMillimetres, allowMeasuredSourceGaps, null);
+
+    /// <param name="admittedTrims">Trims a caller has already admitted at their own measured gap.</param>
+    internal static BrepExportPreflightResult Validate(BrepBody body, double? importedRecoveryToleranceMillimetres,
+        IReadOnlyDictionary<VertexId, double>? importedSourceVertexTolerancesMillimetres,
+        bool allowMeasuredSourceGaps, IReadOnlyDictionary<CoedgeId, double>? admittedTrims)
     {
         ArgumentNullException.ThrowIfNull(body);
         if (importedRecoveryToleranceMillimetres is double importedTolerance &&
@@ -121,11 +127,10 @@ public static class BrepExportPreflight
                     // A supplier's recovered trim can carry a measured allowance. Keep it local
                     // to this use of the edge. Opposite faces and endpoints have separate checks.
                     var allowed = geometricTolerance;
-                    if (allowMeasuredSourceGaps && body.Bindings.TryGetPcurveBinding(coedgeId, out var trim)
-                        && trim.FaceId == face.Id && trim.Qualification is { } q
-                        && q.RecoveryMethod.StartsWith(BrepPcurveRecovery.SourceTolerantMethod + ":", StringComparison.Ordinal)
-                        && double.IsFinite(q.QualificationToleranceMillimetres))
-                        allowed = double.Max(allowed, double.Min(q.QualificationToleranceMillimetres, BrepPcurveRecovery.TolerantGapFloorMillimetres));
+                    if (allowMeasuredSourceGaps && body.Bindings.TryGetPcurveBinding(coedgeId, out var trim) && trim.FaceId == face.Id)
+                        allowed = double.Max(allowed, BrepPcurveRecovery.MeasuredAllowance(trim));
+                    if (admittedTrims is not null && admittedTrims.TryGetValue(coedgeId, out var admitted))
+                        allowed = double.Max(allowed, admitted);
                     ValidateTrimOnSurface(face.Id, loop.Id, coedge.EdgeId, edge, surface, allowed);
                 }
             }

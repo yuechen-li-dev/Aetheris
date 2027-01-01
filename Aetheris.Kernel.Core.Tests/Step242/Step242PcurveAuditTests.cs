@@ -97,18 +97,19 @@ public sealed class Step242TolerantEdgeTests
 
     /// <summary>
     /// FTC-11 declares 5 µm. Three trims sit within it; two sit 5.2 and 8.3 µm off, within the 10 µm tolerant floor,
-    /// and are kept at their measured gaps; one sits 14 µm off, beyond both, and still fails.
+    /// and one sits 14 µm off, beyond both but small for its 2.9 mm edge. Each is kept at its own gap and disclosed.
     /// </summary>
     [Fact]
-    public void GapsBeyondTheTolerantBudget_StillFail()
+    public void GapsBeyondTheDeclaration_AreKeptPerEdge_AndDisclosed()
     {
         var body = Step242Corpus.Body("testdata/step242/nist/FTC/nist_ftc_11_asme1_ap242-e2.stp");
         var tolerant = Tolerant(body);
-        Assert.Equal(5, tolerant.Length);
-        Assert.All(tolerant, b => Assert.True(b.Qualification!.MaximumLiftDeviationMillimetres <= BrepPcurveRecovery.TolerantGapFloorMillimetres));
-        Assert.Equal(2, tolerant.Count(b => b.Qualification!.MaximumLiftDeviationMillimetres > 0.005));
-        Assert.False(body.PcurveRecoveryReport!.IsSuccess);
-        Assert.Equal(1, body.Topology.Coedges.Count(c => !body.Bindings.TryGetPcurveBinding(c.Id, out _)));
+        Assert.Equal(6, tolerant.Length);
+        Assert.InRange(Assert.Single(tolerant, b => b.Qualification!.MaximumLiftDeviationMillimetres > BrepPcurveRecovery.TolerantGapFloorMillimetres)
+            .Qualification!.QualificationToleranceMillimetres, .0140, .0145);
+        Assert.Equal(3, tolerant.Count(b => b.Qualification!.MaximumLiftDeviationMillimetres > 0.005));
+        Assert.True(body.PcurveRecoveryReport!.IsSuccess);
+        Assert.DoesNotContain(body.Topology.Coedges, c => !body.Bindings.TryGetPcurveBinding(c.Id, out _));
         Assert.Single(body.ImportQualification!.Tolerances);
     }
 

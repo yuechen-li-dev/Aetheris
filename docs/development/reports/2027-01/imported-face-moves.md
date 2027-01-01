@@ -64,4 +64,4 @@ qualifies at 0.02 mm, and five of the seven faces tried there move, with their d
 
 - A face that vanishes or appears, chamfers that follow their face by themselves, and replacing or rotating a face.
 - Trimming a turned section to a window that cuts it, and general surface pairs without a starting point.
-- Parts whose trims do not qualify at import.
+- Parts whose trims do not qualify at import. Closed since by [a tolerance per edge](imported-edge-gaps.md).

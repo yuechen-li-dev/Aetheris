@@ -73,8 +73,8 @@ public sealed class FirmamentImportedHoleRevisionTests
     {
         var text = File.ReadAllText(StepPath);
         var strict = FirmamentImportedFeatures.Inspect(text, .001).Value;
-        Assert.False(strict.Discovery.Qualified);
-        Assert.Contains(strict.Discovery.Diagnostics, d => d.Contains("coedge") && d.Contains("257 samples"));
+        // The source's own loose edges keep their measured gaps; they do not disqualify a strict import.
+        Assert.True(strict.Discovery.Qualified);
         var inspection = FirmamentImportedFeatures.Inspect(text, .02).Value;
         Assert.Equal(67, inspection.BoundaryEvidence!.UniformSamplesPerCoedge);
         Assert.NotNull(inspection.BoundaryEvidence.WorstLiftCoedge);
@@ -222,7 +222,7 @@ public sealed class FirmamentImportedHoleRevisionTests
         var source = change switch
         {
             "pin" => Source.Replace("341cea88", "041cea88"),
-            "tolerance" => Source.Replace("importTolerance: 0.01mm", "importTolerance: 0.001mm"),
+            "tolerance" => Source.Replace("importTolerance: 0.01mm", "importTolerance: 0.5mm"),
             "diameter" => Source.Replace("diameter: 25mm", "diameter: 30mm"),
             "partial" => Source.Replace("[\"#764\", \"#765\"]", "[\"#764\"]"),
             "outside" => Source.Replace("Point3(-130mm, 45mm, 0mm)", "Point3(200mm, 45mm, 0mm)"),

@@ -15,6 +15,7 @@ public sealed record BrepPcurveEvidence(
 {
     internal CoedgeId? WorstLiftCoedge { get; init; }
     internal int UniformSamplesPerCoedge { get; init; }
+    internal IReadOnlyDictionary<CoedgeId, double> LiftDeviations { get; init; } = new Dictionary<CoedgeId, double>();
     public bool LoopClosureValid { get; init; }
     public double MaximumUvLoopClosure { get; init; }
     public double RootMeanSquareReconstructionDeviation { get; init; }
@@ -33,11 +34,13 @@ public static class BrepPcurveValidator
         => ValidateCore(body, tolerance, requireEveryCoedge, samples, sourceTopology, qualifySource: false);
 
     // Import only. The caller discards failed uses before the body can escape.
-    internal static BrepPcurveEvidence QualifySource(BrepBody body, double tolerance, BrepPcurveTopologyEvidence? sourceTopology)
-        => ValidateCore(body, tolerance, false, 67, sourceTopology, qualifySource: true);
+    // A trim looser than the requested tolerance is kept at its own measured gap, as a rebuilt one is.
+    internal static BrepPcurveEvidence QualifySource(BrepBody body, double tolerance, BrepPcurveTopologyEvidence? sourceTopology,
+        double requestedTolerance)
+        => ValidateCore(body, tolerance, false, 67, sourceTopology, qualifySource: true, requestedTolerance);
 
     private static BrepPcurveEvidence ValidateCore(BrepBody body, double tolerance, bool requireEveryCoedge, int samples,
-        BrepPcurveTopologyEvidence? sourceTopology, bool qualifySource)
+        BrepPcurveTopologyEvidence? sourceTopology, bool qualifySource, double requestedTolerance = 0d)
     {
         ArgumentNullException.ThrowIfNull(body);
         if (!double.IsFinite(tolerance) || tolerance <= 0d) throw new ArgumentOutOfRangeException(nameof(tolerance));
@@ -51,6 +54,7 @@ public static class BrepPcurveValidator
         var maximumUvClosure = 0d;
         var squaredResidual = 0d;
         var residualSamples = 0;
+        var lifts = new Dictionary<CoedgeId, double>();
 
         foreach (var coedge in body.Topology.Coedges.OrderBy(item => item.Id.Value))
         {
@@ -104,6 +108,18 @@ public static class BrepPcurveValidator
                 }
             }
 
+            // A trim near or past the requested tolerance is measured closely: coarse samples read low, and the
+            // measured gap is its allowance from here on.
+            if (qualifySource && coedgeMaximum > requestedTolerance / 2 && residualSamples - startSamples >= samples)
+            {
+                const int dense = 1024;
+                for (var index = 0; index <= dense; index++)
+                {
+                    var parameter = index == dense ? interval.End : interval.Start + (interval.End - interval.Start) * index / dense;
+                    if (!Sample(parameter, binding.SameSense ? parameter : interval.End - (parameter - interval.Start))) break;
+                }
+            }
+
             bool Sample(double parameter, double uvParameter)
             {
                 var uv = binding.Pcurve.Evaluate(uvParameter);
@@ -126,10 +142,15 @@ public static class BrepPcurveValidator
                 return true;
             }
             if (qualifySource && binding.SourceStepPcurveEntityId is not null && coedgeMaximum <= bindingTolerance)
+            {
+                var loose = coedgeMaximum > requestedTolerance && coedgeMaximum > 1e-6d;
                 body.Bindings.SetPcurveQualification(coedge.Id, new(PcurveBindingOrigin.SourceValidated, coedgeMaximum,
-                    bindingTolerance, residualSamples - startSamples, "source-qualified", surface.Kind.ToString()));
+                    loose ? double.Min(bindingTolerance, coedgeMaximum * 1.01d) : bindingTolerance, residualSamples - startSamples,
+                    loose ? $"{BrepPcurveRecovery.SourceTolerantMethod}:source-qualified" : "source-qualified", surface.Kind.ToString()));
+            }
             if (coedgeMaximum > maximum) worstLift = coedge.Id;
             maximum = double.Max(maximum, coedgeMaximum);
+            lifts[coedge.Id] = coedgeMaximum;
             if (coedgeMaximum > bindingTolerance)
                 diagnostics.Add($"surf-pcurve-invalid:coedge={coedge.Id.Value}:face={face.Id.Value}:surface={surface.Kind}:curve={curve.Kind}:pcurve={binding.Pcurve.Kind}:deviation={coedgeMaximum:R}:tolerance={bindingTolerance:R}");
 
@@ -215,20 +236,27 @@ public static class BrepPcurveValidator
         {
             WorstLiftCoedge = worstLift,
             UniformSamplesPerCoedge = samples,
+            LiftDeviations = lifts,
             LoopClosureValid = loopClosureValid,
             MaximumUvLoopClosure = maximumUvClosure,
             RootMeanSquareReconstructionDeviation = residualSamples == 0 ? 0d : double.Sqrt(squaredResidual / residualSamples)
         };
     }
 
-    /// <summary>A sphere pole or cone apex is one model point for every U: two pcurves can meet there
-    /// with any U gap. Accept when both ends lift to the same point and U is degenerate at it.</summary>
+    /// <summary>A sphere pole, a cone apex or the collapsed side of a spline patch is one model point for a whole
+    /// run of parameters: two pcurves can meet there with any UV gap. Accept when the straight UV join between them
+    /// stays on that one point, so a real gap along the surface never passes.</summary>
     private static bool MeetAtSingularPoint(SurfaceGeometry surface, SurfaceParameterPoint a, SurfaceParameterPoint b, double tolerance)
     {
-        if (Evaluate(surface, a) is not { } pa || Evaluate(surface, b) is not { } pb || (pa - pb).Length > tolerance) return false;
-        bool Degenerate(SurfaceParameterPoint uv, Point3D p)
-            => Evaluate(surface, new SurfaceParameterPoint(uv.U + 1e-3, uv.V)) is { } q && (q - p).Length <= tolerance;
-        return Degenerate(a, pa) && Degenerate(b, pb);
+        if (Evaluate(surface, a) is not { } pa) return false;
+        var periodicity = SurfacePeriodicity.Of(surface);
+        var du = PeriodicDelta(b.U - a.U, periodicity.UPeriod);
+        var dv = PeriodicDelta(b.V - a.V, periodicity.VPeriod);
+        const int steps = 32;
+        for (var i = 1; i <= steps; i++)
+            if (Evaluate(surface, new SurfaceParameterPoint(a.U + du * i / steps, a.V + dv * i / steps)) is not { } p
+                || !((p - pa).Length <= tolerance)) return false;
+        return true;
     }
 
     private static bool WithinSurfaceDomain(SurfaceGeometry surface, SurfaceParameterPoint uv, double tolerance)

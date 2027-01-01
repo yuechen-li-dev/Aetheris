@@ -37,8 +37,11 @@ def mask(loops):
     return image
 
 
-def inspect(net,loops):
-    u,v=(np.arange(486)+.37)/486,(np.arange(243)+.61)/243
+def inspect(net,loops,*,holdout=False):
+    if holdout:
+        u,v=(np.arange(699)+.73)/699,(np.arange(372)+.27)/372
+    else:
+        u,v=(np.arange(486)+.37)/486,(np.arange(243)+.61)/243
     p,n=evaluate(net,u,v)
     # Use the wire coordinates for measurement. The texture is only for
     # presentation. Include the midspan of every trim in the error survey.
@@ -200,7 +203,7 @@ def render(data,regions,dest):
 if __name__=="__main__":
     path=Path(sys.argv[1])
     data=json.loads(path.read_text())
-    regions=mask(data["loops"])
     if "--render-only" not in sys.argv:
-        inspect(data["nets"][0],data["loops"])
-    render(data,regions,path.parent)
+        inspect(data["nets"][0],data["loops"],holdout="--holdout" in sys.argv)
+    if "--measure-only" not in sys.argv:
+        render(data,mask(data["loops"]),path.parent)

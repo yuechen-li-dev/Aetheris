@@ -131,12 +131,16 @@ internal static partial class ConceptPointAuthoring
                     int n=rows.Length,m=n==0 ? 0 : rows[0].Count;
                     if(n is <3 or >512 || m is <3 or >512 || rows.Any(r=>r.Count!=m))
                         throw new FormatException("Use 3 to 512 stations on each axis with equal row lengths.");
+                    double[] Stations(string key,int count)=>StationSurface.Parameters(count,
+                        Take(key) is { } samples ? Items(samples).Items.Select(t=>Scalar(t.Value,"")).ToArray() : null);
+                    var ku=Stations("stationsU",n);
+                    var kv=Stations("stationsV",m);
                     var lift=Take("lift") is { } liftLaw
                         ? FirmamentPanelCompiler.Expression(math.BindLaw(liftLaw,"u","v")) : null;
                     if(lift!=null && lift.Unit!=UnitDimension.Length)
                         throw new FormatException("Use a length for the station lift over normalized u and v.");
                     Point3D[][] points;
-                    (double,double,double,double)? chart=null;
+                    (double X,double Y,double W,double H)? chart=null;
                     if(depths!=null)
                     {
                         if(Take("eye") is not { } e) throw new FormatException("Give the projection eye below the XY plane.");
@@ -148,13 +152,16 @@ internal static partial class ConceptPointAuthoring
                         if (!(eye.Z<0 && w>0 && h>0) || mirror is not ("None" or "MirrorV") || mirror=="MirrorV" && y!=0)
                             throw new FormatException("Use a negative eye Z, increasing eye-relative ranges and start V at zero for MirrorV.");
                         int mid=mirror=="MirrorV" ? m-1 : 0;
+                        if(mid>0)
+                            kv=StationSurface.Parameters(2*m-1,[..kv.Skip(1).Reverse().Select(t=>(1-t)/2),..kv.Select(t=>(1+t)/2)]);
                         chart=(x,mid==0 ? y : -h,w,mid==0 ? h : 2*h);
+                        var bounds=chart.Value;
                         points=rows.Select((row,i)=>Enumerable.Range(-mid,m+mid).Select(j=>
                         {
                             var z=Scalar(row[Math.Abs(j)].Value,"mm");
                             if(z<=eye.Z) throw new FormatException("Every station must be above the eye.");
                             double f=1-z/eye.Z;
-                            return Place(new(eye.X+(x+w*i/(n-1))*f,eye.Y+(y+h*j/(m-1))*f,z));
+                            return Place(new(eye.X+(x+w*ku[i])*f,eye.Y+(bounds.Y+bounds.H*kv[j+mid])*f,z));
                         }).ToArray()).ToArray();
                     }
                     else points=rows.Select(r=>r.Select(a=>Place(Triple(a.Value,"mm"))).ToArray()).ToArray();
@@ -164,10 +171,10 @@ internal static partial class ConceptPointAuthoring
                         for(int j=0;j<points[i].Length;j++)
                         {
                             var p=points[i][j];
-                            var dz=lift.Evaluate(i/(n-1d),j/(points[i].Length-1d)).Value;
+                            var dz=lift.Evaluate(ku[i],kv[j]).Value;
                             points[i][j]=new(p.X,p.Y,p.Z+dz);
                         }
-                    var grid=StationSurface.Create("concept-surface:"+id,points) with { StationChart=chart };
+                    var grid=StationSurface.Create("concept-surface:"+id,points,ku,kv) with { StationChart=chart };
                     math.Surfaces.Add(id,new(id,"u","v",depths==null ? "stationRows" : "depthRows","StationGrid",null,
                         scalars?.OriginalPointSpan(d.Span,source) ?? d.Span,grid));
                     changes.Add((d.Span,Blank(source.Substring(d.Span.Start,d.Span.Length))));

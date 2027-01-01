@@ -607,7 +607,7 @@ fixed. Front and rear tracks are independent. Check wheel clearance and
 trim fit again after changing proportions. The sheet compiler does not
 solve assembly contacts.
 
-The inputs to a station surface are uniformly indexed **samples**.
+The inputs to a station surface are **samples** at the intersections of a rectangular grid.
 A natural cubic interpolates them in both directions. There are two
 ways to specify the stations.
 
@@ -620,6 +620,25 @@ ways to specify the stations.
   have negative Z and all stations must be above it. `symmetry: MirrorV`
   reflects the survey about the eye's XZ plane. Start V at zero and
   supply the central station only once.
+
+### Station spacing
+
+By default the rows and columns are evenly spaced. Set `stationsU`
+and `stationsV` independently to concentrate samples near a tight turn.
+Each list contains dimensionless parameters, one per input row for U
+or one per input column for V. Start at 0, end at 1 and increase by
+at least 0.00000001 at each step. With `MirrorV`, `stationsV` specifies
+the supplied half. For example `[0,0.4,1]` becomes `[0,0.3,0.5,0.7,1]`
+on the full surface. The centre remains at 0.5. `lift` uses the resulting
+full-surface parameters. Nonuniform intervals change where the samples
+are, so resample the design when you change them.
+
+The coupe uses shorter spans near the wheel arches and light bar.
+Its patch edges share control points in one cubic surface with two
+continuous derivatives across simple interior knots. The inlay outlines
+are independent of this grid. The example's survey script chooses the
+spacing before writing the model. Firmament keeps that layout fixed
+when you edit the design.
 
 Use 3–512 stations on each axis, up to 131072 points after reflection.
 Optional `scale` and `offset` act componentwise in that order. Optional

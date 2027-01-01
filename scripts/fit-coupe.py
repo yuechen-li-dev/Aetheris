@@ -145,7 +145,29 @@ def rows(a):
     return ",\n".join("                "+vector(p) for p in a)
 
 
-def model(z, paths, extras=()):
+def compact(z, boundary, tolerance_mm):
+    from adaptive_stations import stations
+    from scipy.ndimage import binary_dilation
+    n,m=z.shape
+    full=np.c_[z[:,:0:-1],z]
+    u=np.linspace(-2.05,2.05,n)[:,None]
+    v=np.linspace(-.85,.85,2*m-1)
+    points=np.stack([eye[0]+u*(1+full),v*(1+full),full],-1)*1000
+    # Three extra samples around the trim keep the interpolation stencil
+    # inside the fitted region. Ignore remote parts of the discarded skirt.
+    active=np.zeros_like(full,dtype=bool)
+    for (a,b),(c,d) in zip(boundary,np.roll(boundary,-1,axis=0)):
+        if b!=d:
+            active ^= ((v>b)!=(v>d)) & (u<a+(v-b)*(c-a)/(d-b))
+    active=binary_dilation(active,iterations=3)
+    i=stations(points,active,tolerance_mm)
+    j=stations(points.transpose(1,0,2),active.T,tolerance_mm,mirror=True)
+    j=j[j>=m-1]-(m-1)
+    print(f"Body: {len(i)+2} x {2*len(j)+1} poles")
+    return z[i][:,j],(i/(n-1),j/(m-1))
+
+
+def model(z, paths, extras=(), parameters=None):
     yield """// Claude mobile. Edit the station scale, outline coordinates and component locations here.
 // Survey provenance and repeatable regeneration in scripts/fit-coupe.py.
 Record Stance { wheelbase: Length; frontTrack: Length; rearTrack: Length; widthScale: Float; heightScale: Float; roofLift: Length }
@@ -166,7 +188,11 @@ Model ClaudeMobile {
             rangeV: [0mm,850mm]
             symmetry: MirrorV
             scale: [Design.wheelbase / 2440mm,Design.widthScale,Design.heightScale]
-            lift: Design.roofLift * CrownWeight(u)^14 * CrownWeight(v)^18\n            depthRows: ["""
+            lift: Design.roofLift * CrownWeight(u)^14 * CrownWeight(v)^18"""
+    if parameters is not None:
+        for key,knots in zip(("stationsU","stationsV"),parameters):
+            yield "            "+key+": ["+",".join(f"{k:.12g}" for k in knots)+"]"
+    yield "            depthRows: ["
     yield rows(z)
     yield "            ]\n        }"
     for name, a in paths:
@@ -278,5 +304,17 @@ def accessories():
 
 
 if __name__ == "__main__":
-    target = Path(sys.argv[1])
-    target.write_text("\n".join(model(survey(),list(outlines()),accessories()))+"\n",encoding="utf8",newline="\n")
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("target",type=Path)
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument("--uniform",type=int,nargs=2,metavar=("U_SPANS","V_HALF_SPANS"))
+    mode.add_argument("--axis-mm",type=float,default=.07)
+    args=parser.parse_args()
+    paths=list(outlines())
+    if args.uniform:
+        z,parameters=survey(*args.uniform),None
+    else:
+        z,parameters=compact(survey(),paths[0][1],args.axis_mm)
+    text="\n".join(model(z,paths,accessories(),parameters))+"\n"
+    args.target.write_text(text,encoding="utf8",newline="\n")

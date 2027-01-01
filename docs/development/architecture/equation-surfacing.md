@@ -26,6 +26,7 @@ contract before transfer to engineering geometry.
 | S6b | Multi-support junctions, patch layout and fairness | Nose meets shoulder. Qualify trims, shared edges, reflection quality and patch complexity |
 | S6c | Polygonal openings on a shared skin | Recover a missing interior, choose a quad layout and measure extraordinary vertices through AP242 |
 | S7 | Complete editable body and downstream checks | Rebuild the car, inspect highlights, reimport STEP, attempt offsets and flanges |
+| S8 | Adaptive subdivision of the survey into cubic spans | Compare with a dense body and an equal-budget uniform body after independent STEP exchange |
 | S8 | Analysis and manufacturing consumers | Compare sampled equation, engineering support, finishing paths and analysis boundary |
 
 ## Two benchmarks
@@ -868,7 +869,7 @@ hubs, split spokes, calipers and liners are explicit too. Mirror shells,
 handles, exhausts, louvers and simplified cabin furniture use the same
 spatial station interpolator.
 
-The body interpolates 481 × 269 samples after reflection, with a 483 × 271
+The original dense body interpolates 481 × 269 samples after reflection, with a 483 × 271
 cubic control net. This is a dense design reference. It would be tedious
 to hand-fair the poles. A natural end condition on each row and column
 makes the joins across internal, simple knots C2. Each of the sixteen
@@ -892,8 +893,8 @@ demo modules. The independent checker uses FreeCAD Python with Part.
 Review also needs Pillow, ModernGL and a desktop OpenGL 3.3 context.
 
 ```text
-python scripts/fit-coupe.py artifacts/local/s07/rebuilt.firmament
-aetheris build fixtures/Canonical/EquationSurfaces/claude-mobile.firmament --output artifacts/local/s07/car.step
+python scripts/fit-coupe.py artifacts/local/s07/rebuilt.firmament --uniform 480 134
+aetheris build artifacts/local/s07/rebuilt.firmament --output artifacts/local/s07/car.step
 <FreeCAD Python> scripts/check-coupe.py artifacts/local/s07/car.step
 python scripts/review-coupe.py artifacts/local/s07/car.occt.json
 ```
@@ -950,3 +951,105 @@ arches and at the base of the windscreen. The largest sampled reflection
 difference was at (3796, 953, 426) mm on the rear flare.
 Improving that area calls for local fairing against the original design
 and a smaller support layout before any claim of Class A quality.
+
+## S8 · Adaptive patch layout and stopping point
+
+The nominal coupe now fits 178 × 157 stations on a single C2 cubic
+tensor surface. The resulting 177 × 156 polynomial spans share a
+180 × 159 control net. Adding individual STEP faces for those spans
+would introduce artificial seams, change the body topology and make
+the 16 flush regions harder to edit. The existing panel boundaries
+remain independent. This layout uses entire knot lines in both
+directions. It cannot refine a small island without also subdividing
+other spans in the same row or column.
+
+### How the layout is selected
+
+`scripts/adaptive_stations.py` starts from the survey ends and centre.
+It refits natural cubic sections and splits each failing span at its
+worst original station, taking the maximum spatial residual across
+the perpendicular sections. The trial mask includes the material
+inside the sill plus three extra samples along the trim. The V axis
+reflects every split. A second pass tries removing interior knots,
+small third-derivative jumps first, and rechecks each proposed deletion
+against all the same stations. The centre stays fixed for editing.
+This step runs during survey generation. The compact model embeds the
+result, needs no Python at build time and never silently changes its
+layout in response to a parameter edit.
+
+The 0.07 mm threshold controls each axis trial. It is neither a global
+surface error bound nor a reflection guarantee. The kernel solves the
+nonuniform natural cubic interpolation equations once per axis and
+applies those factors to each row or column. The resulting interpolant
+is exact for the authored compact sample set. The comparison below
+checks it against the original field independently.
+
+### Geometry after FreeCAD exchange
+
+All five layouts have 125 shells, 141 faces, 2400 edges, 1248 shared
+edges and 3648 pcurves. The comparisons use the same fixed viewing
+direction and the same 78975 samples including all trim midpoints.
+Distances are first-order normal estimates in mm. Angles measure the
+change in reflected direction relative to the original field.
+
+| Layout | Body poles | STEP MB | Peak distance | p99 angle | Peak angle |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Dense | 130893 | 20.01 | 0.0614 | 0.219° | 1.512° |
+| Uniform | 28620 | 8.93 | 0.8559 | 1.329° | 6.264° |
+| Adaptive, 0.070 mm | 28620 | 9.13 | 0.0643 | 0.282° | 1.506° |
+| Adaptive, 0.075 mm | 27280 | 8.97 | 0.0782 | 0.288° | 1.506° |
+| Adaptive, 0.080 mm | 26163 | 8.84 | 0.0781 | 0.315° | 1.533° |
+
+On a separate grid with different offsets and 171596 samples including
+the same trim midpoints, the adaptive peaks were 0.0745 mm and 1.717°,
+with a p99 angle of 0.263°. Uniform spacing reached 0.884 mm and
+7.346°. It loses the rear light bar's tight turn even though the
+result is valid STEP. All five layouts went through FreeCAD exchange and both grids.
+The 27280-pole version passed both. The 26163-pole one passed the
+second grid (p99 angle 0.294°) and missed the original 0.3° limit.
+The chosen layout saves less space but its p99 distance estimate was
+0.0278 mm against 0.0485 mm on the smallest passing model. This
+sweep establishes no global minimum. Require both grids, with peak
+distance below 0.1 mm and peak angle below 2° in addition to p99.
+
+The adaptive model reduces body pole count by 78.1% and whole-car
+pole count from 148057 to 45784 including the unchanged accessories.
+The FreeCAD rewrite shrank from 230.40 to 56.72 MB. Its maximum pole
+movement was 7.03e-10 mm. The adaptive body differs in area from the
+dense one by about 67 mm² over 13.22 m². After changing wheelbase to
+2500 mm and lift to 25 mm, both measurements survived exchange and
+the recovered chart vertices stayed fixed. Both adaptive jobs passed
+the offset and local sill tests.
+
+### Replay the comparison
+
+From the repository root, create `artifacts/local/s08`. Generate the
+uniform control and dense reference with the same accessories, eye and
+trim. Build each source to a STEP of the same stem and run
+`scripts/check-coupe.py` with FreeCAD Python on each, as shown for the
+checked-in coupe. Run both reviews per output. The comparison plot also
+uses Matplotlib.
+
+```text
+python scripts/fit-coupe.py artifacts/local/s08/dense.firmament --uniform 480 134
+python scripts/fit-coupe.py artifacts/local/s08/uniform.firmament --uniform 177 78
+python scripts/fit-coupe.py artifacts/local/s08/car.firmament
+python scripts/fit-coupe.py artifacts/local/s08/limit.firmament --axis-mm 0.075
+python scripts/fit-coupe.py artifacts/local/s08/coarser.firmament --axis-mm 0.080
+aetheris build fixtures/Canonical/EquationSurfaces/claude-mobile.firmament --output artifacts/local/s08/car.step
+<FreeCAD Python> scripts/check-coupe.py artifacts/local/s08/car.step
+python scripts/review-coupe.py artifacts/local/s08/car.occt.json
+python scripts/review-coupe.py artifacts/local/s08/car.occt.json --holdout --measure-only
+python scripts/compare-coupe.py artifacts/local/s08/dense.occt.json artifacts/local/s08/uniform.occt.json artifacts/local/s08/car.occt.json artifacts/local/s08/compare.png
+```
+
+The uniform control and coarsest adaptive model should fail the original reflection review. To test a
+different spacing budget, regenerate with `--axis-mm` and redo both
+checks. A spacing change is an approximation decision.
+
+**Stop here for concept surfacing.** The existing highlights and
+downstream tests hold up at a fraction of the cost in geometry.
+Reopen this work when a real downstream job needs individually
+editable low-pole patches, continuous flanges or physical panel gaps
+around the full vehicle. No Class A qualification follows from
+sampled fidelity to this particular design.

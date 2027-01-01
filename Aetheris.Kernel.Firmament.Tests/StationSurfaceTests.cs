@@ -51,6 +51,10 @@ public sealed class StationSurfaceTests
     [InlineData("[8mm,1mm]","[19mm,1mm]")]
     [InlineData("[8mm,1mm]","[4mm,1mm]")]
     [InlineData("Body.Glass,Body.Vent","Body.Glass,Body.Glass")]
+    [InlineData("symmetry: MirrorV","symmetry: MirrorV; stationsU: [0,0,1]")]
+    [InlineData("symmetry: MirrorV","symmetry: MirrorV; stationsV: [0,0.5,0.9]")]
+    [InlineData("symmetry: MirrorV","symmetry: MirrorV; stationsV: [0,0.5mm,1]")]
+    [InlineData("symmetry: MirrorV","symmetry: MirrorV; stationsU: [0,0.1,0.6,1]")]
     [InlineData("10mm,6mm","10mm")]
     [InlineData("10mm,6mm","10mm,-110mm")]
     [InlineData("10mm,6mm","10mm,6")]
@@ -59,6 +63,28 @@ public sealed class StationSurfaceTests
     public void RefuseOverlapsAndBadSurveys(string from,string to)
     {
         Assert.False(FirmamentBuildAndExport.CompileSource(Source.Replace(from,to)).IsSuccess);
+    }
+
+    [Fact]
+    public void UnevenStationsPreserveMirrorAndEvaluateLiftInChartCoordinates()
+    {
+        var src=Source.Replace("symmetry: MirrorV",
+            "symmetry: MirrorV; stationsU: [0,0.2,1]; stationsV: [0,0.4,1]; lift: 10mm*u + 2mm*v");
+        var parsed=FirmamentV2Parser.Parse(src);
+        Assert.True(parsed.IsSuccess,string.Join("; ",parsed.Diagnostics));
+        var skin=Assert.Single(parsed.Document!.Panels!).SurfaceConstruction;
+        var p=skin.Evaluate(.2,.7);
+        Assert.Equal(10-12*1.06,p.X,8);
+        Assert.Equal(8*1.06,p.Y,8);
+        Assert.Equal(6+2+1.4,p.Z,8);
+        Assert.Equal(6+2+.6,skin.Evaluate(.2,.3).Z,8);
+        var jet=new CubicSurfaceJets(skin.Support.BSplineSurfaceWithKnots!);
+        var a=jet.Evaluate(0,2,.2,.7);
+        var b=jet.Evaluate(1,3,.2,.7);
+        Assert.InRange((a.Du-b.Du).Length+(a.Dv-b.Dv).Length,0,1e-9);
+        Assert.InRange((a.Duu-b.Duu).Length+(a.Duv-b.Duv).Length+(a.Dvv-b.Dvv).Length,0,1e-8);
+        Assert.InRange(jet.Evaluate(1,.5).Duu.Length,0,1e-9);
+        Assert.InRange(jet.Evaluate(.2,0).Dvv.Length,0,1e-9);
     }
 
     [Fact]
@@ -82,6 +108,8 @@ public sealed class StationSurfaceTests
         double Hub(string axle)=>surfaces.Single(s=>s.Name=="Body."+axle+"LeftTyre0").Construction.Evaluate(.5,.5).X;
         Assert.Equal(2500,Hub("Rear")-Hub("Front"),6);
         var roof=surfaces.Single(s=>s.Name=="Body.Skin").Construction;
+        var net=roof.Support.BSplineSurfaceWithKnots!;
+        Assert.InRange(net.ControlPoints.Count*net.ControlPoints[0].Count,1,30000);
         Assert.InRange(roof.Evaluate(.5,.5).Z,1299.096,1299.097);
         var build=FirmamentBuildAndExport.CompileSource(source);
         Assert.True(build.IsSuccess,string.Join("; ",build.Diagnostics));

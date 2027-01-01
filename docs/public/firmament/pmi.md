@@ -559,9 +559,8 @@ Graphical-only annotations reject default passthrough. Missing dependencies,
 unresolved units, unsupported compound measures, unmapped body topology and changed bodies reject. Derived
 units retain their dimensional exponents while their length components and values normalize to mm. Non-metric
 auxiliary PMI pcurves also reject when their parameter domains cannot be proved
-safe to normalize. Moving or removing
-an imported hole [keeps source PMI](imported-feature-recognition.md#imported-annotations).
-Imported edge finishes still require `geometryOnly: true` on an annotated file.
+safe to normalize. Edits of an imported part
+[keep source PMI](imported-feature-recognition.md#imported-annotations) and refuse a change that contradicts it.
 Unchanged annotation/re-export uses strict output admission: valid topology and
 bindings, closed imported shells, canonical geometry and 3D boundary consistency.
 A source hash proves identity; it does not require complete UV reconstruction.

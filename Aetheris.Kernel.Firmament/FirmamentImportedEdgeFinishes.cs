@@ -21,12 +21,11 @@ public static partial class FirmamentBuildAndExport
             return Fail("combination", "Use imported edge finishes on one STEP solid in a separate revision from other material operations.");
         if (imported.SourceHashPin is null)
             return Fail("source-pin", "Pin the STEP with firmament.lock.toml, sha256, or textSha256 before editing it.");
-        if (!imported.GeometryOnly)
-            return Fail("source-pmi", "Use geometryOnly: true to exclude source annotations before this topology edit.");
         if (imported.RuntimeBody is not { ImportQualification.GeometryStatus: ImportQualificationStatus.Qualified } body)
             return Fail("import-unqualified", "The imported solid must qualify at the requested importTolerance.");
 
         var solid = document.Solids[0];
+        var original = body;
         var tolerance = imported.ImportToleranceMillimetres ?? .001;
         var plans = new List<string>(finishes.Length);
         foreach (var finish in finishes)
@@ -56,6 +55,12 @@ public static partial class FirmamentBuildAndExport
             plans.Add(edit.Value.Strategy);
         }
 
+        // A finish trims the faces beside it and keeps their surfaces and identities. A face or edge that it consumed has no successor.
+        var faces = original.Topology.Faces.Select(f => f.Id).Where(id => body.Bindings.TryGetFaceBinding(id, out _)).ToDictionary(id => id, id => id);
+        var edited = original.Topology.Faces.Select(f => f.Id).Where(id => !faces.ContainsKey(id)).ToHashSet();
+        IncludeChangedFaces(original, body, faces, edited);
+        var carried = CarrySourcePmi(document, imported, original, body, faces, edited, solid.SourceSpan);
+        if (!carried.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(carried.Diagnostics);
         var admitted = document with { Solids = [solid with { Primitive = imported with { RuntimeBody = body } }] };
         var pmiAdmission = ValidateV2PmiExportSupport(admitted);
         if (!pmiAdmission.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(pmiAdmission.Diagnostics);
@@ -66,6 +71,7 @@ public static partial class FirmamentBuildAndExport
         {
             ProductName = document.ModelName,
             ApplicationName = "Aetheris.Firmament.ImportedEdgeFinish",
+            ImportedPmi = carried.Value.Transfer,
             BrepExportPreflightMode = BrepExportPreflightMode.Enforce,
             ImportedRecoveryToleranceMillimetres = tolerance
         });
@@ -79,13 +85,15 @@ public static partial class FirmamentBuildAndExport
             InlineStepMigration: InlineStepMigrationReportBuilder.Build(admitted, solid, emissionStrategy: strategy, residualSurgery: true))
         {
             RuntimeStepPmi = pmi,
+            RetainedPmi = carried.Value.Items,
             RuntimeBody = body,
             RuntimeBodySourceName = solid.Name,
             RuntimeAdmissionDocument = admitted,
             DocumentName = document.ModelName,
             MaterializedFeatures = FirmamentFeatureAccounting.Receipts(solid.Name, "EdgeFinish", finishes.Select(finish => finish.Name).ToArray())
-        }, [new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Warning,
-            "firmament-inline-step-source-semantics-excluded: geometryOnly explicitly excludes source annotations.", "FirmamentV2.InlineStep")]);
+        }, imported.GeometryOnly ? [new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Warning,
+            "firmament-inline-step-source-semantics-excluded: geometryOnly explicitly excludes source annotations.", "FirmamentV2.InlineStep")]
+            : [.. step.Diagnostics, .. SourcePmiWarnings(carried.Value, solid.Name, solid.SourceSpan)]);
 
         KernelResult<FirmamentStepExportResult> Fail(string code, string message, FirmamentV2EdgeFinishDecl? finish = null) =>
             KernelResult<FirmamentStepExportResult>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,

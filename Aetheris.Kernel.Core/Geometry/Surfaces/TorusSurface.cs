@@ -30,6 +30,8 @@ public readonly record struct TorusSurface
             throw new ArgumentException("Reference axis must be non-degenerate.", nameof(referenceAxis));
         }
         var z = axis.ToVector();
+        // A reference direction only has to avoid the axis. Left as given when it is already square to it.
+        if (double.Abs(u.Dot(z)) > 1e-12 && (u - z * u.Dot(z)).TryNormalize(out var square)) u = square;
         var v = z.Cross(u);
         if (v.LengthSquared <= 1e-24d)
         {

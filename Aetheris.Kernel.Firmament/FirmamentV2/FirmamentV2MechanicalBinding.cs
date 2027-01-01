@@ -281,6 +281,9 @@ public static partial class FirmamentV2Parser
                     case "OffsetFace" when solid.InlineStep is not null:
                         if (BindImportedOffset(fields, diagnostics, solid) is { } offset) offsets.Add(offset);
                         break;
+                    case "MoveFaces" when solid.InlineStep is not null:
+                        if (BindImportedMove(fields, diagnostics, solid) is { } move) offsets.Add(move);
+                        break;
                     case "Hole" when solid.InlineStep is not null:
                         if (BindImportedDrill(fields, diagnostics, solid) is { } drill) drills.Add(drill);
                         break;

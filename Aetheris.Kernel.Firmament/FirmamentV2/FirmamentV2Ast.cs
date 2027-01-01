@@ -115,6 +115,8 @@ public sealed record FirmamentV2InlineStepRecord(string SourcePath, string Norma
     public string? SourceByteHash { get; init; }
     public double? ImportToleranceMillimetres { get; init; }
     public bool GeometryOnly { get; init; }
+    /// <summary>Source requirements, by STEP entity, that this document drops while it keeps the rest.</summary>
+    public IReadOnlyList<int> ReleasePmi { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore]
     public Aetheris.Kernel.Core.Brep.BrepBody? RuntimeBody { get; init; }
 }
@@ -259,7 +261,12 @@ internal sealed record ImportedPrismEdit(string Name, string Entry, bool Boss, d
     internal double? PitchY { get; init; }
     internal string Operation => (Remove ? "Remove" : "Resize") + (Boss ? "Boss" : "Pocket");
 }
-internal sealed record ImportedFaceOffset(string Name, string Entry, double Value, bool FinalSize, double Clearance, FirmamentV2SourceSpan Span);
+internal sealed record ImportedFaceOffset(string Name, string Entry, double Value, bool FinalSize, double Clearance, FirmamentV2SourceSpan Span)
+{
+    /// <summary>For MoveFaces: every face to move, and the vector they move by.</summary>
+    internal IReadOnlyList<string> Faces { get; init; } = [];
+    internal Vector3D By { get; init; }
+}
 internal sealed record ImportedDrill(string Name, string Entry, Point3D Center, double Diameter, double Clearance, FirmamentV2SourceSpan Span, Aetheris.Kernel.Core.Brep.Features.BoreProfile Profile);
 public sealed record FirmamentV2EdgeFinishDecl(
     string Name,

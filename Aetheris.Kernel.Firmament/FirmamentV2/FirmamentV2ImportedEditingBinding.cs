@@ -13,6 +13,16 @@ public static partial class FirmamentV2Parser
         var geometryValue = fields.Take("GeometryOnly");
         var geometryOnly = false;
         if (geometryValue is not null && !bool.TryParse(FirmamentSyntaxWriter.Expression(geometryValue), out geometryOnly)) fields.Invalid("GeometryOnly");
+        var release = new List<int>();
+        if (fields.Take("ReleasePmi") is { } releaseValue)
+        {
+            if (releaseValue is SequenceSyntax { Kind: SequenceKind.List } list)
+                foreach (var item in list.Items)
+                    if (item.Name is null && StringValue(item.Value) is ['#', .. var digits] && int.TryParse(digits, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var id) && !release.Contains(id)) release.Add(id);
+                    else { fields.Invalid("ReleasePmi"); break; }
+            else fields.Invalid("ReleasePmi");
+            if (geometryOnly) diagnostics.Add("firmament-source-pmi-release: geometryOnly already drops every source annotation. Remove releasePmi.");
+        }
         var path = StringValue(fields.Take("Path"));
         var bytePinExpression = fields.Take("Sha256");
         var textPinExpression = fields.Take("TextSha256");
@@ -38,6 +48,7 @@ public static partial class FirmamentV2Parser
             if (pin is null) diagnostics.Add("firmament-inline-step-source-pin-required: Explicit import tolerance requires a pinned source.");
         }
         if (geometryOnly && pin is null) diagnostics.Add("firmament-inline-step-source-pin-required: geometryOnly requires a pinned source.");
+        if (release.Count > 0 && pin is null) diagnostics.Add("firmament-inline-step-source-pin-required: releasePmi names entities of one exact file and requires a pinned source.");
         fields.Complete();
         if (path is null || declaration.Name is null) { diagnostics.Add(InlineStepPathMissing); return null; }
         var binding = LoadInlineStep(declaration.Name.Text, path, diagnostics, directory, resources, pin, tolerance, textPin);
@@ -45,7 +56,7 @@ public static partial class FirmamentV2Parser
         var imported = (FirmamentV2InlineStepRecord)binding.Primitive;
         if (locked is not null && !locked.Sha256.Equals(imported.SourceByteHash, StringComparison.OrdinalIgnoreCase))
         { diagnostics.Add("firmament-lock-dependency-mismatch: The STEP differs from its lock entry; reinspect before updating it."); return null; }
-        return binding with { Primitive = imported with { GeometryOnly = geometryOnly }, SourceSpan = declaration.Span, AuthoredFields = fields.AuthoredFields };
+        return binding with { Primitive = imported with { GeometryOnly = geometryOnly, ReleasePmi = release }, SourceSpan = declaration.Span, AuthoredFields = fields.AuthoredFields };
     }
 
     private static IReadOnlyList<FirmamentV2RecognizedRegion> BindImportedRegions(IEnumerable<DeclarationSyntax> declarations,
@@ -416,10 +427,28 @@ public static partial class FirmamentV2Parser
             solid.InlineStep.SourceHashPin is null || (size is null) == (offset is null) ||
             !FirmamentSyntaxValues.TryMeasure(size ?? offset!, "mm", out var value) || !double.IsFinite(value))
         {
-            diagnostics.Add("firmament-imported-offset: Pin the STEP, select its outside face and specify either size (finished span) or offset (positive outward) in mm.");
+            diagnostics.Add("firmament-imported-offset: Pin the STEP, select a planar face and specify either size (finished span) or offset (positive outward) in mm.");
             return null;
         }
         return new(d.Name.Text, entity, value, size is not null, clearance, d.Span);
+    }
+
+    private static ImportedFaceOffset? BindImportedMove(FirmamentSyntaxFields fields, List<string> diagnostics, FirmamentV2SolidBinding solid)
+    {
+        var d = fields.Declaration;
+        var clearance = fields.Number("Clearance", "mm", .1);
+        if (!double.IsFinite(clearance) || clearance <= 0) diagnostics.Add("firmament-imported-offset: Specify a positive clearance in mm.");
+        string? Face(ArgumentSyntax item) => item is { Name: null, Default: null, Value: CallSyntax { Target: MemberSyntax { Target: ReferenceSyntax owner, Member.Text: "Face" or "face" },
+            Arguments: [{ Name: null, Default: null } selector] } } && owner.Name.Text == solid.Name && StringValue(selector.Value) is { } entity
+            && solid.InlineStep!.TopologyMap.TryResolveFaceEntity(entity, out _) ? entity : null;
+        var faces = fields.Take("Faces") is SequenceSyntax { Kind: SequenceKind.List } list ? list.Items.Select(Face).ToArray() : [];
+        if (d.Modifiers.Count != 0 || d.Name is null || d.Type.Arguments.Count != 0 || faces.Length == 0 || faces.Contains(null) || faces.Distinct().Count() != faces.Length
+            || !FirmamentSyntaxValues.Vector(fields.Take("By"), "mm", out var by) || by.Length != 3 || solid.InlineStep!.SourceHashPin is null)
+        {
+            diagnostics.Add("firmament-imported-offset: Pin the STEP, list distinct faces as faces: [Body.Face(\"#12\"), ...] and give by: [x, y, z] in mm.");
+            return null;
+        }
+        return new(d.Name.Text, faces[0]!, 0, false, clearance, d.Span) { Faces = faces.OfType<string>().ToArray(), By = new(by[0], by[1], by[2]) };
     }
 
     private static ImportedDrill? BindImportedDrill(FirmamentSyntaxFields fields, List<string> diagnostics, FirmamentV2SolidBinding solid)

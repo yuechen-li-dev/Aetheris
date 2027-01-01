@@ -55,7 +55,12 @@ public static partial class BrepThroughHoleRevision
         try
         {
             RequireQualified(source, tolerance);
-            var slice = Slice(source, face, tolerance, null);
+            EndSlice slice;
+            try { slice = Slice(source, face, tolerance, null); }
+            catch (Exception e) when (!finalSize && Surface(source, face).Plane is not null && IsRecognitionFailure(e))
+            { return OffsetAnyPlane(source, face, value, tolerance, clearance); }
+            catch (ArgumentException e) when (finalSize && Surface(source, face).Plane is not null)
+            { throw new ArgumentException(e.Message + " A finished size needs an opposite face to measure from; state offset instead to move this face by a distance."); }
             var guide = slice.Guide;
             var offset = finalSize ? value - guide.Size : value;
             if (!double.IsFinite(offset) || double.Abs(offset) <= tolerance)
@@ -74,6 +79,25 @@ public static partial class BrepThroughHoleRevision
             return KernelResult<PlanarOffsetResult>.Failure([new(KernelDiagnosticCode.ValidationFailed,
                 KernelDiagnosticSeverity.Error, e.Message, "Brep.PlanarOffset")]);
         }
+    }
+
+    // Not an end of the part: a step, a pocket floor, a sloped wall, a face among rounds. Its neighbours follow one by one.
+    private static KernelResult<PlanarOffsetResult> OffsetAnyPlane(BrepBody source, FaceId face, double offset, double tolerance, double clearance)
+    {
+        var normal = Surface(source, face).Plane!.Value.Normal.ToVector() * (source.Bindings.GetFaceBinding(face).Orientation.IsAlignedWithSurface ? 1 : -1);
+        var carried = new HashSet<FaceId> { face };
+        foreach (var bore in DiscoverBores(source, tolerance).Where(b => b.Entry == face)) CarryRecess(source, bore, carried);
+        var moved = MoveFaces(source, carried, normal * offset, tolerance, clearance);
+        return moved.IsSuccess ? KernelResult<PlanarOffsetResult>.Success(new(moved.Value.Body, offset, moved.Value.Retrimmed)) : KernelResult<PlanarOffsetResult>.Failure(moved.Diagnostics);
+    }
+
+    // Carry the complete recess and any blind floor. Only a through
+    // shaft changes length, including when its exit is selected.
+    private static void CarryRecess(BrepBody body, ImportedBore bore, HashSet<FaceId> with)
+    {
+        foreach (var id in bore.Faces)
+            if (bore.Exit is null || Surface(body, id).Cylinder is not { } c || double.Abs(2 * c.Radius - bore.Diameter) > Tol)
+                with.Add(id);
     }
 
     // Certify a cut across the entire body. Every surface crossing it must
@@ -102,11 +126,7 @@ public static partial class BrepThroughHoleRevision
             else through++;
             if (bore.Entry != face) continue;
             if (bore.Profile.MouthDiameter.HasValue) recesses++;
-            // Carry the complete recess and any blind floor. Only a through
-            // shaft changes length, including when its exit is selected.
-            foreach (var id in bore.Faces)
-                if (bore.Exit is null || Surface(body, id).Cylinder is not { } c || double.Abs(2 * c.Radius - bore.Diameter) > Tol)
-                    caps.Add(id);
+            CarryRecess(body, bore, caps);
         }
         var incidence = Incidence(body);
         foreach (var loop in body.Topology.GetFace(face).LoopIds)

@@ -24,6 +24,13 @@ public static partial class FirmamentBuildAndExport
             return KernelResult<SourcePmi>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
                 "firmament-v2-pmi-source-name-conflict: Authored PMI names must be distinct from retained source annotation names.", "FirmamentV2.Pmi")]);
         var transfer = Step242PmiTransfer.Read(stepText, body);
+        if (transfer.IsSuccess && imported.ReleasePmi.Count > 0)
+        {
+            transfer = transfer.Value.Without(imported.ReleasePmi);
+            if (transfer.IsSuccess)
+                return KernelResult<SourcePmi>.Success(new(transfer.Value, original.Items.Where(i => !imported.ReleasePmi.Contains(i.EntityId)).ToArray()));
+            return KernelResult<SourcePmi>.Failure(transfer.Diagnostics.Select(d => d with { Message = "firmament-source-pmi-release: " + d.Message }).ToArray());
+        }
         return transfer.IsSuccess ? KernelResult<SourcePmi>.Success(new(transfer.Value, original.Items)) : KernelResult<SourcePmi>.Failure(transfer.Diagnostics);
     }
 
@@ -33,7 +40,7 @@ public static partial class FirmamentBuildAndExport
     {
         KernelResult<SourcePmi> Refuse(IReadOnlyList<KernelDiagnostic> diagnostics) => KernelResult<SourcePmi>.Failure(diagnostics.Select(d => d with
         {
-            Message = d.Message + " To drop every source annotation instead, import with geometryOnly: true and restate the requirements that still apply.",
+            Message = d.Message + " To drop one requirement and keep the rest, list it in releasePmi on the InlineStep, for example releasePmi: [\"#12\"]. To drop every source annotation, import with geometryOnly: true. Then restate the requirements that still apply.",
             SourceSpan = span is null ? null : new(span.Start, span.Length)
         }).ToArray());
         var read = ReadSourcePmi(document, imported, imported.SourceText ?? File.ReadAllText(imported.NormalizedPath, System.Text.Encoding.UTF8), source);
@@ -41,6 +48,13 @@ public static partial class FirmamentBuildAndExport
         if (read.Value.Transfer is not { } transfer) return read;
         var carried = transfer.Rebind(successor, faces, edited);
         return carried.IsSuccess ? KernelResult<SourcePmi>.Success(read.Value with { Transfer = carried.Value }) : Refuse(carried.Diagnostics);
+    }
+
+    // Every face an edit changed, whichever edit it was: the surface is what the requirements govern.
+    private static void IncludeChangedFaces(BrepBody source, BrepBody successor, IReadOnlyDictionary<FaceId, FaceId> faces, ISet<FaceId> edited)
+    {
+        foreach (var (before, after) in faces)
+            if (source.GetFaceSurface(before) != successor.GetFaceSurface(after)) edited.Add(before);
     }
 
     private static FirmamentSourcePmiReport? SourcePmiReport(SourcePmi source) =>

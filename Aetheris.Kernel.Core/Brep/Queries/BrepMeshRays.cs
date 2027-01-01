@@ -73,6 +73,29 @@ public sealed class BrepMeshRays
         return best;
     }
 
+    /// <summary>The faces whose mesh the open segment passes through, except those skipped. Contact at a segment's very end does not count.</summary>
+    public IReadOnlySet<int> Pierced(Point3D from, Point3D to, Func<int, bool> skip)
+    {
+        var found = new HashSet<int>();
+        var direction = to - from;
+        var stack = new Stack<Node>(); stack.Push(root);
+        while (stack.TryPop(out var node))
+        {
+            if (!Slab(node, from, direction, 1)) continue;
+            if (node.Items is null) { stack.Push(node.Left!); stack.Push(node.Right!); continue; }
+            foreach (var i in node.Items)
+            {
+                var (a, b, c, face) = triangles[i];
+                if (found.Contains(face) || skip(face)) continue;
+                var (e1, e2) = (b - a, c - a); var h = direction.Cross(e2); var det = e1.Dot(h);
+                if (double.Abs(det) < 1e-12 * e1.Length * e2.Length * direction.Length) continue;
+                var s = from - a; var u = s.Dot(h) / det; var q = s.Cross(e1); var v = direction.Dot(q) / det; var t = e2.Dot(q) / det;
+                if (u > 1e-9 && v > 1e-9 && u + v < 1 - 1e-9 && t is > 1e-6 and < 1 - 1e-6) found.Add(face);
+            }
+        }
+        return found;
+    }
+
     /// <summary>The nearest point of the mesh to <paramref name="point"/>, skipping some faces: its distance and face.</summary>
     public (double Distance, int Face)? Closest(Point3D point, Func<int, bool>? skip = null, double limit = double.PositiveInfinity)
     {

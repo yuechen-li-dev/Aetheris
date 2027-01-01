@@ -256,27 +256,50 @@ accuracy rather than claiming native precision for retained imported geometry.
 
 ## Imported annotations
 
-Moving or removing a hole keeps the source's semantic PMI: datums, tolerances and
-dimensions, with their associations to faces. Requirements on faces the edit does
-not touch are carried unchanged. Those on the hole itself are treated by kind:
+Every edit keeps the source's semantic PMI: datums, tolerances and dimensions, with
+their associations to faces. Requirements on faces the edit does not change are
+carried as they are. Those on a changed face are treated by kind:
 
-| Source requirement | Move | Remove |
+| Source requirement | The face moved or changed | The face is gone |
 |---|---|---|
-| Size or geometric tolerance on the hole | Applies to the hole in its new place; warning `firmament-source-pmi-governs-edit` | Refused |
-| The hole is a datum feature | Datum moves with it; warning `firmament-source-pmi-datum-moved` | Refused |
-| Location dimension to the hole | Kept if the distance is unchanged; otherwise refused with both values | Refused |
+| Geometric tolerance, note, surface finish | Applies to the face in its new place; warning `firmament-source-pmi-governs-edit` | Refused |
+| The face is a datum feature | The datum moves with it; warning `firmament-source-pmi-datum-moved` | Refused |
+| Size: a diameter, width, thickness, countersink or depth | Kept if the size is unchanged; otherwise refused with both values | Refused |
+| Distance or angle to the face | Kept if it is unchanged; otherwise refused with both values | Refused |
 | Anything that cannot be classified, or that also uses construction geometry | Refused | Refused |
 
-A refusal is `pmi-edit-contradicts-source` and names the STEP entity. Aetheris does
-not rewrite a requirement to fit an edit. A warning is a request to check intent:
-a position tolerance still holds its value, but it now applies somewhere else.
-`importedHoleRevision.sourcePmi` and `importedHoleRemoval.sourcePmi` in build JSON
-list the affected requirements.
+A refusal is `pmi-edit-contradicts-source` and names the STEP entity:
+
+```text
+Source dimensional size #270 'thickness' states a size that the edit changes:
+it was 20.828 mm and would become 22.828 mm.
+```
+
+Aetheris does not rewrite a requirement to fit an edit. If the edit is what you
+want, release that one requirement and keep the others:
+
+```firmament
+InlineStep part {
+    path: "supplier.step"
+    textSha256: "..."
+    releasePmi: ["#270"]
+}
+```
+
+`releasePmi` takes the STEP entities that the refusals name. It needs a pinned
+source, and it does not release a datum that other requirements still refer to.
+Restate the released requirement on the exported part. A warning is a request to
+check intent: a position tolerance still holds its value, but it now applies
+somewhere else. `importedHoleRevision.sourcePmi` and `importedHoleRemoval.sourcePmi`
+in build JSON list the affected requirements.
+
+A hole pattern keeps the requirements of each hole while the number of holes and
+the layout stay the same. With another count the holes are new, and a tolerance on
+the old ones is refused.
 
 `geometryOnly: true` excludes the whole source annotation layer instead, with a
-warning. Use it to restate requirements that an edit contradicts, or for a file
-whose annotations cannot be read. The original STEP is never modified.
-Graphical annotation layouts are not carried, as in
+warning. Use it for a file whose annotations cannot be read. The original STEP is
+never modified. Graphical annotation layouts are not carried, as in
 [unchanged imports](pmi.md#imported-semantic-pmi-and-units).
 
 When the source gives the hole no size, or its annotations are excluded, the new
@@ -395,8 +418,8 @@ Model ImportedEdge {
   takes `radius`. Optional `clearance` defaults to `0.1mm` and must exceed
   `importTolerance`. Clearance is conservative, so a close configuration can
   require a smaller size even when the intended finish would fit.
-- Use a STEP source pin or lock receipt and `geometryOnly: true` to exclude the
-  imported annotation layer. A finish revision works on a single qualified solid.
+- Use a STEP source pin or lock receipt. [Imported annotations](#imported-annotations)
+  on the trimmed faces are kept. A finish revision works on a single qualified solid.
   You can apply disjoint finishes in source order while their original STEP
   selectors still resolve.
 
@@ -483,8 +506,7 @@ Modify part {
   A missing position or extra off-grid member in the same family prevents grouping.
 - The compiler fills the original openings before checking the new layout.
   An invalid destination refuses the whole operation. The default `clearance`
-  is 0.1 mm. On annotated stock, review the source PMI before opting into
-  `geometryOnly: true` on `InlineStep`. This drops the original annotations.
+  is 0.1 mm. Tolerances on the holes [go with them](#imported-annotations).
 
 For matching pockets or unbored bosses on one deck, use `sectionPatterns`
 and `sectionPatternTemplates`. A pair or a complete grid keeps its member
@@ -503,7 +525,13 @@ Modify part {
 }
 ```
 
-## Move an outside face
+## Move a face
+
+`OffsetFace` moves one flat face of an imported solid along its normal, and
+`MoveFaces` moves several faces together by a vector. Their neighbours are
+extended or trimmed to meet them again.
+
+### Resize the part from an end
 
 Use `OffsetFace` to resize a qualified, pinned `InlineStep` solid along one
 axis. Select the outside plane that should move. The opposite plane stays
@@ -525,21 +553,71 @@ Supply exactly one of `size` (the finished overall dimension) and `offset`
 negative shrinks it, even on a negative-axis face. To take 5 mm off the
 right side of Plate A, use `on: part.Face("#219") offset: -5mm`.
 
-The selected face must be perpendicular to X, Y or Z. The kernel looks for
-a clear section where only straight walls parallel to the motion need to
-change length. Through shafts remain open. Recognized counterbores,
-countersinks and flat blind floors on the moving face follow it at constant
-depth. Other features stay fixed. The kernel keeps at least 0.1 mm or twice
-the import tolerance, whichever is larger, across this section. This is a
-geometric lower bound. Use `clearance` to require a larger gap on every rebuild.
+With `size`, the selected face must be an end of the part: perpendicular to X, Y
+or Z, with a parallel opposite face. The kernel looks for a clear section where
+only straight walls parallel to the motion need to change length. Through shafts
+remain open. Recognized counterbores, countersinks and flat blind floors on the
+moving face follow it at constant depth. Other features stay fixed. The kernel
+keeps at least 0.1 mm or twice the import tolerance, whichever is larger, across
+this section. Use `clearance` to require a larger gap on every rebuild.
 
-Hole edits and offsets run in source order. A hole added before a resize
-uses its original entry plane. A hole added afterwards uses the new plane.
-A sloped transition, an overlapping feature or a split rim can prevent a
-safe section even if the requested volume looks plausible. Pick another
-face or revise the nearby feature first. Resolve source and authored PMI
-separately before resizing. The compiler refuses to carry those dimensions
-silently onto a resized part.
+### Move any flat face
+
+With `offset`, any flat face can move: a step, the floor or a wall of a pocket, a
+rib's side, a sloped or drafted wall, or the large top of a plate with openings
+and ribs on it.
+
+```firmament
+Modify part {
+  OffsetFace Raise {
+    on: part.Face("#1399")
+    offset: 2mm
+  }
+}
+```
+
+- **Neighbours follow.** Each boundary of the face is found again as the crossing
+  of the two surfaces. Walls may be flat, cylindrical, conical, spherical,
+  toroidal or freeform, at any angle.
+- **Rounds go along.** A round that runs smoothly into the face moves with it at
+  its own radius, together with its corners. The next wall stays where it is.
+- **Drilled holes** keep the depth of a recognized counterbore, countersink or
+  flat blind floor, measured from the face. Other pockets keep their floor in
+  place, so they become deeper or shallower.
+
+The part keeps the same faces and edges. A move that would need others is refused,
+and the message names the STEP faces:
+
+| Message | What to do |
+|---|---|
+| `would shrink to nothing` | Use a smaller distance, or remove the small face first |
+| `no longer meet in one corner` | A chamfer on the face has to move too. Use `MoveFaces` with both |
+| `cannot stay tangent` | The face is one side of a slot or a full round. Move the other faces of that shape too |
+| `would push #… through #…`, `carry one boundary … across another` | The face runs into another feature. Use a smaller distance |
+| `would leave less than … mm` | Reduce `clearance` or the distance |
+
+### Move several faces as one
+
+`MoveFaces` takes a list of faces and a vector. Use it to slide a rib, a pad or a
+pocket, or to move a face with its chamfer.
+
+```firmament
+Modify part {
+  MoveFaces SlideRib {
+    faces: [part.Face("#199"), part.Face("#210"), part.Face("#221"), part.Face("#230"), part.Face("#128")]
+    by: [0mm, 6mm, 0mm]
+  }
+}
+```
+
+List every face of the feature that has to move, including flat ends. Rounds that
+run smoothly into them are added. Faces that are not listed stay.
+
+Hole edits and face moves run in source order. A hole added before a move uses its
+original entry plane. A hole added afterwards uses the new plane. After the move
+the whole solid is checked again: every trim within the import tolerance, no face
+through another, and a STEP file that reads back as a qualified solid.
+[Imported annotations](#imported-annotations) go with the faces.
 
 ## Resize a pocket or a boss
 
@@ -591,9 +669,8 @@ features. Clearance defaults to 0.1 mm and must cover twice the import
 tolerance. Conservative bounds may reject a close fit. Profile changes
 that remove a rail, rotate a slot, join cuts or open a side are unsupported.
 
-Source annotations can become incorrect. For a geometry-only revision
-explicitly set `geometryOnly: true` on the pinned import, keep the original
-STEP and review each requirement separately.
+A source dimension that the new size contradicts refuses the edit and is named
+with both values. See [imported annotations](#imported-annotations).
 
 ### Remove a pocket or boss
 
@@ -659,5 +736,5 @@ After exporting and reopening a STEP file, inspect it again for new selectors.
   chains, unequal setbacks, variable blends, freeform
   corners and interrupted rails are outside this edit. Inspection is a
   proposal. Only a successful build verifies the result and its STEP reimport.
-- For a part with source PMI, review the requirements and explicitly exclude
-  the original annotations with `geometryOnly: true` before changing the finish.
+- A source requirement on the finish itself, such as its radius, refuses the
+  change. [Release it](#imported-annotations) to continue.

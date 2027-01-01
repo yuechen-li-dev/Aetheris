@@ -240,6 +240,11 @@ public sealed partial class Step242PmiTransfer
     private string Serialize(Step242EntityConstructor constructor, Dictionary<int, string> mapping)
     {
         var arguments = constructor.Arguments.ToArray();
+        // Two source faces can have become one. A set of items names it once.
+        if (constructor.Name is "GEOMETRIC_ITEM_SPECIFIC_USAGE" or "ITEM_IDENTIFIED_REPRESENTATION_USAGE")
+            for (var i = 0; i < arguments.Length; i++)
+                if (arguments[i] is Step242ListValue items && items.Items.All(v => v is Step242EntityReference r && mapping.ContainsKey(r.TargetId)))
+                    arguments[i] = items with { Items = items.Items.DistinctBy(v => mapping[((Step242EntityReference)v).TargetId]).ToArray() };
         var unitIndex = constructor.Name == "MEASURE_REPRESENTATION_ITEM" ? 2 : 1;
         var valueIndex = constructor.Name == "MEASURE_REPRESENTATION_ITEM" ? 1 : 0;
         if ((constructor.Name.EndsWith("MEASURE_WITH_UNIT", StringComparison.Ordinal) || constructor.Name == "MEASURE_REPRESENTATION_ITEM")

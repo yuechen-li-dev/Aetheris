@@ -268,6 +268,7 @@ public static partial class FirmamentBuildAndExport
             var original = Step242SemanticPmiInspector.Inspect(imported.SourceText ?? File.ReadAllText(imported.NormalizedPath, Encoding.UTF8));
             if (!original.Success) return KernelResult<bool>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
                 "firmament-v2-pmi-source-inspection-failed: Cannot verify imported PMI parity.", "FirmamentV2.PmiExportParity")]);
+            if (imported.ReleasePmi.Count > 0) original = original with { Items = original.Items.Where(i => !imported.ReleasePmi.Contains(i.EntityId)).ToArray() };
             expectedDatums += original.DatumCount; expectedDiameters += original.DimensionCount; expectedControls += original.GeometricToleranceCount;
         }
         var inspection = Step242SemanticPmiInspector.Inspect(export.StepText);

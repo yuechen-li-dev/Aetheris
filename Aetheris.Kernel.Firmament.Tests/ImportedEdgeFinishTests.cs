@@ -44,7 +44,6 @@ public sealed class ImportedEdgeFinishTests
     [InlineData("Stock.Edge(\"#21\")", "Stock.Edge(\"#9000\")", "edge-unresolved")]
     [InlineData("Stock.Edge(\"#21\")", "Stock.Face(\"#153\")", "imported-finish-selector")]
     [InlineData("radius: 0.1mm", "radius: 2mm", "clearance")]
-    [InlineData("geometryOnly: true", "geometryOnly: false", "source-pmi")]
     public void RefusedRevisionReportsTheFailure(string needle, string replacement, string message)
     {
         var (source, directory, _) = Fixture("imported-single-edge");

@@ -160,7 +160,7 @@ public static partial class BrepThroughHoleRevision
         return next;
     }
 
-    internal static (BrepBody Body, FaceId[] Removed) EditHolePattern(BrepBody original, BrepBody body,
+    internal static (BrepBody Body, FaceId[] Removed, IReadOnlyDictionary<FaceId, FaceId> Successors) EditHolePattern(BrepBody original, BrepBody body,
         int entity, HolePatternChange change, double tolerance)
     {
         RequireQualified(body, tolerance);
@@ -172,6 +172,7 @@ public static partial class BrepThroughHoleRevision
         var p = group.Pattern;
         var target = ChangePattern(p, change, tolerance);
         var reference = group.Members[0];
+        var before = body;
         // Remove all old holes before testing any new position. A destination
         // may coincide with a retired opening. No partial edit is published.
         foreach (var bore in group.Members)
@@ -184,6 +185,10 @@ public static partial class BrepThroughHoleRevision
             body = FillBore(body, bore, bounds, tolerance);
         }
 
+        // The same arrangement with the same count: each hole becomes the one in its place. Otherwise the holes are new.
+        var successors = new Dictionary<FaceId, FaceId>();
+        var places = target.Count == p.Count && target.Layout == p.Layout && target.Columns == p.Columns
+            ? PatternPoints(p).Select(at => group.Members.MinBy(m => (m.Center - at).Length)!).ToArray() : [];
         var member = 0;
         foreach (var point in PatternPoints(target))
         {
@@ -197,10 +202,19 @@ public static partial class BrepThroughHoleRevision
             }
             body = cut.Value.Body;
             body.Bindings.SetPatternSeed(cut.Value.Wall, entity);
+            if (places.Length == 0) continue;
+            var made = DiscoverBores(body, tolerance, includePlain: true).Single(b => b.Faces.Contains(cut.Value.Wall)).Faces;
+            foreach (var old in places[member - 1].Faces)
+                if (Twin(old, made.Where(id => Surface(body, id).Kind == Surface(before, old).Kind).ToArray()) is { } twin) successors[old] = twin;
+
+            // The face that plays the same part: the shaft for the shaft, the recess wall for the recess wall.
+            FaceId? Twin(FaceId old, FaceId[] made) => Surface(before, old).Cylinder is { } c
+                ? made.Cast<FaceId?>().FirstOrDefault(id => double.Abs(Surface(body, id!.Value).Cylinder!.Value.Radius * 2 - target.Diameter) < Tol == double.Abs(c.Radius * 2 - p.Diameter) < Tol)
+                : made.Cast<FaceId?>().FirstOrDefault();
         }
         var result = PatternGroups(body, tolerance).SingleOrDefault(g => g.Generated && g.Pattern.Entity == entity);
         if (result == null || result.Members.Length != target.Count)
             throw new ArgumentException("The revised openings cannot be recovered as one complete pattern. Check the spacing and hole dimensions.");
-        return (body, group.Members.SelectMany(b => b.Faces).ToArray());
+        return (body, group.Members.SelectMany(b => b.Faces).ToArray(), successors);
     }
 }

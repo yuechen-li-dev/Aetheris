@@ -1197,8 +1197,12 @@ looks plausible is never evidence that everything you asked for was built.
     deletes it;
   - `Source.Name.diameter`, `.depth`, `.center`, `.entry`, `.exit` and their
     `.X`/`.Y`/`.Z` components can be used in the edit;
-  - source annotations are kept. An edit that contradicts one is refused unless
-    `geometryOnly: true` leaves them all out.
+  - source annotations are kept. An edit that contradicts one is refused.
+    `releasePmi: ["#270"]` on the `InlineStep` drops that one, and
+    `geometryOnly: true` leaves them all out;
+  - `OffsetFace` in a `Modify` block moves any flat face along its normal, and
+    `MoveFaces` moves several by a vector. Neighbouring walls and rounds follow.
+    See [move a face](../../firmament/imported-feature-recognition.md#move-a-face).
 
   Limits: one move or removal per Model, along X, Y or Z, same size, between
   parallel planar faces. Slots and countersinks cannot be edited. A partial wall

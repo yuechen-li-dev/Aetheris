@@ -92,6 +92,8 @@ public static partial class BoundedSurfaceIntersector
         if (request.SurfaceA.Plane.HasValue && request.SurfaceB.Cylinder.HasValue) return PlaneCylinder(request, false);
         if (request.SurfaceB.Plane.HasValue && request.SurfaceA.Cylinder.HasValue) return PlaneCylinder(request, true);
 
+        if (request.SurfaceA.Plane.HasValue && IsTurned(request.SurfaceB)) return PlaneTurned(request, false);
+        if (request.SurfaceB.Plane.HasValue && IsTurned(request.SurfaceA)) return PlaneTurned(request, true);
         if (request.SurfaceA.Plane.HasValue && request.SurfaceB.BSplineSurfaceWithKnots is not null)
             return SectionSpline(request, false);
         if (request.SurfaceB.Plane.HasValue && request.SurfaceA.BSplineSurfaceWithKnots is not null)
@@ -233,8 +235,8 @@ public static partial class BoundedSurfaceIntersector
         // Measure the actual parameter correspondence, including both endpoints.
         // A small implicit surface residual alone would miss reversed/shifted traces.
         static Point3D Lift(SurfaceGeometry support, SurfaceParameterPoint uv) =>
-            support.Plane?.Evaluate(uv.U, uv.V) ?? support.Cylinder?.Evaluate(uv.U, uv.V)
-            ?? support.BSplineSurfaceWithKnots!.Evaluate(uv.U, uv.V);
+            support.Plane?.Evaluate(uv.U, uv.V) ?? support.Cylinder?.Evaluate(uv.U, uv.V) ?? support.Cone?.Evaluate(uv.U, uv.V)
+            ?? support.Sphere?.Evaluate(uv.U, uv.V) ?? support.Torus?.Evaluate(uv.U, uv.V) ?? support.BSplineSurfaceWithKnots!.Evaluate(uv.U, uv.V);
 
         double residual = 0;
         for (int i = 0; i <= 64; ++i)

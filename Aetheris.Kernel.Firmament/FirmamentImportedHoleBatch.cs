@@ -34,6 +34,19 @@ public static partial class FirmamentBuildAndExport
         FaceId? Original(string entity) => imported.TopologyMap.TryResolveFaceEntity(entity, out var id) &&
             int.TryParse(id.AsSpan("face-".Length), out var number) ? new(number) : null;
 
+        void Retire(IReadOnlyCollection<FaceId> removed)
+        {
+            foreach (var from in faces.Where(f => removed.Contains(f.Value)).Select(f => f.Key).ToArray()) { edited.Add(from); faces.Remove(from); }
+        }
+
+        // A hole drilled earlier in this document is as deep as its wall has become.
+        void Remeasure(BrepBody before)
+        {
+            for (int i = 0; i < generated.Count; i++)
+                if (generated[i].GeometricFaceIds is [var wall, ..] && BrepThroughHoleRevision.AxialLength(before, new(wall)) is { } was && BrepThroughHoleRevision.AxialLength(body, new(wall)) is { } now)
+                    generated[i] = generated[i] with { Depth = generated[i].Depth + now - was };
+        }
+
         var offsets = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedOffsets).ToArray();
         var patterns = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedPatterns).ToArray();
         var profiles = (document.ModifyBlocks ?? []).SelectMany(m => m.ImportedPrisms).ToArray();
@@ -56,8 +69,11 @@ public static partial class FirmamentBuildAndExport
                 try
                 {
                     var revised = BrepThroughHoleRevision.EditHolePattern(original, body, pattern.Entity, pattern.Change, tolerance);
-                    foreach (var face in revised.Removed)
-                        if (faces.Remove(face)) edited.Add(face);
+                    foreach (var (from, to) in faces.Where(f => revised.Removed.Contains(f.Value)).ToArray())
+                    {
+                        edited.Add(from);
+                        if (revised.Successors.TryGetValue(to, out var next)) faces[from] = next; else faces.Remove(from);
+                    }
                     body = revised.Body;
                 }
                 catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException or NotSupportedException)
@@ -70,8 +86,7 @@ public static partial class FirmamentBuildAndExport
                 try
                 {
                     var revised = BrepImportedEdgeFinish.Revise(body, finish.Entity, finish.Kind, finish.Size, finish.Clearance, tolerance, finish.EdgeSelector, finish.Add);
-                    foreach (var face in revised.Removed)
-                        if (faces.Remove(face)) edited.Add(face);
+                    Retire(revised.Removed);
                     body = revised.Body;
                 }
                 catch (Exception e) when (e is ArgumentException or InvalidOperationException or KeyNotFoundException or NotSupportedException)
@@ -91,11 +106,7 @@ public static partial class FirmamentBuildAndExport
                         var removal = BrepThroughHoleRevision.RemovePrism(body, feature, edit.KeepBores, tolerance);
                         if (generated.Any(h => h.GeometricFaceIds.Any(id => removal.Removed.Contains(new(id)))))
                             return Fail("Remove the boss before drilling or revising its bore. An earlier hole edit depends on these faces.");
-                        foreach (var id in faces.Where(pair => removal.Removed.Contains(pair.Value)).Select(pair => pair.Key).ToArray())
-                        {
-                            edited.Add(id);
-                            faces.Remove(id);
-                        }
+                        Retire(removal.Removed);
                         body = removal.Body;
                         continue;
                     }
@@ -129,16 +140,22 @@ public static partial class FirmamentBuildAndExport
             if (operation is ImportedFaceOffset offset)
             {
                 if (!names.Add(offset.Name) || Original(offset.Entry) is not { } target || !faces.TryGetValue(target, out var selectedFace))
-                    return Fail("Choose an existing outside face and a unique offset name.");
+                    return Fail("Choose an existing planar face and a unique offset name.");
+                var before = body;
+                if (offset.Faces.Count > 0)
+                {
+                    var moving = offset.Faces.Select(Original).Select(f => f is { } id && faces.TryGetValue(id, out var now) ? now : (FaceId?)null).ToArray();
+                    if (moving.Contains(null)) return Fail($"{offset.Name}: An earlier edit removed one of these faces.");
+                    var moved = BrepThroughHoleRevision.MoveFaces(body, moving.OfType<FaceId>().ToHashSet(), offset.By, tolerance, offset.Clearance);
+                    if (!moved.IsSuccess) return Fail($"{offset.Name}: {moved.Diagnostics[0].Message}");
+                    body = moved.Value.Body;
+                    Remeasure(before);
+                    continue;
+                }
                 var resized = BrepThroughHoleRevision.OffsetFace(body, selectedFace, offset.Value, offset.FinalSize, tolerance, offset.Clearance);
                 if (!resized.IsSuccess) return Fail(resized.Diagnostics[0].Message);
                 body = resized.Value.Body;
-                for (int i = 0; i < generated.Count; i++)
-                {
-                    var hole = generated[i];
-                    if (hole.GeometricFaceIds.Any(id => resized.Value.ExtendedWalls.Contains(new(id))))
-                        generated[i] = hole with { Depth = hole.Depth + resized.Value.Offset };
-                }
+                Remeasure(before);
                 continue;
             }
             if (operation is ImportedDrill drill)
@@ -212,16 +229,22 @@ public static partial class FirmamentBuildAndExport
                 { Name = move.ReplacementFeatureName, GeometricFaceIds = change.WallFaces.Select(id => id.Value).ToArray() });
         }
 
+        IncludeChangedFaces(original, body, faces, edited);
         var carried = CarrySourcePmi(document, imported, original, body, faces, edited, solid.SourceSpan);
         if (!carried.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(carried.Diagnostics);
-        if (editsSupportFaces && carried.Value.Items.Count > 0)
-            return Fail("The input has semantic annotations. Review and explicitly exclude the source PMI before changing the geometry, then reapply the requirements.");
-        if (carried.Value.Transfer?.Consequences.Any(c => c.Kind == "DIMENSIONAL_SIZE") == true)
-            return Fail("A source size governs an edited hole. Keep this edit in a separate revision to verify its size.");
+        // A source size on a revised hole is the requirement; a second, nominal one would compete with it.
+        if (carried.Value.Transfer?.Consequences.Any(c => c.Kind is "DIMENSIONAL_SIZE" or "PROPERTY_DEFINITION") == true)
+        {
+            var governed = Step242SemanticPmiInspector.Inspect(imported.SourceText ?? File.ReadAllText(imported.NormalizedPath, System.Text.Encoding.UTF8)).Items
+                .Where(i => carried.Value.Transfer.Consequences.Any(c => c.EntityId == i.EntityId && c.Kind is "DIMENSIONAL_SIZE" or "PROPERTY_DEFINITION"))
+                .SelectMany(i => i.GeometricFaceEntityIds).Select(id => Original("#" + id)).OfType<FaceId>().Where(faces.ContainsKey).Select(id => faces[id].Value).ToHashSet();
+            generated.RemoveAll(h => h.GeometricFaceIds.Any(governed.Contains));
+        }
         var map = imported.TopologyMap.FaceEntityToFaceId.Keys.Where(k => Original(k) is { } id && faces.ContainsKey(id))
             .ToDictionary(k => k, k => "face-" + faces[Original(k)!.Value].Value);
         var bound = document with { Solids = [solid with { Primitive = imported with { RuntimeBody = body,
-            TopologyMap = new(map, map.ToDictionary(p => p.Value, p => p.Key)) } }] };
+            // A wall the source split in halves may have become one face.
+            TopologyMap = new(map, map.GroupBy(p => p.Value).ToDictionary(g => g.Key, g => g.First().Key)) } }] };
         var admission = ValidateV2PmiExportSupport(bound);
         if (!admission.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(admission.Diagnostics);
         var pmi = BuildV2SemanticPmi(bound, [], solid.Name, body: body).ToList();
@@ -250,7 +273,7 @@ public static partial class FirmamentBuildAndExport
                 .. patterns.SelectMany(e => FirmamentFeatureAccounting.Receipts(solid.Name, "EditHolePattern", [e.Name])),
                 .. finishEdits.SelectMany(e => FirmamentFeatureAccounting.Receipts(solid.Name, e.Add ? "EdgeFinish" : e.Kind is null ? "RemoveFinish" : "ReplaceFinish", [e.Name])),
                 .. profiles.SelectMany(p => FirmamentFeatureAccounting.Receipts(solid.Name, p.Operation, [p.Name])),
-                .. FirmamentFeatureAccounting.Receipts(solid.Name, "OffsetFace", offsets.Select(o => o.Name).ToArray())]
+                .. offsets.SelectMany(o => FirmamentFeatureAccounting.Receipts(solid.Name, o.Faces.Count > 0 ? "MoveFaces" : "OffsetFace", [o.Name]))]
         }, [.. step.Diagnostics, .. SourcePmiWarnings(carried.Value, solid.Name, solid.SourceSpan)]);
     }
 

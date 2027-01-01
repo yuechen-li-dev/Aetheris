@@ -1408,7 +1408,9 @@ public static class Step242Exporter
                 .ToArray();
         if (pcurveIds.Length > 0)
         {
-            var isSeam = edgePcurveBindings.GroupBy(binding => binding.SurfaceGeometryId)
+            // Two faces can partition the same support. Only two uses on
+            // the same face describe a periodic seam.
+            var isSeam = edgePcurveBindings.GroupBy(binding => (binding.SurfaceGeometryId,binding.FaceId))
                 .Any(group => group.Count() > 1);
             geometryCurveId = writer.AddEntity(isSeam ? "SEAM_CURVE" : "SURFACE_CURVE", "$", Step242TextWriter.Ref(geometryCurveId), Step242TextWriter.List(pcurveIds), Step242TextWriter.Enum("PCURVE_S1"));
         }

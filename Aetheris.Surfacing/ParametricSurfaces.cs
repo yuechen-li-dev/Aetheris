@@ -4,7 +4,7 @@ using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.Surfacing;
 
-public enum SurfaceConstructionKind { ParametricSurface, HyperbolicParaboloid, ParabolicCylinder, EllipticParaboloid, Helicoid, RuledSurface, RuledTransition, SectionSurface, BoundaryPatch, CurvatureBlend, HeightNet }
+public enum SurfaceConstructionKind { ParametricSurface, HyperbolicParaboloid, ParabolicCylinder, EllipticParaboloid, Helicoid, RuledSurface, RuledTransition, SectionSurface, BoundaryPatch, CurvatureBlend, HeightNet, StationGrid }
 public enum SurfaceMaterializationKind { ExactAnalytic, ExactPolynomialBSpline, ApproximatedNonRationalBSpline }
 public sealed record ApproximationCertificate(double RequestedTolerance, double MaximumSampledPositionResidual,
     double? MaximumNormalDeviationDegrees, int ControlCountU, int ControlCountV, string SamplingPolicy, string SourceIdentity)

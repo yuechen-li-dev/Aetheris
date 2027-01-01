@@ -31,16 +31,18 @@ public sealed partial class ProjectedTrim
     private ProjectedTrim(TrimEvidence evidence,IReadOnlyList<SheetSegment> segments)
         => (Evidence,Segments)=(evidence,segments);
 
+    private IReadOnlyList<IReadOnlyList<SheetSegment>> Inserts { get; init; } = [];
     internal int OuterCount { get; private init; }
     internal IEnumerable<IReadOnlyList<SheetSegment>> Loops
     {
         get
         {
             yield return OuterCount == 0 ? Segments : Segments.Take(OuterCount).ToArray();
+            foreach(var wire in Inserts) yield return wire;
             if (OuterCount > 0) yield return Segments.Skip(OuterCount).ToArray();
         }
     }
-    public int LoopCount => OuterCount == 0 ? 1 : 2;
+    public int LoopCount => OuterCount == 0 ? 1+Inserts.Count : 2;
     internal PeriodicOutline? SourceOutline { get; init; }
     internal Func<double,double,bool>? Mask { get; private init; }
     public bool Contains(double u,double v)

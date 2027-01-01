@@ -37,7 +37,9 @@ public sealed record PanelConstruction(
     public CurvatureBlendEvidence? Blend { get; init; }
     public JunctionEvidence? Junction { get; init; }
     public OpeningEvidence? Opening { get; init; }
-    internal BrepBody? OpeningSheet { get; init; }
+    public (double X,double Y,double W,double H)? StationChart { get; init; }
+    public IReadOnlyList<string>? ChartRegions { get; init; }
+    internal BrepBody? PartitionedSheet { get; init; }
 }
 
 public sealed record PanelEdgeIr(
@@ -158,6 +160,14 @@ public static class PanelFactory
 
     public static PanelResult FromEquation(string name, PanelConstruction surface, PanelOrientation orientation,
         double? thickness, string? material) => Create(surface with { StableId = name }, orientation, thickness, material);
+
+    public static PanelResult ChartPanel(string name,PanelConstruction surface,IReadOnlyList<ChartOutline> paths,
+        PanelOrientation orientation,double? thickness,string? material)
+    {
+        var (trim,sheet)=ProjectedTrim.Partition(surface,paths);
+        return Trimmed(name,surface with { PartitionedSheet=sheet, ChartRegions=paths.Select(p=>p.Id).ToArray() },
+            trim,orientation,thickness,material);
+    }
 
     public static PanelResult ProjectOutside(string name,PanelConstruction surface,ProjectedOutline outline,
         PanelOrientation orientation,double? thickness=null,string? material=null)

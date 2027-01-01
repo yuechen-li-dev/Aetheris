@@ -560,7 +560,7 @@ Panel Cap {
 
 ## Fields and limits
 
-- Declare up to 32 named surfaces in plain, unplaced Concept Structs. For equation
+- Declare up to 192 named surfaces in plain, unplaced Concept Structs. For equation
   surfaces the frame is `World` in definition coordinates. Specify `on: World` or omit it.
 - `parameters` gives two distinct local Float names in U, V order. `domainU`
   and `domainV` are finite increasing dimensionless pairs.
@@ -589,3 +589,54 @@ Panel Cap {
 
 See [equation curves](equation-curves.md) for the one-parameter form and
 [section chains](section-chains.md) for construction from successive profiles.
+
+## Editing a surveyed surface
+
+[Claude mobile](../../../fixtures/Canonical/EquationSurfaces/claude-mobile.firmament)
+is a standalone editable coupe. Build it directly from source.
+
+```sh
+aetheris build fixtures/Canonical/EquationSurfaces/claude-mobile.firmament --output coupe.step
+```
+
+Change `roofLift` to `25mm` in `Design` to raise the centre of the roof.
+`CrownWeight` distributes that change over the survey. Change `wheelbase`
+to `2500mm` to stretch the body and move both axles. The nose is the X
+origin, so the overhangs also stretch. Tyre diameters and widths stay
+fixed. Front and rear tracks are independent. Check wheel clearance and
+trim fit again after changing proportions. The sheet compiler does not
+solve assembly contacts.
+
+The inputs to a station surface are uniformly indexed **samples**.
+A natural cubic interpolates them in both directions. There are two
+ways to specify the stations.
+
+- `stationRows` is a rectangular list of rows of `[x,y,z]` lengths.
+  Use it for spatial sections, such as the tyre profile at successive angles.
+- `depthRows` stores just Z. Each row steps along `rangeU` and each
+  entry steps along `rangeV`. Those ranges are XY lengths on the Z=0
+  plane relative to the XY position of `eye`. The ray from the eye
+  through that point meets the given Z at the station. The eye must
+  have negative Z and all stations must be above it. `symmetry: MirrorV`
+  reflects the survey about the eye's XZ plane. Start V at zero and
+  supply the central station only once.
+
+Use 3–512 stations on each axis, up to 131072 points after reflection.
+Optional `scale` and `offset` act componentwise in that order. Optional
+`lift` is a length expression evaluated at each transformed station
+and added along world Z. Its `u` and `v` range from zero to one across
+the full grid. The interpolant defines the surface. Input samples
+alone cannot establish a tolerance against the original object.
+Coincident rows can give singular stations. Check between stations for
+folds and reflection drift, especially around tight blends.
+
+On a `depthRows` surface use `chartBoundary` to retain one closed linear
+XY `Outline2` in the original eye-relative chart. Curved spatial edges
+follow the spline between the chart vertices. `inlays` takes other such
+outlines strictly within that boundary. They must be separate, with no
+touching, crossing or nesting. Use at most 63 inserts and 4096 total
+vertices. This partitions the STEP sheet into flush faces sharing the
+same support and edge curves. These regions follow the surface when
+you change its proportions. They do not cut a physical gap, recess the
+glass or add material. Use separate panels for those operations. Omit
+`form` and `stitch` on this partitioned sheet.

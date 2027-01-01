@@ -15,7 +15,7 @@ public static partial class SurfacePatchBrepMaterializer
             ? PcurveGeometry.Polynomial(new(0,1),ReverseSpline(spline))
             : PcurveGeometry.Line(new(0,1),trace.Evaluate(1),trace.Evaluate(0));
 
-    private static SheetSegment ReverseSegment(SheetSegment segment) =>
+    internal static SheetSegment ReverseSegment(SheetSegment segment) =>
         new(segment.Name,ReverseSpline(segment.Curve),ReverseTrace(segment.Trace));
 
     /// <summary>Close a retained spline insert against a normal-offset back.

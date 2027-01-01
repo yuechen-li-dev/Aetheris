@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Aetheris.Geometry;
+using Aetheris.Kernel.Core.Math;
 using Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 using Aetheris.Surfacing;
 
@@ -41,7 +42,7 @@ internal static partial class ConceptPointAuthoring
             var id = owner.Name.Text + "." + d.Name.Text;
             try
             {
-                if (math.Surfaces.Count >= 32) throw new FormatException("Use at most 32 surfaces per compilation.");
+                if (math.Surfaces.Count >= 192) throw new FormatException("Use at most 192 surfaces per compilation.");
                 if (math.Surfaces.ContainsKey(id) || owner.Body!.Statements.OfType<DeclarationSyntax>().Count(m => m.Name?.Text == d.Name.Text) != 1)
                     throw new FormatException("Use a unique member name.");
                 var fields = new Dictionary<string,ExpressionSyntax>(StringComparer.OrdinalIgnoreCase);
@@ -106,6 +107,69 @@ internal static partial class ConceptPointAuthoring
                         spline==null ? "Polyline" : "PeriodicCubic",null,0,segments,true,spline!=null,
                         FirmamentSyntaxWriter.Expression(vertices),scalars?.OriginalPointSpan(d.Span,source) ?? d.Span)
                         { SplineOutline=spline });
+                    changes.Add((d.Span,Blank(source.Substring(d.Span.Start,d.Span.Length))));
+                    continue;
+                }
+                var depths=Take("depthRows");
+                if ((depths ?? Take("stationRows")) is { } data)
+                {
+                    static SequenceSyntax Items(ExpressionSyntax e) =>
+                        e is SequenceSyntax { Kind:SequenceKind.List } list &&
+                        list.Items.All(x=>x.Name==null && x.Default==null) ? list :
+                        throw new FormatException("Use rectangular station rows.");
+                    Point3D Triple(ExpressionSyntax e,string unit)
+                    {
+                        var a=Items(e).Items;
+                        if(a.Count!=3) throw new FormatException("Supply three coordinates.");
+                        return new(Scalar(a[0].Value,unit),Scalar(a[1].Value,unit),Scalar(a[2].Value,unit));
+                    }
+                    var scale=Take("scale") is { } factors ? Triple(factors,"") : new Point3D(1,1,1);
+                    var offset=Take("offset") is { } shift ? Triple(shift,"mm") : new Point3D(0,0,0);
+                    if (!(scale.X>0 && scale.Y>0 && scale.Z>0)) throw new FormatException("Use positive scale factors.");
+                    Point3D Place(Point3D p)=>new(offset.X+p.X*scale.X,offset.Y+p.Y*scale.Y,offset.Z+p.Z*scale.Z);
+                    var rows=Items(data).Items.Select(r=>Items(r.Value).Items).ToArray();
+                    int n=rows.Length,m=n==0 ? 0 : rows[0].Count;
+                    if(n is <3 or >512 || m is <3 or >512 || rows.Any(r=>r.Count!=m))
+                        throw new FormatException("Use 3 to 512 stations on each axis with equal row lengths.");
+                    var lift=Take("lift") is { } liftLaw
+                        ? FirmamentPanelCompiler.Expression(math.BindLaw(liftLaw,"u","v")) : null;
+                    if(lift!=null && lift.Unit!=UnitDimension.Length)
+                        throw new FormatException("Use a length for the station lift over normalized u and v.");
+                    Point3D[][] points;
+                    (double,double,double,double)? chart=null;
+                    if(depths!=null)
+                    {
+                        if(Take("eye") is not { } e) throw new FormatException("Give the projection eye below the XY plane.");
+                        var eye=Triple(e,"mm");
+                        var ur=Pair("rangeU"); var vr=Pair("rangeV");
+                        double x=Scalar(ur.Items[0].Value,"mm"), y=Scalar(vr.Items[0].Value,"mm");
+                        double w=Scalar(ur.Items[1].Value,"mm")-x, h=Scalar(vr.Items[1].Value,"mm")-y;
+                        var mirror=Choice("symmetry","None");
+                        if (!(eye.Z<0 && w>0 && h>0) || mirror is not ("None" or "MirrorV") || mirror=="MirrorV" && y!=0)
+                            throw new FormatException("Use a negative eye Z, increasing eye-relative ranges and start V at zero for MirrorV.");
+                        int mid=mirror=="MirrorV" ? m-1 : 0;
+                        chart=(x,mid==0 ? y : -h,w,mid==0 ? h : 2*h);
+                        points=rows.Select((row,i)=>Enumerable.Range(-mid,m+mid).Select(j=>
+                        {
+                            var z=Scalar(row[Math.Abs(j)].Value,"mm");
+                            if(z<=eye.Z) throw new FormatException("Every station must be above the eye.");
+                            double f=1-z/eye.Z;
+                            return Place(new(eye.X+(x+w*i/(n-1))*f,eye.Y+(y+h*j/(m-1))*f,z));
+                        }).ToArray()).ToArray();
+                    }
+                    else points=rows.Select(r=>r.Select(a=>Place(Triple(a.Value,"mm"))).ToArray()).ToArray();
+                    if(fields.Count!=0) throw new FormatException($"Unknown station grid field '{fields.Keys.First()}'.");
+                    if(lift!=null)
+                        for(int i=0;i<n;i++)
+                        for(int j=0;j<points[i].Length;j++)
+                        {
+                            var p=points[i][j];
+                            var dz=lift.Evaluate(i/(n-1d),j/(points[i].Length-1d)).Value;
+                            points[i][j]=new(p.X,p.Y,p.Z+dz);
+                        }
+                    var grid=StationSurface.Create("concept-surface:"+id,points) with { StationChart=chart };
+                    math.Surfaces.Add(id,new(id,"u","v",depths==null ? "stationRows" : "depthRows","StationGrid",null,
+                        scalars?.OriginalPointSpan(d.Span,source) ?? d.Span,grid));
                     changes.Add((d.Span,Blank(source.Substring(d.Span.Start,d.Span.Length))));
                     continue;
                 }

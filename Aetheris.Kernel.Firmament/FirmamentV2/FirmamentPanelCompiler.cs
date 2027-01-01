@@ -68,7 +68,7 @@ public static class FirmamentPanelCompiler
                 var radius=fields.Take("bendRadius");
                 var hem=fields.Take("hemLength");
                 var panel = CompilePanel(fields, diagnostics, surfaces, curves);
-                if (panel?.SurfaceConstruction.Opening!=null && (group!=null || form!=null))
+                if ((panel?.SurfaceConstruction.Opening!=null || panel?.SurfaceConstruction.ChartRegions!=null) && (group!=null || form!=null))
                     throw new ArgumentException("A filled opening already owns a sewn sheet. Omit stitch and form.");
                 if (form!=null || depth!=null || radius!=null || hem!=null)
                 {
@@ -162,7 +162,26 @@ public static class FirmamentPanelCompiler
             if (id is null || surfaces?.SingleOrDefault(s => s.Name == id) is not { } law)
             { diagnostics.Add($"{MissingSurface}:{name}:Select a named Concept surface or provide a surface definition."); return null; }
             PanelResult panel;
-            if (fields.Take("projectTrim") is { } trim)
+            if (fields.Take("chartBoundary") is { } boundary)
+            {
+                ChartOutline Path(ExpressionSyntax expr)
+                {
+                    var id=FirmamentSyntaxValues.Reference(expr);
+                    var curve=curves?.SingleOrDefault(c=>c.Name==id);
+                    if(curve is not {ElementType:"Point2",GeometryKind:"Polyline",Closed:true,Frame:"XY"})
+                        throw new ArgumentException("Use closed linear XY Outline2 paths in station coordinates.");
+                    return new(curve.StableId,curve.Segments.Select(e=>new OutlineVertex(e.Controls[0][0],e.Controls[0][1])).ToArray());
+                }
+                var paths=new List<ChartOutline>{Path(boundary)};
+                if(fields.Take("inlays") is { } inserts)
+                {
+                    if(inserts is not SequenceSyntax {Kind:SequenceKind.List} list || list.Items.Any(i=>i.Name!=null || i.Default!=null))
+                        throw new ArgumentException("Supply inlays as a list of closed outlines.");
+                    paths.AddRange(list.Items.Select(i=>Path(i.Value)));
+                }
+                panel=PanelFactory.ChartPanel(name,law.Construction,paths,orientation,thickness,material);
+            }
+            else if (fields.Take("projectTrim") is { } trim)
             {
                 if (law.Construction.Opening!=null)
                     throw new ArgumentException("Apply projectTrim to the parent skin separately from the opening fill.");

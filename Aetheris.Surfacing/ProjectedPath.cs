@@ -49,9 +49,9 @@ public sealed partial class ProjectedTrim
     // on both arcs, including where the sketch crosses a support seam.
     internal static ProjectedTrim Clip(BSplineSurfaceWithKnots spline,string id,string plane,
         IReadOnlyList<OutlineVertex> points,bool inside,PeriodicOutline? source=null,
-        BSplineSurfaceWithKnots? recessed=null)
+        BSplineSurfaceWithKnots? recessed=null,(double X,double Y,double W,double H)? chart=null)
     {
-        var (x,y,w,h)=Graph(spline,plane);
+        var (x,y,w,h)=chart ?? Graph(spline,plane);
         if (source?.GapOn!=null && recessed!=null)
             throw new ArgumentException("A recessed insert changes the measured gap. Use a projected gap or a flush insert.");
         var path=source?.Rim(inside);

@@ -845,3 +845,108 @@ A loop of unrelated trimmed surfaces in space, curved rim segments, holes
 within holes, non-graph overhangs and automatic layout over a whole vehicle
 remain separate work. The guide tolerance and sampled seam thresholds do
 not certify G3, styling acceptance or manufacturing offsets.
+
+## S7 · Claude mobile as an editable survey
+
+The original `demos/cars/pipeline/coupe.py` evaluates a smooth field in
+metres. `scripts/fit-coupe.py` takes a survey along rays from
+(2210, 0, −1000) mm through the XY plane. It continues the side, nose and
+rear below the sill without the original floor intersection so a ray can
+start inside. The traced boundary cuts four wheel arches and ends at the
+cladding, 60 mm above the original floor function. This leaves 10 mm
+beyond the floor blend. The front ducts moved up 20 mm after the
+boundary checker caught a crossing on the left.
+The roof and body lie on one chart, so changing the crown does not require
+refitting pairs of panels along a window edge.
+
+`fixtures/Canonical/EquationSurfaces/claude-mobile.firmament` contains
+all the survey inputs. Python is only needed to repeat the original survey
+or run the independent checks. The author can change proportions, track,
+wheelbase and a Function-driven lift law before editing local stations.
+The angular and profile stations for the tyres, rim lips, brake discs,
+hubs, split spokes, calipers and liners are explicit too. Mirror shells,
+handles, exhausts, louvers and simplified cabin furniture use the same
+spatial station interpolator.
+
+The body interpolates 481 × 269 samples after reflection, with a 483 × 271
+cubic control net. This is a dense design reference. It would be tedious
+to hand-fair the poles. A natural end condition on each row and column
+makes the joins across internal, simple knots C2. Each of the sixteen
+inlays is another trimmed face on the identical support. A shared edge
+between two different faces needs a SURFACE_CURVE even when both use the
+same support. Only two uses on one face describe a periodic seam.
+
+The regions are flush. Their polygonal station outlines have spline lifts
+and piecewise linear UV traces. The controls for physical panel clearance,
+open hems, returns and recessed inserts on smaller patches do not
+automatically carry over to this whole-car partition. The car is a surface
+study. Wheel and cabin sheets are separate, with no solid, mechanism,
+contact, stamping or manufacturing qualification. Paint, striping and
+pupils in the review are shader treatments. The STEP contains geometry.
+
+### Replay
+
+Run the following from the repository root after creating the local
+output directory. The survey uses NumPy and SciPy alongside the original
+demo modules. The independent checker uses FreeCAD Python with Part.
+Review also needs Pillow, ModernGL and a desktop OpenGL 3.3 context.
+
+```text
+python scripts/fit-coupe.py artifacts/local/s07/rebuilt.firmament
+aetheris build fixtures/Canonical/EquationSurfaces/claude-mobile.firmament --output artifacts/local/s07/car.step
+<FreeCAD Python> scripts/check-coupe.py artifacts/local/s07/car.step
+python scripts/review-coupe.py artifacts/local/s07/car.occt.json
+```
+
+The checker reads the AP242 export, tries a −0.8 mm surface offset on
+the 17-face coachwork and a 12 mm straight extrusion from a single sill
+edge, then writes and reads AP242 again. On FreeCAD 1.0.2 with OCCT 7.8.1
+both probes returned valid shapes. The latter spans about 44 mm of sill.
+A full bent flange would need a separate design. The revised car with
+a 2500 mm wheelbase and 25 mm roof lift also opened with 141 valid faces.
+The centre station measured 1299.09658 mm and the axle X stations were
+1009.22131 and 3509.22131 mm.
+
+### What changed the highlights
+
+A coarse 321 × 161 survey had 5.26° peak sampled reflection error
+against its continued skin. The denser version cut that to 1.32°
+on the same grid. Checking the *original* field, including its floor
+blend, and adding every trim midpoint exposed another source of error.
+The initial 180 mm cut was inside the rear floor blend. Peak estimated
+normal distance there was 1.067 mm, with 9.13° of reflection change.
+Continuing a clamped approximation to the floor inside the ray solver
+reduced the peak distance to 0.760 mm but made the reflection error
+worse at 13.82°. The cladding cut removes that transition from the
+exterior chart. Modelling the underside would require its own sheet.
+
+The independent review evaluates the post-exchange cubic nets and
+their derivatives, clips the sample grid to the recovered UV boundary
+and checks each trim midpoint. The length estimate is the magnitude of
+the original field divided by the magnitude of its numerical gradient.
+The reflection comparison uses a single fixed viewing direction.
+This samples the exterior, including the flush regions. It does not
+rate the accessories or certify styling quality from every viewpoint.
+
+### Result on the exchanged nominal model
+
+FreeCAD returned 125 shells, 141 faces, 2400 edges and 3648 pcurves
+both times. The coachwork shared 1248 edges. Surface area changed by
+0.000128 mm² over 30.013 m². The checker compares this numerical
+integral at relative tolerance 1e-10 and separately checks knot sequences,
+orientations, validity and pole positions. The largest pole motion was
+7.1e-10 mm. The rewrite expanded the file from 20 MB to 230 MB by
+emitting independent copies of the spline for the sixteen inlays.
+
+| Measurement over 78975 samples | 95th percentile | 99th percentile | Peak |
+| --- | ---: | ---: | ---: |
+| Estimated normal distance (mm) | 0.00125 | 0.00910 | 0.06143 |
+| Normal angle (degrees) | 0.0183 | 0.144 | 1.0063 |
+| Reflected direction (degrees) | 0.0270 | 0.219 | 1.5121 |
+
+Four views in `reflections.png` show uninterrupted bands over the
+roof and across the door outlines. Bands bunch and reverse around the
+arches and at the base of the windscreen. The largest sampled reflection
+difference was at (3796, 953, 426) mm on the rear flare.
+Improving that area calls for local fairing against the original design
+and a smaller support layout before any claim of Class A quality.

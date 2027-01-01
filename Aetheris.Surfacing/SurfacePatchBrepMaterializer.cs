@@ -15,7 +15,7 @@ public static partial class SurfacePatchBrepMaterializer
     /// a qualified STEP solid export. Clamped full-domain polynomial supports only.</summary>
     public static BrepBody MaterializeSheet(BSplineSurfaceWithKnots spline) => MaterializeSheet(spline,null);
 
-    public static BrepBody MaterializeSheet(PanelIr panel) => panel.SurfaceConstruction.OpeningSheet ?? MaterializeSheet(
+    public static BrepBody MaterializeSheet(PanelIr panel) => panel.SurfaceConstruction.PartitionedSheet ?? MaterializeSheet(
         panel.RealizedSpline ?? throw new ArgumentException("Expected a spline support."),
         panel.Trim);
 
@@ -75,7 +75,10 @@ public static partial class SurfacePatchBrepMaterializer
     internal static BrepBody SewOpening(IReadOnlyList<(BSplineSurfaceWithKnots,ProjectedTrim?)> sheets)
         => BuildSheets(sheets,fill:true);
 
-    private static BrepBody BuildSheets(IReadOnlyList<(BSplineSurfaceWithKnots Surface, ProjectedTrim? Trim)> sheets, IReadOnlyList<bool>? senses=null,bool fill=false)
+    internal static BrepBody Partition(BSplineSurfaceWithKnots surface,IReadOnlyList<ProjectedTrim> regions) =>
+        BuildSheets(regions.Select(t=>(surface,(ProjectedTrim?)t)).ToArray(),partition:true);
+
+    private static BrepBody BuildSheets(IReadOnlyList<(BSplineSurfaceWithKnots Surface, ProjectedTrim? Trim)> sheets, IReadOnlyList<bool>? senses=null,bool fill=false,bool partition=false)
     {
         var builder=new TopologyBuilder();
         var geometry=new BrepGeometryStore();
@@ -100,8 +103,8 @@ public static partial class SurfacePatchBrepMaterializer
                 || spline.KnotMultiplicitiesU[^1]!=spline.DegreeU+1 || spline.KnotMultiplicitiesV[0]!=spline.DegreeV+1
                 || spline.KnotMultiplicitiesV[^1]!=spline.DegreeV+1)
                 throw new ArgumentException("spline-sheet-support: Require a clamped polynomial support.");
-            var support=new SurfaceGeometryId(faces.Count+1);
-            geometry.AddSurface(support,SurfaceGeometry.FromBSplineSurfaceWithKnots(spline));
+            var support=new SurfaceGeometryId(partition ? 1 : faces.Count+1);
+            if (!partition || faces.Count==0) geometry.AddSurface(support,SurfaceGeometry.FromBSplineSurfaceWithKnots(spline));
             var loops=new List<LoopId>();
             var traces=new List<(CoedgeId Use,PcurveGeometry Trace)>();
             bool aligned=senses?[faces.Count] ?? true;
@@ -116,7 +119,7 @@ public static partial class SurfacePatchBrepMaterializer
                 {
                     var (name,curve,trace)=boundary[i];
                     var start=ids[i]; var end=ids[(i+1)%count];
-                    bool rim=fill || senses!=null || sheets.Count>1 && !name.StartsWith("Trim",StringComparison.Ordinal);
+                    bool rim=partition || fill || senses!=null || sheets.Count>1 && !name.StartsWith("Trim",StringComparison.Ordinal);
                     if(start==end || rim && seams.ContainsKey((start,end)))
                         throw new ArgumentException("A seam collapsed or runs in the same direction on both panels.");
                     EdgeId edge;
@@ -172,7 +175,9 @@ public static partial class SurfacePatchBrepMaterializer
             throw new ArgumentException("Panel solid has an open edge. Check the return and support seams.");
         if (fill && (seams.Values.Count(s=>s.Face==0)!=4 || seams.Values.Any(s=>s.Face>0)))
             throw new ArgumentException("Unmatched opening seam. Check the polygon and local patch boundaries.");
-        if (sheets.Count>1 && senses==null && sheets[0].Trim!=null)
+        if (partition && seams.Values.Any(edge=>edge.Face>0))
+            throw new ArgumentException("An insert is missing its matching skin edge.");
+        if (!partition && sheets.Count>1 && senses==null && sheets[0].Trim!=null)
         {
             var unmatched=seams.Where(s=>s.Value.Face>=0).ToArray();
             foreach(var (key,value) in unmatched)

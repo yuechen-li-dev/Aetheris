@@ -104,7 +104,7 @@ public static class SurfaceOpening
         if (pending.Count!=0) throw new ArgumentException("Unpaired opening edges. Check the outline.");
         return winner.Patch with
         {
-            OpeningSheet=SurfacePatchBrepMaterializer.SewOpening(sheets),
+            PartitionedSheet=SurfacePatchBrepMaterializer.SewOpening(sheets),
             Opening=new(skin.StableId,outline,plane,count,refinements,layout.Selected,layout.Trials,layout.Quads,
                 layout.Interior,winner.Score.Name,scores,samples.Length,tolerance,joins.ToArray()),
             Provenance=[new(id+":frame",skin.StableId,"fillG2"),new(id+":rim",outline,"opening")],

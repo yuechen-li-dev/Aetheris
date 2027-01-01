@@ -47,6 +47,11 @@ public static class HeightSurface
             Point(x0+(x1-x0)*u.Positions[i],y0+(y1-y0)*v.Positions[j],h)).ToArray()).ToArray();
         var spline = new BSplineSurfaceWithKnots(3,3,net,"UNSPECIFIED",false,false,false,
             u.Counts,v.Counts,u.Knots,v.Knots,"UNSPECIFIED");
+        return FromSpline(id,spline,SurfaceConstructionKind.HeightNet,"height-net");
+    }
+
+    internal static PanelConstruction FromSpline(string id,BSplineSurfaceWithKnots spline,SurfaceConstructionKind kind,string label)
+    {
         var jets = new CubicSurfaceJets(spline);
         var domain = new ParametricDomain(new(0,1),new(0,1));
         SurfaceDifferential Evaluate(double a,double b)
@@ -54,12 +59,14 @@ public static class HeightSurface
             var p = jets.Evaluate(a,b);
             return new(p.Point,p.Du,p.Dv,Direction3D.Create(p.Du.Cross(p.Dv)),false);
         }
-        var law = BoundedParametricPatch3.Procedural(id,domain,Evaluate,jets.Evaluate,"Authored cubic height net");
-        return new(id,SurfaceConstructionKind.HeightNet,domain,SurfaceGeometry.FromBSplineSurfaceWithKnots(spline),
+        var law = BoundedParametricPatch3.Procedural(id,domain,Evaluate,jets.Evaluate,kind==SurfaceConstructionKind.HeightNet ? "Authored cubic height net" : "Interpolated cubic station grid");
+        return new(id,kind,domain,SurfaceGeometry.FromBSplineSurfaceWithKnots(spline),
             law.EvaluatePoint,law,SurfaceMaterializationKind.ExactPolynomialBSpline,
-            new(0,0,0,heights.Count,heights[0].Count,"Authored height poles. No bound on external fit error.",id)
+            new(0,0,0,spline.ControlPoints.Count,spline.ControlPoints[0].Count,
+                kind==SurfaceConstructionKind.HeightNet ? "Authored height poles. No bound on external fit error." :
+                "Authored station interpolant. No bound on external fit error.",id)
             { InterpolationErrorBound=0 },
-            new(DevelopabilityKind.Indeterminate,"height net",null,0,"Developability is unqualified."),
-            [new(id,id,"height-net")]);
+            new(DevelopabilityKind.Indeterminate,label,null,0,"Developability is unqualified."),
+            [new(id,id,label)]);
     }
 }

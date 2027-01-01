@@ -69,9 +69,6 @@ internal static class TransverseBlindDrillToolCorridor
             // Include a small interval beyond the tip so contact with the bottom
             // never passes as a blind cut. Every crossed slab must clear the disk.
             var clearanceBottom = bottom - 2d * Tol;
-            if (stack.Feature.Operations.Any(o => (o.DraftRadians != 0d || o.LoopDraft is not null || o.Transition is not null)
-                    && o.From < local.Z - Tol && o.To > clearanceBottom))
-                return Fail("BlindDrillToolCorridorAxialVaryingSection: the tool interval must clear drafted or varying walls.", BlindDrillToolCorridorClassification.Unsupported);
             if (stack.Feature.Roof is { BandBase: { } roofBase } roof && local.Z > roofBase && clearanceBottom < roof.Top
                 && !roof.InFlatStrip(local.Y, radius + EntryInset))
                 return Fail("BlindDrillToolCorridorAxialRoofStrip: the tool disk must clear the edge of the milled strip.", BlindDrillToolCorridorClassification.Unsupported);
@@ -80,7 +77,18 @@ internal static class TransverseBlindDrillToolCorridor
             if (!Covers(axialSlabs, clearanceBottom, local.Z))
                 return Fail("BlindDrillToolCorridorAxialNoFloor: the drill point would reach or cross a free surface.", BlindDrillToolCorridorClassification.DisconnectedHostCorridor);
             foreach (var slab in axialSlabs)
-                if (!slab.MaterialRegions.Any(region => PrismaticSectionStackHoleTraversal.CheckDisk(
+                if (slab.UpperRegionSet is not null)
+                {
+                    // Walls that lean move past the tool on its way down. The square round the disk has to clear all they sweep.
+                    var (from, to) = (Math.Max(slab.From, clearanceBottom), Math.Min(slab.To, local.Z));
+                    if (slab.MaterialRegions.Count != 1)
+                        return Fail("BlindDrillToolCorridorAxialVaryingSection: the drilled height has separate islands with leaning walls.", BlindDrillToolCorridorClassification.Unsupported);
+                    var proof = QueryRectangle(slab, from, to, local.X - radius, local.X + radius, local.Y - radius, local.Y + radius, xAxis: true);
+                    if (proof.Classification != SectionRectangleCorridorClassification.FullyContained)
+                        return Fail($"BlindDrillToolCorridorAxialInterference: a leaning wall comes within the drill between {from:0.###} and {to:0.###} ({proof.Detail}).",
+                            BlindDrillToolCorridorClassification.FullRadiusTipClearanceFailed);
+                }
+                else if (!slab.MaterialRegions.Any(region => PrismaticSectionStackHoleTraversal.CheckDisk(
                     region, (local.X, local.Y), radius, slab.From, slab.To).Classification == SectionStackFootprintClassification.InsideMaterial))
                     return Fail($"BlindDrillToolCorridorAxialInterference: interval=[{slab.From:R},{slab.To:R}].", BlindDrillToolCorridorClassification.FullRadiusTipClearanceFailed);
             return new(feature.FeatureId, stack.Feature.Name, placement.ConstructionPlaneId, [mouth.X, mouth.Y, mouth.Z],
@@ -188,7 +196,7 @@ internal static class TransverseBlindDrillToolCorridor
                     // If it clears the corridor, containment at z0 holds throughout the interval.
                     var ends = new[] { lowStart, lowEnd, highStart, highEnd };
                     if (ends.Min(p => p.X) <= xmax + Tol && ends.Max(p => p.X) >= xmin - Tol
-                        && ends.Min(p => p.Y) <= ymax + Tol && ends.Max(p => p.Y) >= ymin - Tol)
+                        && ends.Min(p => p.Y) <= ymax + Tol && ends.Max(p => p.Y) >= ymin - Tol && !PassesBeside(ends))
                         return Proof(SectionRectangleCorridorClassification.Ambiguous, "moving-wall-bounds-overlap-corridor");
                     segments.Add(below with { Geometry = new LineArcLineSegment2D(lowStart, lowEnd) });
                 }
@@ -213,6 +221,16 @@ internal static class TransverseBlindDrillToolCorridor
 
         SectionRectangleCorridorProof Proof(SectionRectangleCorridorClassification classification, string detail) =>
             new(z0, z1, a, b, c, d, "FullRadiusClearance", classification, region.Provenance, detail);
+
+        // A slanted wall's box reaches far past the wall. Across its own direction it sweeps a strip.
+        bool PassesBeside((double X, double Y)[] wall)
+        {
+            var (nx, ny) = (wall[1].Y - wall[0].Y, wall[0].X - wall[1].X); var length = Math.Sqrt(nx * nx + ny * ny);
+            if (length <= Tol) return false;
+            double Across((double X, double Y) p) => (p.X * nx + p.Y * ny) / length;
+            var tool = new[] { (X: xmin, Y: ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax) }.Select(Across).ToArray(); var swept = wall.Select(Across).ToArray();
+            return tool.Min() > swept.Max() + Tol || tool.Max() < swept.Min() - Tol;
+        }
 
         static (double X, double Y) Interpolate((double X, double Y) lower, (double X, double Y) upper, double t) =>
             (double.Lerp(lower.X, upper.X, t), double.Lerp(lower.Y, upper.Y, t));

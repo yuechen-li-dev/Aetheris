@@ -959,6 +959,17 @@ positive and strictly smaller than the growth distance. The walls must
 remain distinct after the profile shift. This operation rejects a body
 without a qualifying mitre.
 
+#### Upright corners of one operation
+
+`where:` also takes one operation twice. It selects the corners where that operation's own walls meet, and leaves its rims alone:
+
+```firmament
+EdgeFinish<Fillet> Corners { where: Shell meets Shell; radius: 25mm }
+```
+
+On leaning walls this keeps one radius from top to bottom, while `Round` in the Profile gives a cone. A round that also runs along
+the floor cannot yet pass a corner where an inward and an outward corner meet, and is refused there.
+
 #### Selecting one cap
 
 In a constant-section Compose, resolve the edge selection from an exposed

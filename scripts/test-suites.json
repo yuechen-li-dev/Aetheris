@@ -6,6 +6,7 @@
     "Aetheris.Kernel.Firmament/Cnc/": ["Language", "Cnc"],
     "Aetheris.Kernel.Firmament/Drawing/": ["Drawing"],
     "Aetheris.Kernel.Firmament/Compare/": ["Import"],
+    "Aetheris.Kernel.Firmament/Decompile/": ["Import"],
     "Aetheris.Kernel.Firmament/Drafting/": ["Drawing"],
     "Aetheris.Kernel.Firmament/Assembly/": ["Assembly"],
     "Aetheris.Kernel.Firmament/Scene/": ["Assembly"],

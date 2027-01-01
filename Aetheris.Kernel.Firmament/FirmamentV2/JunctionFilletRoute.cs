@@ -369,6 +369,7 @@ internal static class JunctionFilletRoute
             var chamfered = capEdges.Where(pair => pair.Key.Chamfer).SelectMany(pair => pair.Value).ToHashSet();
             var rounded = UniformRounding.RoundSelectedEdges(body, edge =>
             {
+                static bool Upright(SurfaceGeometry s) => s.Plane is not { } plane || double.Abs(plane.Normal.ToVector().Z) < 1e-9;
                 static bool In(IReadOnlyList<Prism> side, Point3D p, SurfaceGeometry s) => side.Any(prism => prism.Holds(p, s));
                 double? radius = null;
                 Finish? first = null;
@@ -386,7 +387,8 @@ internal static class JunctionFilletRoute
                 {
                     var (aL, aR, bL, bR) = (In(left, edge.InsideA, edge.SurfaceA), In(right, edge.InsideA, edge.SurfaceA), In(left, edge.InsideB, edge.SurfaceB), In(right, edge.InsideB, edge.SurfaceB));
                     var t = touching[finish]; touching[finish] = (t.Left + (aL || bL ? 1 : 0), t.Right + (aR || bR ? 1 : 0));
-                    if (!(aL && !aR && bR && !bL || aR && !aL && bL && !bR)) continue;
+                    var corner = finish.Left == finish.Right && aL && bL && Upright(edge.SurfaceA) && Upright(edge.SurfaceB);
+                    if (!corner && !(aL && !aR && bR && !bL || aR && !aL && bL && !bR)) continue;
                     Claim(finish);
                 }
                 foreach (var (finish, edges) in capEdges)
@@ -602,10 +604,16 @@ internal static class JunctionFilletRoute
         bool Owns(FaceId face, Operand operand) => origins.TryGetValue(face, out var owner)
             && (operand.Role ? feature.Operations.Any(o => o.Name == owner.Operation && o.SemanticRole == operand.Name)
                 : owner.Operation == operand.Name);
+        // An operation meets itself where its own walls meet: at its upright corners, not at its rims.
+        bool Upright(FaceId face) => origins[face].Role == ComposeFaceRole.Side;
+        // A wall is built in storeys, and the seam between two of them is no corner.
+        bool OneWall(FaceId a, FaceId b) => body.TryGetFaceSurfaceGeometry(a, out var s) && body.TryGetFaceSurfaceGeometry(b, out var t) && s?.Plane is { } p && t?.Plane is { } q
+            && p.Normal.ToVector().Cross(q.Normal.ToVector()).Length < 1e-9 && double.Abs((q.Origin - p.Origin).Dot(p.Normal.ToVector())) < 1e-6;
         var incidences = body.Topology.Faces.SelectMany(face => face.LoopIds.SelectMany(loop => body.Topology.GetLoop(loop).CoedgeIds)
             .Select(id => (Edge: body.Topology.GetCoedge(id).EdgeId, Face: face.Id))).ToLookup(item => item.Edge, item => item.Face);
         return incidences.Where(uses => uses.Distinct().ToArray() is [var a, var b] &&
-            (Owns(a, finish.Left) && Owns(b, finish.Right) || Owns(b, finish.Left) && Owns(a, finish.Right)))
+            (Owns(a, finish.Left) && Owns(b, finish.Right) || Owns(b, finish.Left) && Owns(a, finish.Right))
+            && (finish.Left != finish.Right || Upright(a) && Upright(b) && !OneWall(a, b)))
             .Select(uses => uses.Key).OrderBy(id => id.Value).ToArray();
     }
 

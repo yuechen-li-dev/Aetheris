@@ -246,6 +246,7 @@ public static class CliRunner
                 "mcp" => McpCommand.Run(args[1..], Console.In, stdout, stderr),
                 "check" => ManufacturingCheckCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "diff" => RevisionDiffCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
+                "decompile" => DecompileCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "dxf" => DxfCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "measure" => FirmamentMeasureCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "inspect-3dm" => args.Length == 2 && IsHelpFlag(args[1]) ? WriteThreeDmHelp("inspect", stdout) : MissingThreeDmTool(stderr),
@@ -6016,6 +6017,7 @@ Model CanonicalPanel {
         stdout.WriteLine("  analyze    Analyze STEP topology and analytic surfaces.");
         stdout.WriteLine("  check      Check any part against machining, sheet metal, molding and printing limits.");
         stdout.WriteLine("  diff       Compare two revisions of a part by holes, faces, datums and tolerances.");
+        stdout.WriteLine("  decompile  Write an imported part's outlines, holes and rounds as construction geometry to model against.");
         stdout.WriteLine("  fea        Compile and solve a Firmament linear-elastic analysis and export Abaqus verification input.");
         stdout.WriteLine("  drawing    Compile production drawings or inspect/highlight PDFs with source-linked Drawing Notes.");
         stdout.WriteLine("  asm        Inspect, execute, import, and export Firmament V2 assemblies.");

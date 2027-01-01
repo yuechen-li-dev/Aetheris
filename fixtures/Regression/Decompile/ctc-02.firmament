@@ -1,0 +1,419 @@
+// NIST CTC-02 (testdata/step242/nist/CTC/nist_ctc_02_asme1_ap242-e2.stp), a drafted casting, rebuilt in part.
+// The first section is what `aetheris decompile` wrote. The second is the part, modeled against it.
+// Built: the hollow body, the foot ring with its recess and keyhole, the flange holes, and the floor, belly and foot rounds.
+// Still missing: the ears, the side bosses with their bores, the seal groove, the foot holes, and the upright corner rounds,
+// which cannot yet be combined with the floor rounds at the waist. Check progress with
+//   aetheris decompile <original.stp> --against <this.step>
+Model Ctc02Casting {
+    units: mm
+
+    // Landmarks of nist_ctc_02_asme1_ap242-e2.stp, 635 faces. Construction geometry only: nothing here becomes material.
+    // Size 680 x 860 x 400 mm, from (-340, -40, -360) to (340, 820, 40).
+    // maybe symmetric across X = 0: 628 of 635 faces repeat.
+    // Flat faces at Z: -360, -352, -330, -290, -41, 0, 40
+    // Flat faces at Y: -40, -32, 17, 25, 141, 149, 196, 376, 431, 439, 755, 763, 812, 820
+    // Flat faces at X: -270, -265, -257, -225, -195, -109, -101, -35, 35, 101, 109, 195, 225, 257, 265, 270
+    // Corners are where the walls would meet with their rounds taken off. Ordered from the largest footprint down.
+
+    Concept Struct Block1 on XY {
+        // MATERIAL inside this outline, drawn at Z = 0. Walls lean 2 deg; the outline gets larger toward +Z.
+        // Ends at Z = -330, R25 round along the walls.
+        // Corner rounds: all R25.
+        Polygon2 Block1Outline {
+            points: [
+                [-250mm, 0mm], [250mm, 0mm], [250mm, 400mm], [175mm, 530mm],
+                [175mm, 780mm], [-175mm, 780mm], [-175mm, 530mm], [-250mm, 400mm]
+            ]
+        }
+    }
+
+    Concept Struct Opening2 on XY {
+        // EMPTY inside this outline, drawn at Z = 0. Walls lean 2 deg; the outline gets larger toward +Z.
+        // Ends at Z = -290, R25 round along the walls.
+        // Ends at Z = 0.
+        // maybe a hollow: all 8 flat walls run 40 mm from the walls of Block1.
+        // Corner rounds: all R25.
+        Polygon2 Opening2Outline {
+            points: [
+                [-209.976mm, 40.024mm], [209.976mm, 40.024mm], [209.976mm, 389.282mm], [134.976mm, 519.282mm],
+                [134.976mm, 739.976mm], [-134.976mm, 739.976mm], [-134.976mm, 519.282mm], [-209.976mm, 389.282mm]
+            ]
+        }
+    }
+
+    Concept Struct Block3 on XY {
+        // MATERIAL inside this outline, drawn at Z = -360. Walls lean 3 deg; the outline gets larger toward +Z.
+        // Ends at Z = -360.
+        // Ends at Z = -330, R10 round along the walls.
+        Polygon2 Block3Outline {
+            points: [
+                [-135mm, 115mm], [135mm, 115mm], [135mm, 365mm], [82.5mm, 465mm],
+                [-82.5mm, 465mm], [-135mm, 365mm]
+            ]
+        }
+    }
+
+    Concept Struct Opening4 on XY {
+        // EMPTY inside this outline, drawn at Z = -352. Walls are square.
+        // Ends at Z = -360.
+        // Ends at Z = -352.
+        // Corner rounds: all R18.
+        Polygon2 Opening4Outline {
+            points: [
+                [-109mm, 141mm], [109mm, 141mm], [109mm, 358.59mm], [66.785mm, 439mm],
+                [-66.785mm, 439mm], [-109mm, 358.59mm]
+            ]
+        }
+    }
+
+    Concept Struct Block5 on XY {
+        // MATERIAL inside this outline, drawn at Z = -360. Walls are square.
+        // Ends at Z = -360.
+        // Ends at Z = -352.
+        // maybe a fill: all 6 flat walls run 8 mm from the walls of Opening4.
+        // Corner rounds: all R10.
+        Polygon2 Block5Outline {
+            points: [
+                [-101mm, 149mm], [101mm, 149mm], [101mm, 356.617mm], [61.949mm, 431mm],
+                [-61.949mm, 431mm], [-101mm, 356.617mm]
+            ]
+        }
+    }
+
+    Concept Struct Opening6 on XY {
+        // EMPTY inside this outline, drawn at Z = -360. Walls lean 3 deg; the outline gets smaller toward +Z.
+        // Ends at Z = -360.
+        // Ends at Z = -330, R8 round along the walls.
+        // Corner rounds: all R8.
+        Polygon2 Opening6Outline {
+            points: [
+                [-90mm, 160mm], [90mm, 160mm], [90mm, 353.906mm], [55.3mm, 420mm],
+                [-55.3mm, 420mm], [-90mm, 353.906mm]
+            ]
+        }
+    }
+
+    Concept Struct Block7 on XY {
+        // MATERIAL inside this outline, drawn at Z = 40. Walls lean 3 deg; the outline gets larger toward +Z.
+        // Except: side 8-1 leans 0.
+        // Ends on a flat tilted 5 deg through (274.906, 196.902, -45.695), outward normal [0.08715574, 0, -0.9961947], R10 round along the walls.
+        // Ends at Z = 40.
+        // Corner rounds: R10 at 2 3 4 5 6 7; the others are sharp.
+        Polygon2 Block7Outline {
+            points: [
+                [270mm, 37.657mm], [340mm, 50mm], [340mm, 140mm], [305mm, 146.171mm],
+                [305mm, 253.829mm], [340mm, 260mm], [340mm, 350mm], [270mm, 362.343mm]
+            ]
+        }
+    }
+
+    Concept Struct Block8 on XY {
+        // MATERIAL inside this outline, drawn at Z = 40. Walls lean 3 deg; the outline gets larger toward +Z.
+        // Except: side 1-2 leans 0.
+        // Ends on a flat tilted 5 deg through (-262.363, 231.687, -46.792), outward normal [-0.08715574, 0, -0.9961947], R10 round along the walls.
+        // Ends at Z = 40.
+        // maybe the reflection of Block7 across X = 0.
+        // Corner rounds: R10 at 3 4 5 6 7 8; the others are sharp.
+        Polygon2 Block8Outline {
+            points: [
+                [-270mm, 37.657mm], [-270mm, 362.343mm], [-340mm, 350mm], [-340mm, 260mm],
+                [-305mm, 253.829mm], [-305mm, 146.171mm], [-340mm, 140mm], [-340mm, 50mm]
+            ]
+        }
+    }
+
+    Concept Struct Opening9 on XY {
+        // EMPTY inside this outline, drawn at Z = -290. Walls are square.
+        // Ends at Z = -330.
+        // Ends at Z = -290.
+        // Corner rounds: R15 at 1 2 5 6; the others are sharp.
+        Point2 Opening9P1 { position: [-35mm, 196mm] }
+        Point2 Opening9P2 { position: [35mm, 196mm] }
+        Point2 Opening9P3 { position: [35mm, 237.266mm] }
+        Point2 Opening9P4 { position: [35mm, 334.734mm] }
+        Point2 Opening9P5 { position: [35mm, 376mm] }
+        Point2 Opening9P6 { position: [-35mm, 376mm] }
+        Point2 Opening9P7 { position: [-35mm, 334.734mm] }
+        Point2 Opening9P8 { position: [-35mm, 237.266mm] }
+        Line2 Opening9S1 { from: Opening9P8; to: Opening9P1 }
+        Line2 Opening9S2 { from: Opening9P1; to: Opening9P2 }
+        Line2 Opening9S3 { from: Opening9P2; to: Opening9P3 }
+        Point2 Opening9C4 { position: [0mm, 286mm] }
+        Arc2 Opening9S4 { center: Opening9C4; from: Opening9P3; to: Opening9P4 } // R60
+        Line2 Opening9S5 { from: Opening9P4; to: Opening9P5 }
+        Line2 Opening9S6 { from: Opening9P5; to: Opening9P6 }
+        Line2 Opening9S7 { from: Opening9P6; to: Opening9P7 }
+        Point2 Opening9C8 { position: [0mm, 286mm] }
+        Arc2 Opening9S8 { center: Opening9C8; from: Opening9P7; to: Opening9P8 } // R60
+    }
+
+    Concept Struct Block10 on XY {
+        // MATERIAL inside this outline, drawn at Z = 40. Walls lean 3 deg; the outline gets larger toward +Z.
+        // Except: side 1-2 leans 0.
+        // Ends on a flat tilted 5 deg through (-187.363, 635.313, -46.792), outward normal [-0.08715574, 0, -0.9961947], R10 round along the walls.
+        // Ends at Z = 40.
+        // Corner rounds: R10 at 3 4; the others are sharp.
+        Polygon2 Block10Outline {
+            points: [
+                [-195mm, 561.657mm], [-195mm, 702.343mm], [-265mm, 690mm], [-265mm, 574mm]
+            ]
+        }
+    }
+
+    Concept Struct Block11 on XY {
+        // MATERIAL inside this outline, drawn at Z = 40. Walls lean 3 deg; the outline gets larger toward +Z.
+        // Except: side 4-1 leans 0.
+        // Ends on a flat tilted 5 deg through (215.446, 589.342, -44.335), outward normal [0.08715574, 0, -0.9961947], R10 round along the walls.
+        // Ends at Z = 40.
+        // maybe the reflection of Block10 across X = 0.
+        // Corner rounds: R10 at 2 3; the others are sharp.
+        Polygon2 Block11Outline {
+            points: [
+                [195mm, 561.657mm], [265mm, 574mm], [265mm, 690mm], [195mm, 702.343mm]
+            ]
+        }
+    }
+
+    Concept Struct Oval1 on YZ {
+        // Ellipse at X = 265, half axes 120 x 90 (fits to 8E-14 mm). Its wall leans 3 deg.
+        Point2 Oval1Center { position: [200mm, -185mm] }
+    }
+
+    Concept Struct Oval2 on YZ {
+        // Ellipse at X = -265, half axes 120 x 90 (fits to 4E-14 mm). Its wall leans 3 deg.
+        Point2 Oval2Center { position: [200mm, -185mm] }
+    }
+
+    Concept Struct Turned1 {
+        // 6X round recess, dia 60 at its flat end Z = -41. Sites are (X, Y).
+        Points<Point2> Sites {
+            S1: Point2(-302mm, 97mm);
+            S2: Point2(-302mm, 302mm);
+            S3: Point2(-227mm, 635mm);
+            S4: Point2(227mm, 635mm);
+            S5: Point2(302mm, 97mm);
+            S6: Point2(302mm, 302mm);
+        }
+    }
+
+    Concept Struct Turned2 {
+        // 1X round boss, dia 200 at its flat end Y = -40, wall leans 3 deg. Sites are (X, Z).
+        Points<Point2> Sites {
+            S1: Point2(0mm, -140mm);
+        }
+    }
+
+    Concept Struct Turned3 {
+        // 1X round boss, dia 200 at its flat end Y = 820, wall leans 3 deg. Sites are (X, Z).
+        Points<Point2> Sites {
+            S1: Point2(0mm, -140mm);
+        }
+    }
+
+    Concept Struct Hole1 {
+        // 30X hole from Z = 0 toward -Z: dia 10.1 for 30, then 118 deg cone dia 10.1 to 0. Sites are (X, Y).
+        // maybe laid out from Block1Outline: 30 of 30 sit 20 mm from its sides.
+        Points<Point2> Sites {
+            S1: Point2(-230mm, 60mm);
+            S2: Point2(-230mm, 135mm);
+            S3: Point2(-230mm, 210mm);
+            S4: Point2(-230mm, 285mm);
+            S5: Point2(-230mm, 360mm);
+            S6: Point2(-207mm, 435mm);
+            S7: Point2(-185mm, 20mm);
+            S8: Point2(-169mm, 500mm);
+            S9: Point2(-155mm, 560mm);
+            S10: Point2(-155mm, 635mm);
+            S11: Point2(-155mm, 710mm);
+            S12: Point2(-110mm, 20mm);
+            S13: Point2(-110mm, 760mm);
+            S14: Point2(-35mm, 20mm);
+            S15: Point2(-35mm, 760mm);
+            S16: Point2(35mm, 20mm);
+            S17: Point2(35mm, 760mm);
+            S18: Point2(110mm, 20mm);
+            S19: Point2(110mm, 760mm);
+            S20: Point2(155mm, 560mm);
+            S21: Point2(155mm, 635mm);
+            S22: Point2(155mm, 710mm);
+            S23: Point2(169mm, 500mm);
+            S24: Point2(185mm, 20mm);
+            S25: Point2(207mm, 435mm);
+            S26: Point2(230mm, 60mm);
+            S27: Point2(230mm, 135mm);
+            S28: Point2(230mm, 210mm);
+            S29: Point2(230mm, 285mm);
+            S30: Point2(230mm, 360mm);
+        }
+    }
+
+    Concept Struct Hole2 {
+        // 22X hole from Z = -360 toward +Z: dia 8.38 for 25, then 118 deg cone dia 8.38 to 0. Sites are (X, Y).
+        // maybe laid out from Block3Outline: 22 of 22 sit 13 mm from its sides.
+        Points<Point2> Sites {
+            S1: Point2(-122mm, 128mm);
+            S2: Point2(-122mm, 176mm);
+            S3: Point2(-122mm, 224mm);
+            S4: Point2(-122mm, 272mm);
+            S5: Point2(-122mm, 320mm);
+            S6: Point2(-122mm, 361.795mm);
+            S7: Point2(-97.952mm, 407.6mm);
+            S8: Point2(-74.642mm, 452mm);
+            S9: Point2(-74mm, 128mm);
+            S10: Point2(-25mm, 128mm);
+            S11: Point2(-25mm, 452mm);
+            S12: Point2(25mm, 128mm);
+            S13: Point2(25mm, 452mm);
+            S14: Point2(74mm, 128mm);
+            S15: Point2(74.642mm, 452mm);
+            S16: Point2(97.952mm, 407.6mm);
+            S17: Point2(122mm, 128mm);
+            S18: Point2(122mm, 176mm);
+            S19: Point2(122mm, 224mm);
+            S20: Point2(122mm, 272mm);
+            S21: Point2(122mm, 320mm);
+            S22: Point2(122mm, 361.795mm);
+        }
+    }
+
+    Concept Struct Hole3 {
+        // 10X hole from X = -265 toward +X: dia 8.38 for 25, then 118 deg cone dia 8.38 to 0. Sites are (Y, Z).
+        Points<Point2> Sites {
+            S1: Point2(112mm, -185mm);
+            S2: Point2(126.83mm, -225mm);
+            S3: Point2(126.83mm, -145mm);
+            S4: Point2(171.1mm, -253mm);
+            S5: Point2(171.1mm, -117mm);
+            S6: Point2(228.9mm, -253mm);
+            S7: Point2(228.9mm, -117mm);
+            S8: Point2(273.17mm, -225mm);
+            S9: Point2(273.17mm, -145mm);
+            S10: Point2(288mm, -185mm);
+        }
+    }
+
+    Concept Struct Hole4 {
+        // 10X hole from X = 265 toward -X: dia 8.38 for 25, then 118 deg cone dia 8.38 to 0. Sites are (Y, Z).
+        Points<Point2> Sites {
+            S1: Point2(112mm, -185mm);
+            S2: Point2(126.83mm, -225mm);
+            S3: Point2(126.83mm, -145mm);
+            S4: Point2(171.1mm, -253mm);
+            S5: Point2(171.1mm, -117mm);
+            S6: Point2(228.9mm, -253mm);
+            S7: Point2(228.9mm, -117mm);
+            S8: Point2(273.17mm, -225mm);
+            S9: Point2(273.17mm, -145mm);
+            S10: Point2(288mm, -185mm);
+        }
+    }
+
+    Concept Struct Hole5 {
+        // 6X hole from Z = 40 toward -Z, through: dia 22 for 81. Sites are (X, Y).
+        // maybe laid out from Block1Outline: 6 of 6 sit 52 mm from its sides.
+        Points<Point2> Sites {
+            S1: Point2(-302mm, 97mm);
+            S2: Point2(-302mm, 302mm);
+            S3: Point2(-227mm, 635mm);
+            S4: Point2(227mm, 635mm);
+            S5: Point2(302mm, 97mm);
+            S6: Point2(302mm, 302mm);
+        }
+    }
+
+    Concept Struct Hole6 {
+        // 2X hole from Z = 0 toward -Z: dia 12 for 25, then 118 deg cone dia 12 to 0. Sites are (X, Y).
+        Points<Point2> Sites {
+            S1: Point2(-150mm, 755mm);
+            S2: Point2(216mm, 25mm);
+        }
+    }
+
+    Concept Struct Hole7 {
+        // 1X hole from Y = -40 toward +Y, through: dia 120 for 8, then dia 40 for 49, then dia 75 for 8, then dia 115 for 21.921. Sites are (X, Z).
+        Points<Point2> Sites {
+            S1: Point2(0mm, -140mm);
+        }
+    }
+
+    Concept Struct Hole8 {
+        // 1X hole from Y = 820 toward -Y, through: dia 120 for 8, then dia 40 for 49, then dia 75 for 8, then dia 115 for 21.921. Sites are (X, Z).
+        Points<Point2> Sites {
+            S1: Point2(0mm, -140mm);
+        }
+    }
+
+    Concept Struct Hole9 {
+        // 1X hole from X = -201.507 toward -X, through: dia 115 for 23.493, then dia 52 for 32, then dia 100 for 8. Sites are (Y, Z).
+        Points<Point2> Sites {
+            S1: Point2(200mm, -185mm);
+        }
+    }
+
+    Concept Struct Hole10 {
+        // 1X hole from X = 201.507 toward +X, through: dia 115 for 23.493, then dia 52 for 32, then dia 100 for 8. Sites are (Y, Z).
+        Points<Point2> Sites {
+            S1: Point2(200mm, -185mm);
+        }
+    }
+
+    // ROUNDS, apart from the corner rounds above:
+    //   R25 inside: Opening2 end to Opening2 wall
+    //   R25 outside: Block1 end to Block1 wall
+    //   R10 inside: Block1 wall to Block11 wall
+    //   R10 inside: Block1 wall to Block10 wall
+    //   R10 inside: Block1 wall to Block8 wall
+    //   R10 inside: Block1 wall to Block7 wall
+    //   R10 outside: Block11 end to Block11 wall
+    //   R10 outside: Block10 end to Block10 wall
+    //   R10 outside: Block8 end to Block8 wall
+    //   R10 outside: Block7 end to Block7 wall
+    //   R10 inside: Block1 end to Block3 wall
+    //   R10 inside: Block1 wall to Oval1 wall
+    //   R10 inside: Block1 wall to Block7 end
+    //   R10 inside: Block1 wall to Turned2
+    //   R10 inside: Block1 wall to Oval2 wall
+    //   R10 inside: Block1 wall to Block8 end
+    //   R10 inside: Block1 wall to Block10 end
+    //   R10 inside: Block1 wall to Turned3
+    //   R10 inside: Block1 wall to Block11 end
+    //   R8 inside: Opening6 end to Opening6 wall
+    //   R6 inside: Block11 wall to Opening2 end
+    //   R6 inside: Block7 wall to Opening2 end
+    //   R6 inside: Block8 wall to Opening2 end
+    //   R6 inside: Block10 wall to Opening2 end
+    // Every face is explained by something above.
+
+    // ---------------------------------------------------------------- the part, written against the landmarks above
+    Static wall: Length = 40mm
+    Static bodyDraft: Angle = 2deg
+    Static footDraft: Angle = 3deg
+    Static footHeight: Length = 30mm
+    Static sealDepth: Length = 8mm
+
+    Profile Body using Block1 { Loop Outer { Block1Outline |> TraceLoop } }
+    // Opening2: the body's own outline, one wall thickness in.
+    Profile Cavity using Block1 { Loop Outer { Block1Outline |> TraceLoop |> Inset(wall / Cos(bodyDraft)) } }
+    Profile Foot using Block3 { Loop Outer { Block3Outline |> TraceLoop } }
+    Profile SealOuter using Opening4 { Loop Outer { Opening4Outline |> TraceLoop |> Round(18mm) } }
+    // Removes are drawn where they open upward, so the recess is taken in by its own draft.
+    Profile Recess using Opening6 { Loop Outer { Opening6Outline |> TraceLoop |> Inset(footHeight * Tan(footDraft)) |> Round(8mm) } }
+    Profile Keyhole using Opening9 { Loop Outer { Opening9S1 |> Opening9S2 |> Opening9S3 |> Opening9S4 |> Opening9S5 |> Opening9S6 |> Opening9S7 |> Opening9S8 |> Close } }
+
+    Compose Casting {
+      Base Shell { profile: Body; from: -330mm; to: 0mm; neutral: 0mm; draft: -1 * bodyDraft; role: Stock }
+      Add Ring { profile: Foot; from: -360mm; to: -330mm; draft: -1 * footDraft }
+      Pocket Inside { on: Top; profile: Cavity; depth: 330mm - wall; draft: bodyDraft }
+      Remove Mouth { profile: Recess; from: -360mm; to: -330mm; draft: -1 * footDraft }
+      Remove Keyway { profile: Keyhole; from: -330mm; to: -290mm; draft: 0deg }
+    }
+    Feature FlangeTap(site: Point2) -> Hole<Shaft> { return Hole<Shaft> { on: +Z; center: site; diameter: 10.1mm; end: ShaftDepth(30mm) } }
+    Feature Dowel(site: Point2) -> Hole<Shaft> { return Hole<Shaft> { on: +Z; center: site; diameter: 12mm; end: ShaftDepth(25mm) } }
+    Modify Casting {
+      Pattern Flange over Hole1.Sites { site => FlangeTap(site: site) }
+      Pattern Dowels over Hole6.Sites { site => Dowel(site: site) }
+      EdgeFinish<Fillet> FootJoint { where: Ring meets Shell; radius: 10mm }
+      EdgeFinish<Fillet> FloorRound { on: Inside.Floor; target: Boundary; radius: 25mm }
+      EdgeFinish<Fillet> BellyRound { on: Shell.Bottom; target: Boundary; radius: 25mm }
+    }
+}

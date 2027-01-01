@@ -31,6 +31,10 @@ Flat patterns, seams and a solver that sews them on a body. A T-shirt, a T-shirt
 - [Writing garment patterns](garments/garments.md)
 - [Starting from GarmentCode sewing patterns](garments/garmentcode.md)
 
+## Rebuilding imported parts
+
+- [Landmarks](decompile.md): an imported part written out as construction geometry to model against, and a check of what the rebuild lacks.
+
 ## Exterior reconstruction
 
 - [Cylinder fit](cylinder-fit.md) checks the radial deviation of a triangular side wall, including the interior of each facet.

@@ -2061,7 +2061,15 @@ internal static partial class LocalRounding
         return refusals.FirstOrDefault(refusal => refusal is not null);
     }
 
-    /// <summary>Each planar face's new loops keep their winding and do not cross one another.</summary>
+    private static bool Encloses(List<(double X, double Y)> outline, (double X, double Y) p)
+    {
+        var inside = false;
+        for (int i = 0, j = outline.Count - 1; i < outline.Count; j = i++)
+            if (outline[i].Y > p.Y != outline[j].Y > p.Y && p.X < (outline[j].X - outline[i].X) * (p.Y - outline[i].Y) / (outline[j].Y - outline[i].Y) + outline[i].X) inside = !inside;
+        return inside;
+    }
+
+    /// <summary>Each planar face's new loops keep their winding, do not cross one another, and keep its holes inside it.</summary>
     private static Refusal? Planar(double[] radii, double tol, Dictionary<FaceId, Support> supports,
         Dictionary<EdgeId, Shape> built, HashSet<EdgeId> verbatim, Dictionary<FaceId, List<List<(EdgeId Edge, bool Reversed)>>> loops, HashSet<EdgeId> contacts)
     {
@@ -2078,9 +2086,11 @@ internal static partial class LocalRounding
                 edges.SelectMany(e => { var pts = e.Shape.Points(24).ToList(); if (e.Reversed) pts.Reverse(); return pts.Take(pts.Count - 1); }).Select(Flat).ToList();
             var total = 0d;
             var segments = new List<((double X, double Y) P, (double X, double Y) Q, EdgeId Edge)>();
+            var outlines = new List<List<(double X, double Y)>>();
             for (var i = 0; i < newLoops.Count; i++)
             {
                 var polyline = Polyline(newLoops[i].Select(e => (built[e.Edge], e.Reversed)));
+                outlines.Add(polyline);
                 if (double.Abs(Area(polyline)) <= tol * tol)
                     return TooLarge(radii, $"the rounding shrinks a boundary of face {face.Value} to nothing").Refusal;
                 total += Area(polyline);
@@ -2113,6 +2123,10 @@ internal static partial class LocalRounding
                         return TooLarge(radii, $"the rounding makes the boundaries of face {face.Value} cross").Refusal;
                 }
             }
+            // Boundaries that do not meet can still have passed one another: a hole whose whole mouth the round covers.
+            var around = outlines.Where(o => Area(o) * supports[face].Sense > 0).ToArray();
+            if (outlines.Any(hole => Area(hole) * supports[face].Sense < 0 && !around.Any(outer => Encloses(outer, hole[0]))))
+                return TooLarge(radii, $"the rounding covers a hole in face {face.Value}").Refusal;
             return null;
         }
     }

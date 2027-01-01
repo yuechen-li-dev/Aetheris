@@ -5,11 +5,23 @@ using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Geometry;
 using Aetheris.Kernel.Core.Math;
+using Aetheris.Kernel.Core.Results;
 using Aetheris.Kernel.Core.Visualization;
 
 namespace Aetheris.Kernel.Firmament.Drawing;
 
-internal sealed record DrawingProjectionBody(string OccurrenceIdentity, string DefinitionIdentity, BrepBody Body);
+/// <summary>A section plane square to the view: what lies nearer than <paramref name="Depth"/> along the view direction
+/// is removed. Hatch spacing is in sheet millimetres at the scale the view will finally have.</summary>
+internal sealed record DrawingSectionCut(double Depth, double HatchSpacing = 2.5, double? AtScale = null);
+
+internal sealed record DrawingProjectionBody(string OccurrenceIdentity, string DefinitionIdentity, BrepBody Body)
+{
+    private KernelResult<DisplayTessellationResult>? seen, cut;
+    /// <summary>The mesh that hides edges, or the finer one a section is cut from; made once for all the views of this body.</summary>
+    internal KernelResult<DisplayTessellationResult> Mesh(bool section) => section
+        ? cut ??= BrepDisplayTessellator.Tessellate(Body, DisplayTessellationOptions.Default with { AngularToleranceRadians = Math.PI / 36, MaximumSegments = 1024, Presentation = true })
+        : seen ??= BrepDisplayTessellator.Tessellate(Body);
+}
 
 /// <summary>Exact B-rep edges plus a bounded display-mesh occlusion oracle. The mesh decides
 /// only visibility intervals; it never replaces the authoritative edge geometry.</summary>
@@ -31,7 +43,8 @@ internal static class DrawingProjectionEngine
         IReadOnlyList<double> directionSource,
         IReadOnlyList<string> pmi,
         DrawingRect viewport,
-        DrawingLocationIr location)
+        DrawingLocationIr location,
+        DrawingSectionCut? cut = null)
     {
         var direction = Normalize(new Vector3D(directionSource[0], directionSource[1], directionSource[2]));
         var upCandidate = Math.Abs(direction.Z) > .9 ? new Vector3D(0, 1, 0) : new Vector3D(0, 0, 1);
@@ -44,6 +57,8 @@ internal static class DrawingProjectionEngine
 
         var raw = new List<RawEdge>();
         var triangles = new List<Triangle>();
+        // A wall seen edge-on hides nothing but is cut all the same.
+        var sectioned = new List<Triangle>();
         var unsupported = new List<string>();
         foreach (var projectionBody in bodies.OrderBy(body => body.OccurrenceIdentity, StringComparer.Ordinal))
         {
@@ -74,7 +89,7 @@ internal static class DrawingProjectionEngine
             // The admitted tessellator is the deterministic support-family bound. Avoid a
             // wall-clock cutoff here: timeout-dependent partial patches would make DrawingIR
             // depend on machine load and violate reproducible HLR evidence.
-            var meshResult = BrepDisplayTessellator.Tessellate(body);
+            var meshResult = projectionBody.Mesh(cut is not null);
             var mesh = meshResult.IsSuccess ? meshResult.Value : new DisplayTessellationResult([], [], meshResult.Diagnostics.Select(diagnostic =>
                 new DisplayFaceMaterializationDiagnostic(null, null, "Tessellate", diagnostic.Source ?? diagnostic.Code.ToString(), diagnostic.Message)).ToArray());
             foreach (var diagnostic in mesh.FaceDiagnostics ?? [])
@@ -90,7 +105,9 @@ internal static class DrawingProjectionEngine
                 for (var index = 0; index + 2 < patch.TriangleIndices.Count; index += 3)
                 {
                     var corners = new[] { patch.TriangleIndices[index], patch.TriangleIndices[index + 1], patch.TriangleIndices[index + 2] };
-                    var s = corners.Select(c => patch.Normals[c].Dot(direction)).ToArray();
+                    // A seam lying exactly on the contour reads as ±1e-17 on its two sides; both must read as zero or neither
+                    // side crosses and the contour is lost.
+                    var s = corners.Select(c => patch.Normals[c].Dot(direction)).Select(v => Math.Abs(v) < 1e-9 ? 0 : v).ToArray();
                     var crossings = new List<Point3D>();
                     for (var k = 0; k < 3; k++)
                     {
@@ -114,13 +131,25 @@ internal static class DrawingProjectionEngine
                 var a = Camera(patch.Positions[patch.TriangleIndices[index]]);
                 var b = Camera(patch.Positions[patch.TriangleIndices[index + 1]]);
                 var c = Camera(patch.Positions[patch.TriangleIndices[index + 2]]);
+                if (cut is not null) sectioned.Add(new(a, b, c, "", ""));
                 if (Math.Abs(Cross(a, b, c)) > 1e-12)
                     triangles.Add(new(a, b, c, $"{projectionBody.OccurrenceIdentity}:face:{patch.FaceId.Value}:triangle:{index / 3}", $"{projectionBody.OccurrenceIdentity}:{patch.FaceId.Value}"));
             }
         }
+        var outline = new List<List<CameraPoint>>();
+        if (cut is not null)
+        {
+            // Everything nearer than the plane is taken away. The material it passes through is the region between the
+            // plane's crossings with the part's mesh, and hides what lies behind it.
+            outline = CutOutline(sectioned, cut.Depth);
+            raw = raw.SelectMany(e => Behind(e, cut.Depth)).ToList();
+            triangles = triangles.SelectMany(t => Behind(t, cut.Depth)).ToList();
+        }
+        var outlineSegments = outline.SelectMany(loop => loop.Zip(loop.Skip(1), (a, b) => (A: a, B: b))).ToArray();
+        bool InCut(double x, double y) => InsideCut(outlineSegments, x, y);
         if (raw.Count == 0) throw new InvalidOperationException("drawing-projection-no-exact-edges");
 
-        var all = raw.SelectMany(edge => edge.Points).ToArray();
+        var all = raw.SelectMany(edge => edge.Points).Concat(outline.SelectMany(l => l)).ToArray();
         var minX = all.Min(point => point.X); var maxX = all.Max(point => point.X);
         var minY = all.Min(point => point.Y); var maxY = all.Max(point => point.Y);
         var modelWidth = Math.Max(1e-9, maxX - minX); var modelHeight = Math.Max(1e-9, maxY - minY);
@@ -171,6 +200,7 @@ internal static class DrawingProjectionEngine
                     AddIntersection(a, b, triangle.B, triangle.C, cuts);
                     AddIntersection(a, b, triangle.C, triangle.A, cuts);
                 }
+                foreach (var (p, q) in outlineSegments) AddIntersection(a, b, p, q, cuts);
                 var ordered = cuts.Where(value => value >= 0 && value <= 1).Order().Aggregate(new List<double>(), (values, value) =>
                 { if (values.Count == 0 || Math.Abs(values[^1] - value) > 1e-8) values.Add(value); return values; });
                 splitPoints += Math.Max(0, ordered.Count - 2);
@@ -179,7 +209,8 @@ internal static class DrawingProjectionEngine
                     var from = ordered[interval - 1]; var to = ordered[interval];
                     if (to - from < 1e-8) continue;
                     var midpoint = Lerp(a, b, (from + to) / 2);
-                    var hidden = near.Any(triangle => Contains(triangle, midpoint.X, midpoint.Y, out var depth) && depth > midpoint.Depth + 1e-5);
+                    var hidden = near.Any(triangle => Contains(triangle, midpoint.X, midpoint.Y, out var depth) && depth > midpoint.Depth + 1e-5)
+                        || cut is not null && midpoint.Depth < cut.Depth - 1e-3 && InCut(midpoint.X, midpoint.Y);
                     if (hidden) hiddenSegments++; else visibleSegments++;
                     if (hidden && hiddenPolicy == DrawingHiddenLinePolicy.VisibleOnly) { Flush(); continue; }
                     var start = Lerp(a, b, from); var end = Lerp(a, b, to);
@@ -194,6 +225,9 @@ internal static class DrawingProjectionEngine
             Flush();
         }
         }
+        foreach (var (loop, index) in outline.Select((l, i) => (l, i)))
+            primitives.Add(new($"section:outline:{index}", DrawingPrimitiveKind.CutEdge, loop.Select(Page).ToArray(), name, cut!.Depth));
+        if (cut is not null) primitives.AddRange(Hatching(outline.Select(l => (IReadOnlyList<DrawingPoint2>)l.Select(Page).ToArray()).ToArray(), cut.HatchSpacing * scale / Math.Max(1e-12, cut.AtScale ?? scale), name));
 
         var geometryBounds = new DrawingRect(originX + minX * scale, originY - maxY * scale, modelWidth * scale, modelHeight * scale);
         var anchors = pmi.ToDictionary(reference => reference, _ => geometryBounds.Center, StringComparer.Ordinal);
@@ -206,6 +240,136 @@ internal static class DrawingProjectionEngine
         return new DrawingViewIr(name, projection, hiddenPolicy, new(direction.X, direction.Y), directionSource, viewport, geometryBounds, scale,
             primitives, anchors, pmi, location, evidence)
         { Camera = new([right.X, right.Y, right.Z], [up.X, up.Y, up.Z], originX, originY) };
+    }
+
+    /// <summary>Lines at 45 degrees across the region the outlines enclose, by crossings left and right of each point.</summary>
+    internal static IEnumerable<DrawingProjectedPrimitiveIr> Hatching(IReadOnlyList<IReadOnlyList<DrawingPoint2>> outlines, double spacing, string owner, double slope = 1)
+    {
+        var segments = outlines.SelectMany(o => o.Zip(o.Skip(1), (a, b) => (A: a, B: b))).ToArray();
+        if (segments.Length == 0) yield break;
+        // In the turned frame u = (x + s y)/√2 runs along a line and v = (s x − y)/√2 across them.
+        var k = 1 / Math.Sqrt(2);
+        (double U, double V) Turn(DrawingPoint2 p) => ((p.X - slope * p.Y) * k, (slope * p.X + p.Y) * k);
+        DrawingPoint2 Back(double u, double v) => new((u + slope * v) * k, (v - slope * u) * k);
+        var turned = segments.Select(s => (A: Turn(s.A), B: Turn(s.B))).ToArray();
+        var low = turned.Min(s => Math.Min(s.A.V, s.B.V)); var high = turned.Max(s => Math.Max(s.A.V, s.B.V));
+        var number = 0;
+        for (var v = (Math.Floor(low / spacing) + .5) * spacing; v < high; v += spacing)
+        {
+            var hits = turned.Where(s => s.A.V <= v != s.B.V <= v).Select(s => s.A.U + (s.B.U - s.A.U) * (v - s.A.V) / (s.B.V - s.A.V)).Order().ToArray();
+            for (var i = 0; i + 1 < hits.Length; i += 2)
+                if (hits[i + 1] - hits[i] > .05)
+                    yield return new($"section:hatch:{number++}", DrawingPrimitiveKind.Hatch, [Back(hits[i], v), Back(hits[i + 1], v)], owner, 0);
+        }
+    }
+
+    private static bool InsideCut((CameraPoint A, CameraPoint B)[] outline, double x, double y)
+    {
+        var inside = false;
+        foreach (var (a, b) in outline)
+            if (a.Y > y != b.Y > y && x < a.X + (b.X - a.X) * (y - a.Y) / (b.Y - a.Y)) inside = !inside;
+        return inside;
+    }
+
+    private static List<List<CameraPoint>> CutOutline(List<Triangle> triangles, double depth)
+    {
+        var pieces = new List<(Point3D A, Point3D B)>();
+        foreach (var t in triangles)
+        {
+            var corners = new[] { t.A, t.B, t.C }; var hits = new List<Point3D>();
+            for (var k = 0; k < 3; k++)
+            {
+                var (p, q) = (corners[k], corners[(k + 1) % 3]);
+                if (p.Depth > depth == q.Depth > depth) continue;
+                // Both triangles on an edge must produce the same point, so interpolate from the same end.
+                if ((p.X, p.Y, p.Depth).CompareTo((q.X, q.Y, q.Depth)) > 0) (p, q) = (q, p);
+                var f = (depth - p.Depth) / (q.Depth - p.Depth);
+                hits.Add(new(p.X + (q.X - p.X) * f, p.Y + (q.Y - p.Y) * f, depth));
+            }
+            if (hits.Count == 2 && (hits[0] - hits[1]).Length > 1e-9) pieces.Add((hits[0], hits[1]));
+        }
+        // Two faces may sample their shared edge differently, so their cuts can miss each other by a chord's sagitta.
+        var chains = Join(ChainPieces(pieces), .06);
+        return chains.Select(chain => Simplify(chain.Select(p => new CameraPoint(p.X, p.Y, depth)).ToList())).ToList();
+    }
+
+    private static List<List<Point3D>> Join(List<List<Point3D>> chains, double reach)
+    {
+        bool Closed(List<Point3D> c) => (c[0] - c[^1]).Length < 1e-4;
+        // A crossing shorter than any edge is the plane grazing a vertex.
+        chains = chains.Where(c => c.Zip(c.Skip(1), (p, q) => (p - q).Length).Sum() > 1e-3).ToList();
+        var done = chains.Where(Closed).ToList(); var open = chains.Where(c => !Closed(c)).ToList();
+        while (open.Count > 0)
+        {
+            var chain = open[0]; open.RemoveAt(0); var turned = false;
+            while (true)
+            {
+                var end = chain[^1]; var best = (chain[0] - end).Length; var pick = -1; var reverse = false;
+                for (var i = 0; i < open.Count; i++)
+                {
+                    var (a, b) = ((open[i][0] - end).Length, (open[i][^1] - end).Length);
+                    if (a < best) { best = a; pick = i; reverse = false; }
+                    if (b < best) { best = b; pick = i; reverse = true; }
+                }
+                if (best > reach)
+                {
+                    if (turned) break;
+                    chain.Reverse(); turned = true; continue;
+                }
+                if (pick < 0) { chain.Add(chain[0]); break; }
+                chain.AddRange(reverse ? Enumerable.Reverse(open[pick]) : open[pick]); open.RemoveAt(pick);
+            }
+            done.Add(chain);
+        }
+        return done;
+    }
+
+    // Triangle edges split straight cuts into many pieces; drop points that lie on the line between their neighbours.
+    private static List<CameraPoint> Simplify(List<CameraPoint> points)
+    {
+        var kept = new List<CameraPoint> { points[0] };
+        for (var i = 1; i < points.Count - 1; i++)
+        {
+            var a = kept[^1]; var b = points[i]; var c = points[i + 1];
+            var length = Math.Sqrt(Math.Pow(c.X - a.X, 2) + Math.Pow(c.Y - a.Y, 2));
+            if (length < 1e-9 || Math.Abs(Cross(a, b, c)) / length > 1e-6) kept.Add(b);
+        }
+        kept.Add(points[^1]);
+        return kept;
+    }
+
+    private static IEnumerable<RawEdge> Behind(RawEdge edge, double depth)
+    {
+        var run = new List<CameraPoint>(); var part = 0;
+        for (var i = 0; i < edge.Points.Count; i++)
+        {
+            var p = edge.Points[i]; var inside = p.Depth <= depth;
+            if (i > 0 && edge.Points[i - 1].Depth <= depth != inside)
+            {
+                var q = edge.Points[i - 1]; var at = Lerp(q, p, (depth - q.Depth) / (p.Depth - q.Depth));
+                run.Add(at);
+                if (!inside) { if (run.Count > 1) yield return edge with { Id = edge.Id + ":behind:" + part++, Points = run.ToArray() }; run = []; }
+            }
+            if (inside) run.Add(p);
+        }
+        if (run.Count > 1) yield return part == 0 && run.Count == edge.Points.Count ? edge : edge with { Id = edge.Id + ":behind:" + part, Points = run.ToArray() };
+    }
+
+    private static IEnumerable<Triangle> Behind(Triangle t, double depth)
+    {
+        var corners = new[] { t.A, t.B, t.C };
+        if (corners.All(c => c.Depth <= depth)) { yield return t; yield break; }
+        if (corners.All(c => c.Depth > depth)) yield break;
+        var polygon = new List<CameraPoint>();
+        for (var k = 0; k < 3; k++)
+        {
+            var p = corners[k]; var q = corners[(k + 1) % 3];
+            if (p.Depth <= depth) polygon.Add(p);
+            if (p.Depth <= depth != q.Depth <= depth) polygon.Add(Lerp(p, q, (depth - p.Depth) / (q.Depth - p.Depth)));
+        }
+        for (var i = 1; i + 1 < polygon.Count; i++)
+            if (Math.Abs(Cross(polygon[0], polygon[i], polygon[i + 1])) > 1e-12)
+                yield return t with { A = polygon[0], B = polygon[i], C = polygon[i + 1] };
     }
 
     /// <summary>Joins contour pieces that share an end point into polylines, in a deterministic order.</summary>

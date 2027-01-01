@@ -1,0 +1,23 @@
+Model WeldedBracket {
+  units: mm
+  Rect2 RibBox { center: [0mm, 0mm]; size: [60mm, 8mm] }
+  Profile outline = Rect2 { center: [0mm, 0mm]; size: [80mm, 60mm] }
+  Profile rib { Loop Outer { RibBox |> TraceLoop } }
+  Compose body {
+    Base stock { profile: outline; from: 0mm; to: 10mm; role: Stock }
+    Add web { profile: rib; from: 10mm; to: 40mm; role: Boss }
+  }
+  Modify body {
+    Hole<Shaft> bore { on: face(stock.Top); center: [25mm, 18mm]; diameter: 10mm; end: ThroughAll }
+  }
+  Pmi {
+    Datum A { target: face(-Z) }
+    HoleDiameter BoreSize { target: bore; value: 10mm; tolerance: PlusMinus(0.02mm) }
+    SurfaceFinish BoreFinish { target: bore; roughness: 0.4um; process: MaterialRemoval }
+    SurfaceFinish BaseFinish { target: face(-Z); roughness: 125uin; lay: Parallel }
+    Weld WebSeam {
+      between: [face(stock.Top), face(body.Side("profile:rib.Outer.Top"))]
+      type: Fillet; size: 5mm; length: 40mm; process: "GMAW"
+    }
+  }
+}

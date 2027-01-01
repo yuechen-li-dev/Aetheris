@@ -38,14 +38,33 @@ public static partial class FirmamentDrawingCompiler
         var defined = GenerateFromStep(step, name, sourceDocument, expectedPmi, outputDirectory, options);
         // Only where the planner can't define the part (its geometry or PMI is outside the families it completes); a
         // layout or requirement conflict is a real failure, not a reason to fall back.
-        string[] undefined = ["drawing-definition-incomplete", "drawing-definition-pmi-unsupported", "drawing-pmi-family-unsupported"];
-        if (defined.IsSuccess || !defined.Diagnostics.Any(d => undefined.Any(code => d.StartsWith(code, StringComparison.Ordinal)))) return defined;
+        if (defined.IsSuccess || Shortfall(defined) is not { } reason) return defined;
+        var model = GenerateFromStep(step, name, sourceDocument, expectedPmi, outputDirectory, options with { ModelDimensions = true, ReferenceReason = reason });
+        if (model.IsSuccess) return model;
         return GenerateFromStep(step, name, sourceDocument, expectedPmi, outputDirectory, options with
         {
             ReferenceOnly = true,
-            ReferenceReason = defined.Diagnostics.First(d => undefined.Any(code => d.StartsWith(code, StringComparison.Ordinal)))
+            ReferenceReason = reason
         });
     }
+
+    /// <summary>The most a STEP part or Firmament part supports: a complete definition when the planner proves one; else
+    /// sheets dimensioned from the model, with the file's own tolerances beside the features they name; else reference
+    /// views. Requirements that contradict each other or the geometry stop all three.</summary>
+    public static DrawingCompileResult GenerateBest(string sourcePath, string outputDirectory, DrawingSignoffIr? signoff, DrawingGenerationOptions options)
+    {
+        var complete = Generate(sourcePath, outputDirectory, signoff, options);
+        if (complete.IsSuccess || Shortfall(complete) is not { } reason) return complete;
+        // Authored bundles say which sheet carries which requirement; the reference sheets honour that.
+        var model = Generate(sourcePath, outputDirectory, signoff, options with { ModelDimensions = true, ReferenceReason = reason });
+        if (model.IsSuccess || options.LinearToleranceMillimetres is not null || options.AngularToleranceDegrees is not null || options.Material is not null) return model;
+        return Generate(sourcePath, outputDirectory, signoff, options with { ReferenceOnly = true, ReferenceReason = model.Diagnostics.FirstOrDefault() ?? reason });
+    }
+
+    // What the complete-definition planner cannot cover. Anything else it reports is a real conflict.
+    private static string? Shortfall(DrawingCompileResult result) => result.Diagnostics.FirstOrDefault(d => ShortfallCodes.Any(code => d.StartsWith(code, StringComparison.Ordinal)));
+    private static readonly string[] ShortfallCodes = ["drawing-definition-incomplete", "drawing-definition-pmi-unsupported", "drawing-pmi-family-unsupported",
+        "drawing-pmi-units-unsupported", "drawing-pmi-target-unlocated", "drawing-pmi-value-unavailable", "drawing-layout-impossible"];
 
     public static IReadOnlyList<DrawingPmiBundle> AuthoredPmiBundles(FirmamentStepExportResult product)
         => product.RuntimeAdmissionDocument?.BoundPmi?.Bundles ?? [];
@@ -119,11 +138,11 @@ public static partial class FirmamentDrawingCompiler
             && !inspected.Items.Any(item => item.EntityId == entity.Id) && !inspected.StandardMirrors.Contains(entity.Id)).Select(entity => $"#{entity.Id}:{entity.Name}").ToArray();
         if (unsupportedPmi.Length > 0) return Failure($"drawing-pmi-family-unsupported: These AP242 semantic entities require a qualified readback adapter: {string.Join(", ", unsupportedPmi)}. They were not omitted from a successful drawing.");
         // A manufacturing drawing states requirements; reference dimensions are for reference sheets.
-        if (!options.ReferenceOnly) inspected = inspected with { Items = inspected.Items.Where(i => !i.Reference).ToArray() };
+        if (!options.ReferenceOnly && !options.ModelDimensions) inspected = inspected with { Items = inspected.Items.Where(i => !i.Reference).ToArray() };
         // Records read through the AP242 schema (foreign producers) carry every measure converted to millimetres and
         // radians from its own unit; Aetheris' native subset is read in file units and needs a millimetre file.
         var schemaRead = inspected.Items.All(i => i.Target.StartsWith("shape-aspect:", StringComparison.Ordinal));
-        if (inspected.Items.Count > 0 && Math.Abs(parsed.Value.SourceMillimetresPerUnit - 1) > 1e-12 && !(options.ReferenceOnly && schemaRead))
+        if (inspected.Items.Count > 0 && Math.Abs(parsed.Value.SourceMillimetresPerUnit - 1) > 1e-12 && !((options.ReferenceOnly || options.ModelDimensions) && schemaRead))
             return Failure("drawing-pmi-units-unsupported: Semantic PMI generation currently requires millimetre AP242 measures. Geometry-only reference views can use normalized imported units.");
 
         var body = imported.Value;
@@ -135,6 +154,9 @@ public static partial class FirmamentDrawingCompiler
             var plate = MountDefinition.Read(body, inspected.Items, faceMap);
             return MountSheets(path, source, name, sourceKind, body, inspected.Items, plate, signoff, options, outputDirectory);
         }
+        if (options.ModelDimensions)
+            return options.Bundles.Count > 0 ? Failure("drawing-definition-incomplete: The source assigns its requirements to named bundles, which the reference sheets follow.")
+                : GenerateModelSheets(path, source, name, sourceKind, outputDirectory, signoff, options, body, faceMap, inspected, parsed.Value);
         if ((options.ReferenceOnly ? ValidateReferencePmi(inspected.Items, faceMap) : ValidateDrawingPmi(inspected.Items, faceMap)) is { } pmiError) return Failure(pmiError);
         var membership = DrawingPmiBundle.Resolve(options.Bundles, inspected.Items);
         DrawingCompileResult Finish(DrawingIr? nominal) => nominal is not null && membership.Count == 0
@@ -721,7 +743,7 @@ public static partial class FirmamentDrawingCompiler
             ? "" : Visualization.PmiDrafting.SizePrefix(item);
 
     /// <summary>One PMI schedule row: ID, characteristic, requirement in millimetres (angles in degrees), datums, source.</summary>
-    private static IReadOnlyList<string> ScheduleRow(string id, Step242SemanticPmiInspectionItem item, double? nominalFromModel)
+    internal static IReadOnlyList<string> ScheduleRow(string id, Step242SemanticPmiInspectionItem item, double? nominalFromModel)
     {
         var angle = item.ValueUnit == "rad";
         string N(double v) => (angle ? (v * 180 / Math.PI).ToString("0.####", CultureInfo.InvariantCulture) + "°" : v.ToString("0.####", CultureInfo.InvariantCulture));
@@ -730,7 +752,7 @@ public static partial class FirmamentDrawingCompiler
         var characteristic = item.Kind switch
         {
             "Datum" => "DATUM FEATURE",
-            "Annotation" => "NOTE",
+            "Annotation" => item.Role switch { Step242NoteRoles.Finish => "SURFACE FINISH", Step242NoteRoles.Weld => "WELD", _ => "NOTE" },
             "Dimension" or "Diameter" => diameter ? "SIZE (DIAMETER)" : angle ? "ANGLE" : kind is "linear distance" or "distance" ? "DISTANCE" : "SIZE (" + (item.DimensionKind ?? "LINEAR").ToUpperInvariant() + ")",
             var other => string.Concat(other.Select((c, i) => i > 0 && char.IsUpper(c) ? " " + c : c.ToString())).ToUpperInvariant()
         };

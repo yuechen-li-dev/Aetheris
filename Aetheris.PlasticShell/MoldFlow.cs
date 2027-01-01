@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep.Queries;
 using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.PlasticShell;
@@ -27,7 +28,7 @@ internal static class MoldFlow
         public Point3D Centre(int c) => Origin + new Vector3D((c % Nx + 0.5) * Step, (c / Nx % Ny + 0.5) * Step, (c / (Nx * Ny) + 0.5) * Step);
     }
 
-    public static Grid Sample(MoldMeshRays mesh, Point3D min, Point3D max, double thinnest, Func<int, double> wallOf)
+    public static Grid Sample(BrepMeshRays mesh, Point3D min, Point3D max, double thinnest, Func<int, double> wallOf)
     {
         var extent = max - min;
         var h = double.Max(thinnest / 3, double.Cbrt(extent.X * extent.Y * extent.Z / CellBudget));
@@ -69,7 +70,7 @@ internal static class MoldFlow
         return new(origin, min, h, nx, ny, nz, inside, wall, cells);
     }
 
-    public static MoldFlowEvidence? Fill(MoldMeshRays mesh, Grid grid,
+    public static MoldFlowEvidence? Fill(BrepMeshRays mesh, Grid grid,
         IReadOnlyList<(string Name, Point3D At)> gates, IReadOnlySet<int> cosmetic)
     {
         if (gates.Count == 0 || grid.Cells == 0) return null;

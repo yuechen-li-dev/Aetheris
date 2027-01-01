@@ -162,6 +162,8 @@ public static partial class FirmamentDrawingCompiler
         var measured = preliminary.Performance with { RenderMilliseconds = renderWatch.Elapsed.TotalMilliseconds, PdfMilliseconds = pdfWatch.Elapsed.TotalMilliseconds };
         var drawing = preliminary with { Performance = new(0, 0, 0, 0, 0, 0) };
         var json = JsonSerializer.Serialize(drawing, JsonOptions); File.WriteAllText(irPath, json, new UTF8Encoding(false));
+        var textPath = Path.Combine(output, $"{stem}.md"); File.WriteAllText(textPath, DrawingTextWriter.Render(drawing), new UTF8Encoding(false));
+        var dxfPath = Path.Combine(output, $"{stem}.dxf"); File.WriteAllText(dxfPath, DrawingDxfWriter.Render(drawing), Encoding.ASCII);
         var pptxWatch = Stopwatch.StartNew(); DrawingPptxWriter.WriteDrawing(drawing, pptxPath, includeReviews: false); pptxWatch.Stop();
         var checkedDrawingLabels = DrawingExportAudit.Verify(drawing, pdfPath, svgPath, pptxPath);
         var reviewPptxMilliseconds = 0d; var dfmDeckMilliseconds = 0d;
@@ -190,7 +192,7 @@ public static partial class FirmamentDrawingCompiler
             pptxPerformance = new { drawingMilliseconds = pptxWatch.Elapsed.TotalMilliseconds, reviewProjectionMilliseconds = reviewPptxMilliseconds, dfmDeckMilliseconds }
         };
         File.WriteAllText(validationPath, JsonSerializer.Serialize(validation, JsonOptions), new UTF8Encoding(false));
-        return new(true, new(drawing, irPath, svgPath, pdfPath, validationPath, pptxPath, reviewPptxPath, dfmPptxPath, reviewIrPath, pdfHash, irHash, pptxHash), []);
+        return new(true, new(drawing, irPath, svgPath, pdfPath, validationPath, pptxPath, reviewPptxPath, dfmPptxPath, reviewIrPath, pdfHash, irHash, pptxHash) { TextPath = textPath, DxfPath = dxfPath }, []);
     }
 
     private static IReadOnlyList<DrawingPageIr> ProjectAndAllocate(IReadOnlyList<DrawingProjectionBody> bodies, ParsedDrawing drawing,

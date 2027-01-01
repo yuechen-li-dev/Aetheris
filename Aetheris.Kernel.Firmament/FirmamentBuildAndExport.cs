@@ -271,11 +271,15 @@ public static partial class FirmamentBuildAndExport
             expectedDatums += original.DatumCount; expectedDiameters += original.DimensionCount; expectedControls += original.GeometricToleranceCount;
         }
         var inspection = Step242SemanticPmiInspector.Inspect(export.StepText);
-        var authoredNotes = document.BoundPmi?.Controls.Where(record => record.Kind == FirmamentV2PmiKind.Note).ToArray() ?? [];
-        if (inspection.Success && authoredNotes.Any(note => !inspection.Items.Any(item => item.Kind == "Annotation" &&
-            item.Name == note.Name && item.Text == note.Text)))
-            return KernelResult<bool>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
-                "firmament-v2-pmi-note-export-missing: The STEP export did not preserve every authored part note.", "FirmamentV2.PmiExportParity")]);
+        var authoredNotes = document.BoundPmi?.Controls.Where(record => record.Kind is FirmamentV2PmiKind.Note or FirmamentV2PmiKind.SurfaceFinish or FirmamentV2PmiKind.Weld).ToArray() ?? [];
+        foreach (var note in inspection.Success ? authoredNotes : [])
+        {
+            var kept = inspection.Items.FirstOrDefault(i => i.Kind == "Annotation" && i.Name == note.Name && i.Text == note.Text);
+            if (kept is null || note.Kind != FirmamentV2PmiKind.Note && kept.GeometricFaceEntityIds.Count == 0)
+                return KernelResult<bool>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error, kept is null
+                    ? $"firmament-v2-pmi-note-export-missing: The STEP export did not preserve {note.Kind} '{note.Name}'."
+                    : $"firmament-v2-pmi-target-face-missing: {note.Kind} '{note.Name}' names {string.Join(" and ", note.Targets)}, and not every one of those is one face of the finished part. A face that another feature cuts in two loses its name. Name walls by their profile segment, such as face(body.Side(\"profile:Outline.Outer.Left\")).", "FirmamentV2.PmiExportParity")]);
+        }
         if (document.BoundPmi?.PolicyNote is { } summary && !inspection.Items.Any(i =>
             i.Kind == "Annotation" && i.Name == GeometricTolerancePolicy.NoteName && i.Text == summary))
             return KernelResult<bool>.Failure([new(KernelDiagnosticCode.ValidationFailed, KernelDiagnosticSeverity.Error,
@@ -3152,7 +3156,7 @@ public static partial class FirmamentBuildAndExport
     {
         var importedDistance = kind == FirmamentV2PmiKind.Distance && bound is { Targets.Count: 2 }
             && bound.Targets.All(t => ImportedFaceSelector.IsMatch(t) || t.StartsWith("face(", StringComparison.Ordinal));
-        var message = kind is not (FirmamentV2PmiKind.DatumPlane or FirmamentV2PmiKind.HoleDiameter or FirmamentV2PmiKind.Note or FirmamentV2PmiKind.Dimension or FirmamentV2PmiKind.Location or FirmamentV2PmiKind.Reference)
+        var message = kind is not (FirmamentV2PmiKind.DatumPlane or FirmamentV2PmiKind.HoleDiameter or FirmamentV2PmiKind.Note or FirmamentV2PmiKind.SurfaceFinish or FirmamentV2PmiKind.Weld or FirmamentV2PmiKind.Dimension or FirmamentV2PmiKind.Location or FirmamentV2PmiKind.Reference)
             && !importedDistance && Step242GeometricToleranceKinds.Find(kind.ToString()) is null
             ? $"firmament-v2-pmi-export-deferred: AP242 export for PMI record '{name}' ({kind.ToString().ToLowerInvariant()}) is deferred; use Datum, HoleDiameter or an admitted geometric control."
             : kind == FirmamentV2PmiKind.HoleDiameter && bound?.DatumRefs.Count > 0
@@ -3328,6 +3332,18 @@ public static partial class FirmamentBuildAndExport
             {
                 result.Add(new Step242SemanticPmiNote(pmi.Name, targetSolid, text));
             }
+            else if (pmi.Kind is FirmamentV2PmiKind.SurfaceFinish or FirmamentV2PmiKind.Weld && boundPmiByName.TryGetValue(pmi.Name, out var symbol) && symbol.Text is { } words)
+            {
+                // The requirement is on faces: a hole's own wall, or each face the record names.
+                int[] On(string end) => holeByName.TryGetValue(end, out var bored) ? ShaftFaces(bored.FeatureId)
+                    : symbol.HoleWallTarget is { } own && holeByName.TryGetValue(own.HoleName, out var walled) ? ShaftFaces(walled.FeatureId)
+                    : explicitFeatureIds?.GetValueOrDefault(end) is { } known ? ShaftFaces(known)
+                    : namedFaces?.GetValueOrDefault(end) ?? (body is null ? [] : IsConstructionFace(end) || targetBinding.InlineStep is not null ? TargetFaces(end)
+                        : FirmamentSelectorResolver.ResolveSupportPlaneFaces(body, ResolveV2DatumTarget(targetBinding, end)).Select(id => id.Value).ToArray());
+                var faces = symbol.Targets.Select(On).ToArray();
+                result.Add(new Step242SemanticPmiNote(pmi.Name, $"{targetSolid}.{pmi.Name}", words)
+                    { Role = pmi.Kind == FirmamentV2PmiKind.Weld ? Step242NoteRoles.Weld : Step242NoteRoles.Finish, GeometricFaceIds = faces.Any(f => f.Length == 0) ? [] : faces.SelectMany(f => f).Distinct().Order().ToArray() });
+            }
             else if (pmi.Kind == FirmamentV2PmiKind.DatumPlane)
             {
                 var construction = IsConstructionFace(pmi.Target);
@@ -3358,7 +3374,7 @@ public static partial class FirmamentBuildAndExport
             .Where(d => d.Face.HasValue && (d.SourceStableId == featureId || d.ParentStableId == featureId)
                 && d.Role is not (SemanticTopologyRole.HoleCounterboreWallFace or SemanticTopologyRole.HoleCountersinkWallFace or SemanticTopologyRole.HoleCounterboreShoulderFace or SemanticTopologyRole.HoleDrillPointFace))
             .Select(d => d.Face!.Value.Value).ToArray();
-        var holeSets = boundPmiByName.Values.Where(b => b.Targets.Count > 1 && b.Kind is not (FirmamentV2PmiKind.Distance or FirmamentV2PmiKind.Reference))
+        var holeSets = boundPmiByName.Values.Where(b => b.Targets.Count > 1 && b.Kind is not (FirmamentV2PmiKind.Distance or FirmamentV2PmiKind.Reference or FirmamentV2PmiKind.SurfaceFinish or FirmamentV2PmiKind.Weld))
             .ToDictionary(b => b.Name, b =>
             {
                 var ids = b.Targets.Select(t => holeByName.TryGetValue(t, out var h) ? h.FeatureId : explicitFeatureIds?.GetValueOrDefault(t)).ToArray();
@@ -3380,7 +3396,7 @@ public static partial class FirmamentBuildAndExport
             // The importer owns the source-entity -> BRep mapping; the exporter owns the inverse
             // BRep -> emitted-entity mapping. Preserve both boundaries.
             GeometricFaceIds = importedFaces.TryGetValue(item switch
-                { Step242SemanticPmiDatum d => d.Label, Step242SemanticPmiHole h => h.Name ?? "", Step242SemanticPmiGeometricTolerance g => g.Name, _ => "" }, out var faces)
+                { Step242SemanticPmiDatum d => d.Label, Step242SemanticPmiHole h => h.Name ?? "", Step242SemanticPmiGeometricTolerance g => g.Name, Step242SemanticPmiNote { Role: not null } n => n.FeatureId, _ => "" }, out var faces)
                 ? faces : item.GeometricFaceIds.Count > 0 ? item.GeometricFaceIds : item is Step242SemanticPmiDatum datum && body is not null
                 ? FirmamentSelectorResolver.ResolveSupportPlaneFaces(body, datum.Target).Select(id => id.Value).ToArray()
                 : (correspondence?.Descendants ?? [])

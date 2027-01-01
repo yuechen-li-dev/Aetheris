@@ -61,6 +61,7 @@ public static partial class Program
                 "stepInspectionPacket" => Inspection(request).Packet(request.Part!),
                 "closeStepInspection" => Inspections.Remove(request.SessionId ?? ""),
                 "prepareStepAssembly" => PrepareStepAssembly(request),
+                "compareParts" => CompareParts(request),
                 "readDxf" => ReadDxf(request),
                 "draftFea" => DraftFea(request),
                 "solveFea" => SolveFea(request),
@@ -406,7 +407,7 @@ public static partial class Program
         Aetheris.Kernel.Firmament.Cnc.QuoteLot[]? QuoteLots = null,
         string? FixtureSource = null, Aetheris.Kernel.Firmament.Cnc.InspectionProbe? Probe = null, bool AllowAccessTrial = false,
         bool StockPreview = false, Aetheris.Kernel.Firmament.Analysis.CrossedStudy? Study = null,
-        Aetheris.Kernel.Firmament.Analysis.CapabilityStudy? Capability = null, WebDrawing? Dxf = null);
+        Aetheris.Kernel.Firmament.Analysis.CapabilityStudy? Capability = null, WebDrawing? Dxf = null, IReadOnlyList<WebRevision>? Revisions = null);
 
     private static object AnalyzeCapability(WebRequest request)
     {

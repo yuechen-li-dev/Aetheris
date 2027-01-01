@@ -25,6 +25,8 @@ public sealed record Step242SemanticPmiInspectionItem(
     /// <summary>A reference (auxiliary) dimension, drawn in parentheses: not a requirement on the part.</summary>
     public bool Reference { get; init; }
     public string? AuthoredName { get; init; }
+    /// <summary>For an annotation that requires something of its faces: <c>finish</c> or <c>weld</c>.</summary>
+    public string? Role { get; init; }
     public double? Depth { get; init; }
     public IReadOnlyList<string> Modifiers { get; init; } = [];
     public IReadOnlyList<Step242PmiDatumFrame> DatumReferenceFrames { get; init; } = [];
@@ -120,6 +122,8 @@ public static class Step242SemanticPmiInspector
                 var name = propertyName["note:".Length..];
                 items.Add(new(entity.Id, "Annotation", name, target, null, null, null, null, [], String(property, 1)));
             }
+            else if (Step242NoteRoles.All.FirstOrDefault(role => propertyName.StartsWith(role + ":", StringComparison.Ordinal)) is { } role)
+                items.Add(new(entity.Id, "Annotation", propertyName[(role.Length + 1)..], target, null, null, null, null, [], String(property, 1)) { Role = role });
         }
 
         foreach (var entity in document.Entities.OrderBy(entity => entity.Id))

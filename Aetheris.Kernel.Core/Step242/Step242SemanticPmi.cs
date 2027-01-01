@@ -63,7 +63,18 @@ public sealed record Step242SemanticPmiDatum(
 public sealed record Step242SemanticPmiNote(
     string FeatureId,
     string Target,
-    string Text) : Step242SemanticPmi(FeatureId);
+    string Text) : Step242SemanticPmi(FeatureId)
+{
+    /// <summary>What the note requires of its faces, when it is more than words: see <see cref="Step242NoteRoles"/>.</summary>
+    public string? Role { get; init; }
+}
+
+/// <summary>Requirements carried as text on faces. Each has its own property name in the file, so it is read back as what it is.</summary>
+public static class Step242NoteRoles
+{
+    public const string Finish = "finish", Weld = "weld";
+    public static readonly IReadOnlyList<string> All = [Finish, Weld];
+}
 
 public sealed record Step242SemanticPmiGeometricTolerance(
     string FeatureId,

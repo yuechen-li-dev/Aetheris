@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep.Queries;
 using System.Globalization;
 using System.Text;
 using Aetheris.Kernel.Core.Judgment;
@@ -17,7 +18,7 @@ internal static class MoldAutoRib
 
     private sealed record Support(string Name, FirmamentInteriorFeatureReport Report, double X, double Y, double Outer, double? Core);
 
-    public static IReadOnlyList<MoldAutoRibEvidence> Judge(MoldIntent intent, MoldMeshRays mesh, MoldMeasurements baseline, double tolerance,
+    public static IReadOnlyList<MoldAutoRibEvidence> Judge(MoldIntent intent, BrepMeshRays mesh, MoldMeasurements baseline, double tolerance,
         IReadOnlyList<MoldLayout.Finding> layout, MoldFlowEvidence? baselineFlow, List<MoldDiagnostic> diagnostics)
     {
         var result = new List<MoldAutoRibEvidence>();
@@ -238,7 +239,7 @@ internal static class MoldAutoRib
     }
 
     private static IEnumerable<string> Check(MoldAutoRibRib rib, Support from, Support to, IReadOnlyList<Support> supports, IReadOnlyList<FirmamentInteriorFeatureReport> interior,
-        (Point3D Origin, Vector3D X, Vector3D Y, Vector3D Z) frame, double tip, bool downward, double height, double nominal, MoldMeshRays mesh, double tolerance)
+        (Point3D Origin, Vector3D X, Vector3D Y, Vector3D Z) frame, double tip, bool downward, double height, double nominal, BrepMeshRays mesh, double tolerance)
     {
         var (ux, uy) = ((to.X - from.X) / Distance(from, to), (to.Y - from.Y) / Distance(from, to));
         // Its corners lie in the boss walls: past the core, inside the outside.

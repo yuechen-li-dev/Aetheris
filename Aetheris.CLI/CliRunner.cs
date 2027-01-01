@@ -132,7 +132,7 @@ public static class CliRunner
         int? RigidRootCount = null);
     private const string TopLevelUsage = "Usage: aetheris <command> [options]";
     private const string BuildUsage = "Usage: aetheris build <file.firmament|file.firmasm> [--output <path>] [--state <sculpt-state>] [--locked] [--usd <part.usda> [--include-source]] [--json]\n       aetheris build <part.usda> [--output <path.step>] [--json]";
-    private const string MeshUsage = "Usage: aetheris mesh <file.firmament|file.firmfixture|file.firmasm|file.step> [--format stl|obj|glb|assembly-json|display-json] [--output <path>] [--step-output <path> (display-json only)] [--debug-ir <path>] [--json] (glb: MeshState sources, or STEP with its AP242 PMI as callouts)";
+    private const string MeshUsage = "Usage: aetheris mesh <file.firmament|file.firmfixture|file.firmasm|file.step> [--format stl|3mf|obj|glb|assembly-json|display-json] [--out <path>] [--step-output <path> (display-json only)] [--debug-ir <path>] [--json] (glb: MeshState sources, or STEP with its AP242 PMI as callouts)";
     private const string ValidateUsage = "Usage: aetheris validate <file.firmament|file.firmfixture> [--locked] [--forge-pack <path>] [--parse-only] [--explain] [--shadow [--ast]] [--json]";
     private const string InspectProfileUsage = "Usage: aetheris inspect-profile <file.firmament> [--json]";
     private const string InspectSpansUsage = "Usage: aetheris inspect-spans <file.firmament> --json";
@@ -164,8 +164,8 @@ public static class CliRunner
     private const string ExperimentalPrismaticCorpusUsage = "Usage: aetheris experimental prismatic-corpus --out-dir <dir> [--json]";
     private const string ExperimentalPrismaticMapUsage = "Usage: aetheris experimental prismatic-map --case <case> --rows <N> --cols <N> --json";
     private const string FeaUsage = "Usage: aetheris fea <vibration.firmament> [--strike x,y,z] [--solve value,... --source-out <file>] [--budget unknowns] [--out-dir <dir>] [--json]\n       aetheris fea <analysis.firmament> [--uniform] [--cells linear|quadratic] [--qualify] [--probe-mm name,x,y,z,X|Y|Z] [--require quantity] [--refinements 2..4] [--adapt-levels 1..6] [--adapt-budget <dof>] [--auto-mode] [--lattice <nx,ny,nz>] [--rotate <x,y,z-degrees>] [--experimental-preconditioner <identity|jacobi|block-jacobi|ic0>] [--experimental-equilibration <true|false>] [--out-dir <directory>] [--json]";
-    private const string DrawingUsage = "Usage: aetheris drawing <compile|generate> <drawing.firmament|part.firmament|model.step> --out-dir <directory> [--drawn-by <name> --date <yyyy-MM-dd>] [--checked-by <name> --checked-date <yyyy-MM-dd>] [--approved-by <name> --approved-date <yyyy-MM-dd>] [--json] | generate options: [--linear-tolerance <mm>] [--angular-tolerance <degrees>] [--material <name>] [--reference-only] | aetheris drawing <inspect|render|crop|notes> ...";
-    private const string SheetMetalUsage = "Usage: aetheris sheetmetal recognize <part.step> [--plan <recognition.json>] [--json] | aetheris sheetmetal recover-flat <part.step> --out-dir <directory> [--recognition-plan <recognition.json>] [--json] | aetheris sheetmetal compare-flat <recovered-flat.json> <native.firmament> [--semantic] [--json] | aetheris sheetmetal inspect <part.step|part.firmament> [--k-factor <0..1>] [--json] | aetheris sheetmetal paths <part.firmament> [--json] | aetheris sheetmetal recover <part.step> --out-dir <directory> [--json] | aetheris sheetmetal compare <part.step|part.firmament> <intent.firmament> [--semantic] [--json] | aetheris sheetmetal flatten <part.step|part.firmament> [--step <flat.step>] [--firmament <recovered.firmament>] [--svg <flat.svg>] [--k-factor <0..1>] [--json]";
+    private const string DrawingUsage = "Usage: aetheris drawing <compile|generate> <drawing.firmament|part.firmament|model.step> --out-dir <directory> [--drawn-by <name> --date <yyyy-MM-dd>] [--checked-by <name> --checked-date <yyyy-MM-dd>] [--approved-by <name> --approved-date <yyyy-MM-dd>] [--json] | generate options: [--linear-tolerance <mm>] [--angular-tolerance <degrees>] [--material <name>] [--reference-only | --complete-only] | aetheris drawing <inspect|render|crop|notes> ...";
+    private const string SheetMetalUsage = "Usage: aetheris sheetmetal recognize <part.step> [--plan <recognition.json>] [--json] | aetheris sheetmetal recover-flat <part.step> --out-dir <directory> [--recognition-plan <recognition.json>] [--json] | aetheris sheetmetal compare-flat <recovered-flat.json> <native.firmament> [--semantic] [--json] | aetheris sheetmetal inspect <part.step|part.firmament> [--k-factor <0..1>] [--json] | aetheris sheetmetal paths <part.firmament> [--json] | aetheris sheetmetal recover <part.step> --out-dir <directory> [--json] | aetheris sheetmetal compare <part.step|part.firmament> <intent.firmament> [--semantic] [--json] | aetheris sheetmetal flatten <part.step|part.firmament> [--step <flat.step>] [--dxf <flat.dxf>] [--firmament <recovered.firmament>] [--svg <flat.svg>] [--k-factor <0..1>] [--json]";
     private const string ExperimentalLoopChamferCorpusUsage = "Usage: aetheris experimental loop-chamfer-corpus --out-dir <dir> [--json]";
     private const string SculptureUsage = "Usage: aetheris sculpture build <sol-1.sculpture.json> [--out <sol-1.step>] [--evidence <sol-1.evidence.json>] [--preview <sol-1.preview.svg>] [--json]";
     private const string SectionChainUsage = "Usage: aetheris section-chain <build|inspect|validate> <file.firmament|flagship|flagship-g0|twist|two-profile> [--out <model.step>] [--json]";
@@ -243,6 +243,9 @@ public static class CliRunner
                 "lock" => DependencyLockCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "inspect" => RunInspect(args.Skip(1).ToArray(), stdout, stderr),
                 "preset" => PresetCommand.Run(args[1..], stdout, stderr),
+                "mcp" => McpCommand.Run(args[1..], Console.In, stdout, stderr),
+                "check" => ManufacturingCheckCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
+                "diff" => RevisionDiffCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "dxf" => DxfCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "measure" => FirmamentMeasureCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "inspect-3dm" => args.Length == 2 && IsHelpFlag(args[1]) ? WriteThreeDmHelp("inspect", stdout) : MissingThreeDmTool(stderr),
@@ -1215,11 +1218,12 @@ public static class CliRunner
         if(args[0]=="recover")return RunSheetMetalRecover(args.Skip(1).ToArray(),stdout,stderr);
         if(args[0]=="compare")return RunSheetMetalCompare(args.Skip(1).ToArray(),stdout,stderr);
         var operation=args[0];if(operation is not ("inspect" or "flatten" or "paths")||args.Length<2){stderr.WriteLine(SheetMetalUsage);return 1;}
-        var input=Path.GetFullPath(args[1]);string? output=null,flatStepOutput=null,firmamentOutput=null;var json=false;double? requestedK=null;
+        var input=Path.GetFullPath(args[1]);string? output=null,flatStepOutput=null,firmamentOutput=null,dxfOutput=null;var json=false;double? requestedK=null;
         for(var i=2;i<args.Length;i++)
         {
             if(args[i]=="--json"){json=true;continue;}
             if(args[i] is "--output" or "--out" or "--svg"&&i+1<args.Length){output=Path.GetFullPath(args[++i]);continue;}
+            if(args[i]=="--dxf"&&i+1<args.Length){dxfOutput=Path.GetFullPath(args[++i]);continue;}
             if(args[i]=="--step"&&i+1<args.Length){flatStepOutput=Path.GetFullPath(args[++i]);continue;}
             if(args[i]=="--firmament"&&i+1<args.Length){firmamentOutput=Path.GetFullPath(args[++i]);continue;}
             if(args[i]=="--k-factor"&&i+1<args.Length&&double.TryParse(args[++i],System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out var parsedK)&&parsedK>=0&&parsedK<=1){requestedK=parsedK;continue;}
@@ -1248,8 +1252,9 @@ public static class CliRunner
         }
         if(operation=="flatten")
         {
-            if(string.IsNullOrWhiteSpace(output)&&string.IsNullOrWhiteSpace(flatStepOutput)&&string.IsNullOrWhiteSpace(firmamentOutput)){stderr.WriteLine("sheetmetal flatten requires at least one of --step, --firmament, or --svg/--output.");return 1;}
+            if(string.IsNullOrWhiteSpace(output)&&string.IsNullOrWhiteSpace(flatStepOutput)&&string.IsNullOrWhiteSpace(firmamentOutput)&&string.IsNullOrWhiteSpace(dxfOutput)){stderr.WriteLine("sheetmetal flatten requires at least one of --step, --dxf, --firmament, or --svg/--output.");return 1;}
             if(output is not null)SheetMetalSvgRenderer.Write(output,flat);
+            try{if(dxfOutput is not null)SheetMetalDxfWriter.Write(dxfOutput,part,flat);}catch(InvalidOperationException refused){stderr.WriteLine(refused.Message);return 2;}
             if(flatStepOutput is not null&&!SheetMetalManufacturingArtifacts.WriteFlatStep(flatStepOutput,part,flat,out var stepDiagnostics)){WriteFailure(stepDiagnostics);return 2;}
             if(firmamentOutput is not null){var firmamentDirectory=Path.GetDirectoryName(firmamentOutput)!;Directory.CreateDirectory(firmamentDirectory);var recoverySource=Path.GetRelativePath(firmamentDirectory,input);File.WriteAllText(firmamentOutput,SheetMetalManufacturingArtifacts.WriteRecoveredFirmament(part,recoverySource));}
         }
@@ -1437,7 +1442,7 @@ Model CanonicalPanel {
     private static int RunDrawing(string[] args, TextWriter stdout, TextWriter stderr)
     {
         if (args.Length > 0 && args[0] is not ("compile" or "generate") && !IsHelpFlag(args[0])) return DrawingNotesCli.Run(args, stdout, stderr);
-        if (args.Length == 0 || IsHelpFlag(args[0]))
+        if (args.Length == 0 || IsHelpFlag(args[0]) || args.Length > 1 && args[0] is "compile" or "generate" && IsHelpFlag(args[1]))
         {
             CommandHelp.Write(args.Length == 0 ? stderr : stdout, DrawingUsage, "Compile an authored drawing or generate dimensioned drawing artifacts from a model. Rendering existing PDFs requires the optional drawing-notes renderer.", "aetheris drawing generate bracket.firmament --out-dir artifacts/local/drawing");
             return args.Length == 0 ? 1 : 0;
@@ -1452,10 +1457,12 @@ Model CanonicalPanel {
         var json = false;
         var signoffValues = new Dictionary<string, string>(StringComparer.Ordinal);
         var generationOptions = new DrawingGenerationOptions();
+        var completeOnly = false;
         for (var i = 2; i < args.Length; i++)
         {
             if (args[i] == "--out-dir" && i + 1 < args.Length) output = args[++i];
             else if (args[i] == "--json") json = true;
+            else if (args[i] == "--complete-only") completeOnly = true;
             else if (args[i] == "--reference-only") generationOptions = generationOptions with { ReferenceOnly = true };
             else if (args[i] == "--material" && i + 1 < args.Length) generationOptions = generationOptions with { Material = args[++i] };
             else if (args[i] == "--angular-tolerance" && i + 1 < args.Length)
@@ -1479,7 +1486,7 @@ Model CanonicalPanel {
             new(signoffValues.GetValueOrDefault("--approved-by"), signoffValues.GetValueOrDefault("--approved-date")));
         if (args[0] == "compile" && generationOptions != new DrawingGenerationOptions())
         { stderr.WriteLine("drawing-authored-options-unsupported: Generation options apply to drawing generate; authored requirements belong in its metadata."); return 1; }
-        var result = args[0] == "generate" ? FirmamentDrawingCompiler.Generate(source, output, signoff, generationOptions) : FirmamentDrawingCompiler.Compile(source, output, signoff);
+        var result = args[0] == "generate" ? completeOnly || generationOptions.ReferenceOnly ? FirmamentDrawingCompiler.Generate(source, output, signoff, generationOptions) : FirmamentDrawingCompiler.GenerateBest(source, output, signoff, generationOptions) : FirmamentDrawingCompiler.Compile(source, output, signoff);
         if (!result.IsSuccess)
         {
             if (json) stdout.WriteLine(JsonSerializer.Serialize(new { success = false, diagnostics = result.KernelDiagnostics().Select(d=>FirmamentBuildAdmissionValidation.Present(d,source,File.Exists(source)?File.ReadAllText(source):null)).ToArray() }, JsonOptions));
@@ -1487,8 +1494,8 @@ Model CanonicalPanel {
             return 1;
         }
         var artifacts = result.Artifacts!;
-        if (json) stdout.WriteLine(JsonSerializer.Serialize(new { success = true, artifacts.DrawingIrPath, artifacts.SvgPath, artifacts.PdfPath, artifacts.PptxPath, artifacts.ReviewPptxPath, artifacts.DfmReviewPptxPath, artifacts.ReviewIrPath, artifacts.ValidationPath, artifacts.PdfSha256, artifacts.DrawingIrSha256, artifacts.PptxSha256, pageCount = artifacts.Drawing.Pages.Count, layout = artifacts.Drawing.LayoutEvidence, definition = artifacts.Drawing.DefinitionEvidence }, JsonOptions));
-        else stdout.WriteLine($"Compiled Drawing '{artifacts.Drawing.Identity}' to PDF and native editable PPTX ({artifacts.Drawing.Pages.Count} A4 page(s)).");
+        if (json) stdout.WriteLine(JsonSerializer.Serialize(new { success = true, artifacts.DrawingIrPath, artifacts.TextPath, artifacts.DxfPath, artifacts.SvgPath, artifacts.PdfPath, artifacts.PptxPath, artifacts.ReviewPptxPath, artifacts.DfmReviewPptxPath, artifacts.ReviewIrPath, artifacts.ValidationPath, artifacts.PdfSha256, artifacts.DrawingIrSha256, artifacts.PptxSha256, pageCount = artifacts.Drawing.Pages.Count, layout = artifacts.Drawing.LayoutEvidence, definition = artifacts.Drawing.DefinitionEvidence }, JsonOptions));
+        else stdout.WriteLine($"Compiled Drawing '{artifacts.Drawing.Identity}' to PDF and native editable PPTX ({artifacts.Drawing.Pages.Count} {(artifacts.Drawing.Pages[0].WidthMillimetres > 300 ? "A3" : "A4")} page(s)).");
         if (!json && artifacts.Drawing.DefinitionEvidence is { } definition)
             stdout.WriteLine($"Nominal geometry complete: {definition.NominalGeometryComplete}; dimensional tolerances complete: {definition.DimensionalTolerancesComplete}; material specified: {definition.MaterialSpecified}; process capability verified: {definition.ProcessCapabilityVerified}.");
         return 0;
@@ -1801,19 +1808,21 @@ Model CanonicalPanel {
     private static int RunMesh(string[] args, TextWriter stdout, TextWriter stderr)
     {
         if (args.Length == 0 || IsHelpFlag(args[0])) { CommandHelp.Write(stdout, MeshUsage, "Build or import a part and export a display mesh. The target format must be admitted by the compiled product.", "aetheris mesh bracket.firmament --format stl --output bracket.stl"); return args.Length == 0 ? 1 : 0; }
-        var input = args[0]; var format = "stl"; string? output = null; string? debugIr = null; string? stepOutput = null; var json = false;
+        var input = args[0]; string? asked = null; string? output = null; string? debugIr = null; string? stepOutput = null; var json = false;
         for (var i = 1; i < args.Length; i++)
         {
             switch (args[i])
             {
-                case "--format" when i + 1 < args.Length: format = args[++i]; break;
-                case "--output" when i + 1 < args.Length: output = args[++i]; break;
+                case "--format" when i + 1 < args.Length: asked = args[++i]; break;
+                case "--output" or "--out" when i + 1 < args.Length: output = args[++i]; break;
                 case "--debug-ir" when i + 1 < args.Length: debugIr = args[++i]; break;
                 case "--step-output" when i + 1 < args.Length: stepOutput = args[++i]; break;
                 case "--json": json = true; break;
                 default: stderr.WriteLine($"Unknown mesh option '{args[i]}'."); stderr.WriteLine(MeshUsage); return 1;
             }
         }
+        // Without --format the output's own extension decides.
+        var format = asked ?? Path.GetExtension(output ?? "").ToLowerInvariant() switch { ".obj" => "obj", ".3mf" => "3mf", ".glb" => "glb", _ => "stl" };
         if (string.Equals(format, "display-json", StringComparison.OrdinalIgnoreCase))
         {
             if (debugIr is not null) { stderr.WriteLine("display-json does not support --debug-ir."); return 1; }
@@ -1873,9 +1882,9 @@ Model CanonicalPanel {
             }
             catch (InvalidOperationException error) { return WriteMeshFailure([error.Message], json, stepPath, stdout, stderr); }
         }
-        if (!string.Equals(format, "stl", StringComparison.OrdinalIgnoreCase) && !string.Equals(format, "obj", StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(format, "stl", StringComparison.OrdinalIgnoreCase) && !string.Equals(format, "3mf", StringComparison.OrdinalIgnoreCase) && !string.Equals(format, "obj", StringComparison.OrdinalIgnoreCase))
         {
-            stderr.WriteLine("Mesh supports binary STL, topology-preserving OBJ, assembly-json definition/occurrence meshes, and GLB with PMI callouts from STEP.");
+            stderr.WriteLine("Mesh supports binary STL, 3MF, topology-preserving OBJ, assembly-json definition/occurrence meshes, and GLB with PMI callouts from STEP.");
             return 1;
         }
         var fullInput = Path.GetFullPath(input);
@@ -1917,7 +1926,7 @@ Model CanonicalPanel {
         // The planner's document explains the plan; the file gets the flat faces as graded cells.
         var planned = document;
         document = SurfaceMeshIrTessellator.WithFlatCells(imported.Value, document);
-        var outputPath = Path.GetFullPath(output ?? Path.ChangeExtension(fullInput, string.Equals(format, "obj", StringComparison.OrdinalIgnoreCase) ? ".obj" : ".stl"));
+        var outputPath = Path.GetFullPath(output ?? Path.ChangeExtension(fullInput, "." + format.ToLowerInvariant()));
         Directory.CreateDirectory(Path.GetDirectoryName(outputPath)!);
         if (string.Equals(format, "obj", StringComparison.OrdinalIgnoreCase))
         {
@@ -1969,13 +1978,14 @@ Model CanonicalPanel {
         }
         var loweringWatch = System.Diagnostics.Stopwatch.StartNew();
         if (!SurfaceMeshIrTessellator.TryLowerToTriangleMesh(document, out var mesh, out var topology))
-            return WriteMeshFailure([$"SurfaceMeshIR could not lower the validated document to a watertight TriangleMesh for STL: cracks={topology.CrackCount}, nonmanifold={topology.NonManifoldEdgeCount}, nonmanifoldVertices={topology.NonManifoldVertexCount}, orientationConflicts={topology.OrientationConflictEdgeCount}, duplicates={topology.DuplicateTriangleCount}, zeroArea={topology.ZeroAreaTriangleCount}, connected={topology.IsConnected}, outward={topology.IsOutwardOriented}."], json, fullInput, stdout, stderr);
-        try { BinaryStlExporter.Export(outputPath, mesh, out topology); }
+            return WriteMeshFailure([$"SurfaceMeshIR could not lower the validated document to a watertight TriangleMesh: cracks={topology.CrackCount}, nonmanifold={topology.NonManifoldEdgeCount}, nonmanifoldVertices={topology.NonManifoldVertexCount}, orientationConflicts={topology.OrientationConflictEdgeCount}, duplicates={topology.DuplicateTriangleCount}, zeroArea={topology.ZeroAreaTriangleCount}, connected={topology.IsConnected}, outward={topology.IsOutwardOriented}."], json, fullInput, stdout, stderr);
+        var printed = string.Equals(format, "3mf", StringComparison.OrdinalIgnoreCase);
+        try { if (printed) File.WriteAllBytes(outputPath, ThreeMfExporter.Serialize(mesh, Path.GetFileNameWithoutExtension(outputPath))); else BinaryStlExporter.Export(outputPath, mesh, out topology); }
         catch (InvalidOperationException error) { return WriteMeshFailure([error.Message], json, fullInput, stdout, stderr); }
         loweringWatch.Stop();
         var stlBytes = new FileInfo(outputPath).Length;
-        if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "mesh", success = true, pipeline = "SurfaceMeshIR", input = fullInput, outputPath, format = "binary-stl", patchCount = document.Metrics.PatchCount, cellCount = document.Metrics.CellCount, quadCount = document.Metrics.QuadCount, triangleCount = topology.TriangleCount, vertexCount = topology.VertexCount, watertight = topology.IsWatertight, orientationConflictEdgeCount = topology.OrientationConflictEdgeCount, consistentlyOriented = topology.IsConsistentlyOriented, outwardOriented = topology.IsOutwardOriented, meshSignedVolumeMm3 = topology.HasValidSignedVolume ? (double?)topology.SignedVolume : null, maxChordalDeviation = document.Metrics.MaxChordalDeviation, normalDeviation = document.Metrics.MaxNormalDeviation, timingsMilliseconds = new { brepImport = importWatch.Elapsed.TotalMilliseconds, surfaceMeshIr = meshIrWatch.Elapsed.TotalMilliseconds, triangleLoweringAndStlSerialization = loweringWatch.Elapsed.TotalMilliseconds }, deterministicHash = mesh.DeterministicHash, bytes = stlBytes }, JsonOptions));
-        else stdout.WriteLine($"SurfaceMeshIR STL: {outputPath}\nTriangles: {topology.TriangleCount}; watertight: {topology.IsWatertight}; max chordal error: {document.Metrics.MaxChordalDeviation:R}");
+        if (json) stdout.WriteLine(JsonSerializer.Serialize(new { command = "mesh", success = true, pipeline = "SurfaceMeshIR", input = fullInput, outputPath, format = printed ? "3mf" : "binary-stl", patchCount = document.Metrics.PatchCount, cellCount = document.Metrics.CellCount, quadCount = document.Metrics.QuadCount, triangleCount = topology.TriangleCount, vertexCount = topology.VertexCount, watertight = topology.IsWatertight, orientationConflictEdgeCount = topology.OrientationConflictEdgeCount, consistentlyOriented = topology.IsConsistentlyOriented, outwardOriented = topology.IsOutwardOriented, meshSignedVolumeMm3 = topology.HasValidSignedVolume ? (double?)topology.SignedVolume : null, maxChordalDeviation = document.Metrics.MaxChordalDeviation, normalDeviation = document.Metrics.MaxNormalDeviation, timingsMilliseconds = new { brepImport = importWatch.Elapsed.TotalMilliseconds, surfaceMeshIr = meshIrWatch.Elapsed.TotalMilliseconds, triangleLoweringAndStlSerialization = loweringWatch.Elapsed.TotalMilliseconds }, deterministicHash = mesh.DeterministicHash, bytes = stlBytes }, JsonOptions));
+        else stdout.WriteLine($"SurfaceMeshIR {(printed ? "3MF" : "STL")}: {outputPath}\nTriangles: {topology.TriangleCount}; watertight: {topology.IsWatertight}; max chordal error: {document.Metrics.MaxChordalDeviation:R}");
         return 0;
     }
 
@@ -6000,9 +6010,12 @@ Model CanonicalPanel {
         stdout.WriteLine("  inspect    Inspect Firmament semantics or STEP topology.");
         stdout.WriteLine("  preset     List table choices or replay a preset against face, PMI, mate and optional CAM references.");
         stdout.WriteLine("  dxf        Read a dimensioned DXF plan view as a parametric part.");
+        stdout.WriteLine("  mcp        Serve every command to an AI agent over the Model Context Protocol.");
         stdout.WriteLine("  measure    Measure a compiled part and print assertion templates without claiming its assertions passed.");
         stdout.WriteLine("  3DM interop   Optional aetheris-3dm tool: inspect/recover Rhino geometry and bind qualified BReps to STEP.");
         stdout.WriteLine("  analyze    Analyze STEP topology and analytic surfaces.");
+        stdout.WriteLine("  check      Check any part against machining, sheet metal, molding and printing limits.");
+        stdout.WriteLine("  diff       Compare two revisions of a part by holes, faces, datums and tolerances.");
         stdout.WriteLine("  fea        Compile and solve a Firmament linear-elastic analysis and export Abaqus verification input.");
         stdout.WriteLine("  drawing    Compile production drawings or inspect/highlight PDFs with source-linked Drawing Notes.");
         stdout.WriteLine("  asm        Inspect, execute, import, and export Firmament V2 assemblies.");
@@ -6032,6 +6045,7 @@ Model CanonicalPanel {
         stdout.WriteLine("  aetheris build bracket.firmament");
         stdout.WriteLine("  aetheris view bracket.firmament");
         stdout.WriteLine("  aetheris analyze imported.step --json");
+        stdout.WriteLine("  aetheris check imported.step --shop shop.firmament");
         stdout.WriteLine("  aetheris fea plate-with-hole.firmament --out-dir artifacts --json");
         stdout.WriteLine("  aetheris drawing compile bearing-block-drawing.firmament --out-dir artifacts/drawing --json");
         stdout.WriteLine("  aetheris drawing notes create engineering-drawing.pdf --out drawing-notes --json");

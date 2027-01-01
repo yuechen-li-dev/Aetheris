@@ -1,17 +1,17 @@
 using Aetheris.Kernel.Core.Brep.Tessellation;
 using Aetheris.Kernel.Core.Math;
 
-namespace Aetheris.PlasticShell;
+namespace Aetheris.Kernel.Core.Brep.Queries;
 
 /// <summary>Nearest-hit rays in any direction against the part's display mesh, through a bounding-volume tree.</summary>
-internal sealed class MoldMeshRays
+public sealed class BrepMeshRays
 {
     private readonly (Point3D A, Point3D B, Point3D C, int Face)[] triangles;
     private readonly Node root;
 
     private sealed record Node(Point3D Min, Point3D Max, Node? Left, Node? Right, int[]? Items);
 
-    public MoldMeshRays(IReadOnlyList<DisplayFaceMeshPatch> patches)
+    public BrepMeshRays(IReadOnlyList<DisplayFaceMeshPatch> patches)
     {
         triangles = patches.SelectMany(p => Enumerable.Range(0, p.TriangleIndices.Count / 3).Select(i =>
             (p.Positions[p.TriangleIndices[3 * i]], p.Positions[p.TriangleIndices[3 * i + 1]], p.Positions[p.TriangleIndices[3 * i + 2]], p.FaceId.Value))).ToArray();
@@ -164,6 +164,21 @@ internal sealed class MoldMeshRays
         foreach (var t in found) if (merged.Count == 0 || t - merged[^1] > merge) merged.Add(t);
         return merged;
     }
+
+    /// <summary>Whether a point lies in the material: the parity of the crossings beyond it, by majority over three
+    /// skew directions so one ray through an edge cannot decide.</summary>
+    public bool Contains(Point3D point, double merge = 1e-7)
+    {
+        var votes = 0;
+        foreach (var d in ParityDirections)
+            if (Crossings(point, d, merge).Count(t => t > 0) % 2 == 1) votes++;
+        return votes >= 2;
+    }
+
+    private static readonly Vector3D[] ParityDirections =
+        [Unit(new(0.5377, 0.2913, 0.7912)), Unit(new(-0.3141, 0.8327, 0.4561)), Unit(new(0.6173, -0.5711, -0.5410))];
+
+    private static Vector3D Unit(Vector3D v) => v / v.Length;
 
     private static double BoxDistance(Node node, Point3D p)
     {

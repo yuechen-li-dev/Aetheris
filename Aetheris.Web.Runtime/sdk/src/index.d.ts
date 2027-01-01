@@ -437,7 +437,24 @@ export interface QuoteDecision {
     scores: { id: string; weight: number; result: { utility: number; rawValue: number; unit: string; evidence: string } }[];
   }[];
 }
+/** One difference between two revisions: a line taken out and a line put in. Face ids name ranges of that side's mesh. */
+export interface RevisionChange {
+  readonly id: string;
+  readonly subject: 'Size' | 'Hole' | 'Slot' | 'Boss' | 'Flat' | 'Round' | 'Surface' | 'Datum' | 'Dimension' | 'Tolerance' | 'Note';
+  readonly kind: 'Added' | 'Removed' | 'Changed';
+  readonly feature: string; readonly summary: string; readonly before: string | null; readonly after: string | null;
+  readonly facesBefore: readonly string[]; readonly facesAfter: readonly string[]; readonly at: readonly number[] | null;
+}
+export interface RevisionComparison {
+  readonly before: string; readonly after: string; readonly same: boolean; readonly changes: readonly RevisionChange[];
+  readonly unchangedFaces: number; /** Same surface, edges moved by a neighbour's change. */ readonly retrimmedFaces: number;
+  readonly unchangedRequirements: number; readonly shift: readonly number[] | null; readonly tolerance: number; readonly notes: readonly string[];
+  /** The same report as `aetheris diff` prints. */ readonly patch: string;
+  readonly mesh: { readonly before: DisplayMeshDefinition; readonly after: DisplayMeshDefinition };
+}
 export class Aetheris {
+  /** Compares two STEP files of one part by holes, faces, datums and tolerances. */
+  compareParts(before: { name: string; step: string }, after: { name: string; step: string }): Promise<RevisionComparison>;
   /** A dimensioned plan view in a text DXF as a parametric part. `source` is null when the drawing cannot be read as one part; `problems` says why. */
   readDxf(text: string, name: string, thickness: number, options?: {
     layer?: string; /** For a drawing that does not state its unit. */ millimetresPerUnit?: number;
@@ -556,7 +573,7 @@ export class ModelSession {
   exportSTEPBlob(options?: OperationOptions): Promise<Blob>;
   dispose(): Promise<void>;
 }
-export type ExportFormat = 'step' | 'glb' | 'usda' | 'stl' | 'obj' | 'pdf' | 'svg' | 'pptx';
+export type ExportFormat = 'step' | 'glb' | 'usda' | 'stl' | 'obj' | '3mf' | 'pdf' | 'svg' | 'pptx' | 'dxf';
 export interface ExportFormatOption { readonly format: ExportFormat; readonly label: string; readonly description: string; readonly available: boolean; readonly reason?: string | null }
 export interface DrawingCoverage {
   readonly family: string;

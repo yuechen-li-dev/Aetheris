@@ -12,7 +12,7 @@ public static class DrawingSvgRenderer
         var height = drawing.Pages.Sum(page => page.HeightMillimetres + 8) - 8;
         var builder = new StringBuilder();
         builder.AppendLine($"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{F(width)}mm\" height=\"{F(height)}mm\" viewBox=\"0 0 {F(width)} {F(height)}\" data-drawing-schema=\"{drawing.SchemaVersion}\">");
-        builder.AppendLine("<style>.sheet{fill:white;stroke:#aab2bd;stroke-width:.25}.border,.zone-tick{fill:none;stroke:#334155;stroke-width:.25}.visible,.silhouette{fill:none;stroke:#111827;stroke-width:.35;stroke-linecap:round;stroke-linejoin:round}.silhouette{stroke-width:.35}.surfacegrid{fill:none;stroke:#94a3b8;stroke-width:.14}.centermark{fill:none;stroke:#334155;stroke-width:.12;stroke-dasharray:2 1}.hidden{fill:none;stroke:#8c99a8;stroke-width:.18;stroke-dasharray:1.2 .8}.leader{fill:none;stroke:#374151;stroke-width:.22}.annotation{font:3.2px Inter,Arial,sans-serif;fill:#111827}.label{font:600 3.2px Inter,Arial,sans-serif;fill:#334155}.meta,.zone-label{font:2.8px Inter,Arial,sans-serif;fill:#334155}.zone-label{font-size:2.4px}.table-header{font:600 3px Inter,Arial,sans-serif}.table-cell{font:2.8px Inter,Arial,sans-serif}.info-key{font:2px Inter,Arial,sans-serif;fill:#64748b}.info-value{font:2.6px Inter,Arial,sans-serif;fill:#111827}</style>");
+        builder.AppendLine("<style>.sheet{fill:white;stroke:#aab2bd;stroke-width:.25}.border,.zone-tick{fill:none;stroke:#334155;stroke-width:.25}.visible,.silhouette{fill:none;stroke:#111827;stroke-width:.35;stroke-linecap:round;stroke-linejoin:round}.silhouette{stroke-width:.35}.surfacegrid{fill:none;stroke:#94a3b8;stroke-width:.14}.centermark{fill:none;stroke:#334155;stroke-width:.12;stroke-dasharray:2 1}.cutedge{fill:none;stroke:#0b0f19;stroke-width:.5;stroke-linecap:round;stroke-linejoin:round}.hatch{fill:none;stroke:#475569;stroke-width:.1}.cuttingplane{fill:none;stroke:#111827;stroke-width:.35;stroke-dasharray:6 1.2 1.2 1.2}.hidden{fill:none;stroke:#8c99a8;stroke-width:.18;stroke-dasharray:1.2 .8}.witness{fill:none;stroke:#5a6b85;stroke-width:.15}.leader{fill:none;stroke:#374151;stroke-width:.22}.annotation{font:3.2px Inter,Arial,sans-serif;fill:#111827}.label{font:600 3.2px Inter,Arial,sans-serif;fill:#334155}.meta,.zone-label{font:2.8px Inter,Arial,sans-serif;fill:#334155}.zone-label{font-size:2.4px}.table-header{font:600 3px Inter,Arial,sans-serif}.table-cell{font:2.8px Inter,Arial,sans-serif}.info-key{font:2px Inter,Arial,sans-serif;fill:#64748b}.info-value{font:2.6px Inter,Arial,sans-serif;fill:#111827}</style>");
         var offset = 0d;
         foreach (var page in drawing.Pages)
         {
@@ -85,7 +85,15 @@ public static class DrawingSvgRenderer
         var leader = string.Join(" ", annotation.SelectedCandidate.Leader.Select(point => $"{F(point.X)},{F(point.Y)}"));
         builder.AppendLine($"<g data-annotation=\"{E(annotation.Identity)}\" data-semantic-reference=\"{E(annotation.SemanticReference)}\">");
         foreach (var stroke in DrawingAnnotationGeometry.Strokes(annotation))
-            builder.AppendLine($"<path class=\"leader\" d=\"M {F(stroke.Start.X)} {F(stroke.Start.Y)} L {F(stroke.End.X)} {F(stroke.End.Y)}\"/>");
+            builder.AppendLine($"<path class=\"{(annotation.Plain ? "witness" : "leader")}\" d=\"M {F(stroke.Start.X)} {F(stroke.Start.Y)} L {F(stroke.End.X)} {F(stroke.End.Y)}\"/>");
+        if (annotation.Plain)
+        {
+            var size = annotation.TextSizeMillimetres ?? 3.2;
+            var (x, y) = DrawingAnnotationGeometry.Baseline(annotation, size);
+            var turn = annotation.Rotated ? $" transform=\"rotate(-90 {F(x)} {F(y)})\"" : "";
+            builder.AppendLine($"<text x=\"{F(x)}\" y=\"{F(y)}\" fill=\"#111827\" style=\"font:{F(size)}px Inter,Arial,sans-serif\"{turn}>{E(annotation.EngineeringDisplay)}</text></g>");
+            return;
+        }
         if (annotation.Shape != DrawingAnnotationShape.Balloon)
             builder.AppendLine($"<rect x=\"{F(annotation.SelectedCandidate.Body.X)}\" y=\"{F(annotation.SelectedCandidate.Body.Y)}\" width=\"{F(annotation.SelectedCandidate.Body.Width)}\" height=\"{F(annotation.SelectedCandidate.Body.Height)}\" fill=\"white\" stroke=\"{(annotation.Shape == DrawingAnnotationShape.DatumFeature || annotation.Shape == DrawingAnnotationShape.Box && annotation.Kind is DrawingAnnotationKind.Datum or DrawingAnnotationKind.FeatureControlFrame ? "#374151" : "none")}\" stroke-width=\".18\"/>");
         builder.AppendLine($"<text class=\"annotation\" x=\"{F(annotation.SelectedCandidate.Body.X + (annotation.Shape == DrawingAnnotationShape.Box ? 1.2 : 1))}\" y=\"{F(annotation.SelectedCandidate.Body.Y + (annotation.Shape == DrawingAnnotationShape.Box ? 4 : 4.2))}\">{E(annotation.EngineeringDisplay)}</text>");
@@ -98,14 +106,14 @@ public static class DrawingSvgRenderer
         {
             var bounds = table.Bounds.Width > 0 ? table.Bounds : new DrawingRect(content.X, content.Y + 10, content.Width, 60);
             var y = bounds.Y;
-            const double rowHeight = 7;
+            var rowHeight = table.RowHeight; var baseline = rowHeight / 2 + 1;
             builder.AppendLine($"<g data-table-kind=\"{table.Kind}\" data-zone=\"{E(table.Location?.Zone ?? "-")}\"><text class=\"label\" x=\"{F(bounds.X)}\" y=\"{F(y - 3)}\">{E(table.Identity)}</text>");
             for (var column = 0; column < table.Columns.Count; column++)
             {
                 var x = bounds.X + table.CellOffset(column, bounds.Width);
                 var cellWidth = table.CellWidth(column, bounds.Width);
-                builder.AppendLine($"<rect x=\"{F(x)}\" y=\"{F(y)}\" width=\"{F(cellWidth)}\" height=\"{rowHeight}\" fill=\"#e2e8f0\" stroke=\"#64748b\" stroke-width=\".2\"/>");
-                builder.AppendLine($"<text class=\"table-header\" x=\"{F(x + 1)}\" y=\"{F(y + 4.5)}\">{E(table.Columns[column])}</text>");
+                builder.AppendLine($"<rect x=\"{F(x)}\" y=\"{F(y)}\" width=\"{F(cellWidth)}\" height=\"{F(rowHeight)}\" fill=\"#e2e8f0\" stroke=\"#64748b\" stroke-width=\".2\"/>");
+                builder.AppendLine($"<text class=\"table-header\" x=\"{F(x + 1)}\" y=\"{F(y + baseline)}\">{E(table.Columns[column])}</text>");
             }
             y += rowHeight;
             foreach (var row in table.Rows)
@@ -114,8 +122,8 @@ public static class DrawingSvgRenderer
                 {
                     var x = bounds.X + table.CellOffset(column, bounds.Width);
                     var cellWidth = table.CellWidth(column, bounds.Width);
-                    builder.AppendLine($"<rect x=\"{F(x)}\" y=\"{F(y)}\" width=\"{F(cellWidth)}\" height=\"{rowHeight}\" fill=\"white\" stroke=\"#94a3b8\" stroke-width=\".18\"/>");
-                    builder.AppendLine($"<text class=\"table-cell\" x=\"{F(x + 1)}\" y=\"{F(y + 4.5)}\">{E(row[column])}</text>");
+                    builder.AppendLine($"<rect x=\"{F(x)}\" y=\"{F(y)}\" width=\"{F(cellWidth)}\" height=\"{F(rowHeight)}\" fill=\"white\" stroke=\"#94a3b8\" stroke-width=\".18\"/>");
+                    builder.AppendLine($"<text class=\"table-cell\" x=\"{F(x + 1)}\" y=\"{F(y + baseline)}\">{E(row[column])}</text>");
                 }
                 y += rowHeight;
             }

@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep.Queries;
 using Aetheris.Kernel.Core.Math;
 
 namespace Aetheris.PlasticShell;
@@ -18,7 +19,7 @@ internal static class MoldLayout
     public sealed record Review(IReadOnlyList<MoldGateEvidence> Gates, IReadOnlyList<MoldEjectorEvidence> Ejectors, IReadOnlyList<Finding> Findings);
 
     public static Review Check(
-        MoldIntent intent, MoldMeshRays mesh, double orientation, Vector3D pull, Func<int, MoldFaceSide> halfOf,
+        MoldIntent intent, BrepMeshRays mesh, double orientation, Vector3D pull, Func<int, MoldFaceSide> halfOf,
         IReadOnlySet<int> cosmetic, IReadOnlyDictionary<int, string> actionOf, IReadOnlyList<Point3D[]> partingPolylines,
         Func<int, Point3D, double?> toSilhouette, double chord)
     {

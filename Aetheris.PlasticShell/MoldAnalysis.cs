@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep.Queries;
 using Aetheris.Kernel.Firmament.Materializer;
 using Aetheris.Kernel.Core.Brep;
 using Aetheris.Kernel.Core.Brep.Tessellation;
@@ -329,7 +330,7 @@ public static class MoldAnalysis
         };
 
         // Tool layout: gates and ejector pins against the halves, then the fill from the gates.
-        var faceMesh = new MoldMeshRays(patches);
+        var faceMesh = new BrepMeshRays(patches);
         var partingPolylines = partingEdges.Where(polylines.ContainsKey).Select(e => polylines[e].Points.ToArray()).ToArray();
         var silhouetteOf = splits.ToDictionary(f => f.FaceId, f => f.SilhouetteHeight!.Value);
         var (gateEvidence, ejectorEvidence, layoutFindings) = CheckLayout(intent);
@@ -683,7 +684,7 @@ public static class MoldAnalysis
         IReadOnlyList<MoldFaceEvidence> evidence, IReadOnlyDictionary<int, (Point3D Start, Vector3D Normal)[]> samplesOf,
         IReadOnlyDictionary<int, (SurfaceGeometry? Surface, bool Aligned)> surfaceOf, IReadOnlySet<(int, int)> smooth, double eps)
     {
-        var rays = new MoldMeshRays(patches);
+        var rays = new BrepMeshRays(patches);
         var faceOfLoop = body.Topology.Faces.SelectMany(f => f.LoopIds.Select(l => (Loop: l, Face: f.Id.Value))).ToDictionary(x => x.Loop, x => x.Face);
         var adjacent = body.Topology.Coedges.GroupBy(c => c.EdgeId).Select(g => g.Select(c => faceOfLoop[c.LoopId]).Distinct().ToArray()).Where(f => f.Length == 2)
             .SelectMany(f => new[] { (f[0], f[1]), (f[1], f[0]) }).ToHashSet();

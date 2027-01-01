@@ -82,7 +82,19 @@ internal sealed class Step242TextWriter
 
     public static string List(params string[] values) => $"({string.Join(",", values)})";
 
-    private static string EscapeString(string value) => value.Replace("'", "''", StringComparison.Ordinal);
+    // ISO 10303-21 strings are ASCII: a run of anything else is written as its UTF-16 code units between \X2\ and \X0\.
+    private static string EscapeString(string value)
+    {
+        value = value.Replace("'", "''", StringComparison.Ordinal);
+        if (value.All(char.IsAscii)) return value;
+        var text = new System.Text.StringBuilder(value.Length + 16); var encoded = false;
+        foreach (var c in value)
+        {
+            if (char.IsAscii(c) == encoded) { text.Append(encoded ? "\\X0\\" : "\\X2\\"); encoded = !encoded; }
+            if (encoded) text.Append(((int)c).ToString("X4", CultureInfo.InvariantCulture)); else text.Append(c);
+        }
+        return (encoded ? text.Append("\\X0\\") : text).ToString();
+    }
 
     internal static string Serialize(Step242Value value, Func<int, string> reference) => value switch
     {

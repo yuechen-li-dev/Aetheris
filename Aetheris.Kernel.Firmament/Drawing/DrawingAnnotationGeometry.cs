@@ -3,6 +3,13 @@ namespace Aetheris.Kernel.Firmament.Drawing;
 /// <summary>Shared paper-space annotation strokes for PDF, SVG and editable PPTX.</summary>
 internal static class DrawingAnnotationGeometry
 {
+    /// <summary>Where the first letter of a plain label starts: at the body's left, or at its foot when rotated.</summary>
+    public static (double X, double Y) Baseline(DrawingAnnotationIr annotation, double size)
+    {
+        var body = annotation.SelectedCandidate.Body; const double capital = .727;
+        return annotation.Rotated ? (body.Center.X + size * capital / 2, body.Bottom) : (body.X, body.Center.Y + size * capital / 2);
+    }
+
     public static IEnumerable<DrawingDimensionLineIr> Strokes(DrawingAnnotationIr annotation)
     {
         var leader = annotation.SelectedCandidate.Leader;

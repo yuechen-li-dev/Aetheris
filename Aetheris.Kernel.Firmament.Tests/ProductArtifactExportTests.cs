@@ -77,10 +77,10 @@ public sealed class ProductArtifactExportTests
     }
 
     [Fact]
-    public void APartTheDimensionPlannerDoesNotCover_DownloadsMarkedReferenceViews()
+    public void APartTheCompletePlannerDoesNotCover_DownloadsSheetsDimensionedFromItsModel()
     {
-        // Lesson 3's pocket and boss are outside the dimensioned plate family: its drawings download as
-        // reference views that say so, instead of failing the export.
+        // Lesson 3's pocket and boss are outside the complete plate family: its drawings are dimensioned
+        // from the model and say what is still open, instead of failing the export.
         var fixture = FirmamentCorpusHarness.ResolveFixtureFullPath("fixtures/Canonical/Learn/03-machined-block.firmament");
         var compiled = FirmamentBuildAndExport.CompileSource(File.ReadAllText(fixture));
         Assert.True(compiled.IsSuccess, string.Join("; ", compiled.Diagnostics.Select(d => d.Message)));
@@ -88,17 +88,17 @@ public sealed class ProductArtifactExportTests
             [new("definition", "block", [0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 0, 1, 0, 0, 1, 0, 0, 1], [0, 1, 2])],
             [new("occurrence", "Block", null, "definition", [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1])]);
         var scratch = Path.Combine(Path.GetDirectoryName(fixture)!, "../../../artifacts/local/tests/product-export-reference");
-        var files = ProductArtifactExporter.Export(new("Block", compiled.Value.StepText, display), ["pdf", "svg", "pptx"], scratch);
+        var files = ProductArtifactExporter.Export(new("Block", compiled.Value.StepText, display), ["pdf", "svg", "pptx", "dxf"], scratch);
         var coverage = ProductArtifactExporter.Package(files).DrawingCoverage!;
-        Assert.Equal("ReferenceOnly", coverage.Family);
+        Assert.Equal("ModelDimensions", coverage.Family);
         Assert.False(coverage.NominalGeometryComplete);
-        Assert.Contains("drawing-definition-incomplete", Assert.Single(coverage.MissingRequirements));
+        Assert.NotEmpty(coverage.MissingRequirements);
         Assert.All(files, file => Assert.Equal(coverage, file.DrawingCoverage));
-        Assert.Equal(3, files.Count);
+        Assert.Equal(4, files.Count);
         Assert.Equal("%PDF-", Encoding.ASCII.GetString(files.Single(f => f.FileName.EndsWith(".pdf", StringComparison.Ordinal)).Bytes, 0, 5));
         var svg = Encoding.UTF8.GetString(files.Single(f => f.FileName.EndsWith(".svg", StringComparison.Ordinal)).Bytes);
-        Assert.Contains("REFERENCE ONLY", svg);
-        Assert.Contains("NOT FOR MANUFACTURE", svg);
+        Assert.Contains("TOLERANCE OR MATERIAL OPEN", svg);
+        Assert.Contains("NO GENERAL TOLERANCE IS STATED", svg);
     }
 
     [Fact]

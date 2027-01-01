@@ -5,7 +5,7 @@ its picture. The compiler distinguishes nominal geometry coverage, specified
 limits, material and actual process qualification. Searchable PDF text and a clean
 layout are presentation checks, not manufacturing approval.
 
-Helios exposes PDF, SVG and PPTX in **Export** for supported parts, using this same
+Helios exposes PDF, SVG, DXF and PPTX in **Export** for supported parts, using this same
 dimension planner. Selecting several formats downloads a ZIP. The browser projects
 the current compiled STEP and checks that authored PMI has not disappeared; it does
 not invent material, tolerances or signoffs. Use the authoring workflow below to
@@ -18,10 +18,54 @@ aetheris drawing generate fixtures/Regression/DrawingGeneration/inspection-plate
 ```
 
 `generate` also accepts `.step` / `.stp`. The default output directory is
-`artifacts/local/drawing/<source-name>`. PDF, SVG, editable PPTX, Drawing IR and a
-validation report share the same dimension plan. The compiler preserves source and
+`artifacts/local/drawing/<source-name>`. PDF, SVG, DXF, editable PPTX, Drawing IR and a
+validation report share the same dimension plan. A Markdown file beside them holds the
+same notes and tables as text, for a program or an AI agent to read. The compiler preserves source and
 body geometry. Generation options are explicit drawing authoring inputs; they do
 not rewrite the part or add these requirements to its AP242 PMI.
+
+## Which sheets you get
+
+`generate` takes the first of these that the part allows:
+
+1. **Complete sheets** (A4, or A3 for a bored boss), when the
+   [planner](#what-gets-dimensioned-automatically) can prove that the dimensions
+   define the whole part.
+2. **[Model sheets](#sheets-from-any-step-model)** (A3), dimensioned from the faces
+   and holes of any single solid. Anything the file does not state is listed as open.
+3. **[Reference views](#explicit-reference-visualization)**, when the solid cannot be
+   measured.
+
+Add `--complete-only` to stop unless the first is possible. Conflicting requirements
+always stop generation.
+
+## Sheets from any STEP model
+
+```powershell
+aetheris drawing generate testdata/step242/nist/nist_ctc_01_asme1_ap242-e1.stp --out-dir artifacts/local/drawing/ctc01
+```
+
+This works on a supplier's file with no Firmament source. Every size is in
+millimetres and read from the exact surfaces, whatever unit the file uses.
+
+- **Overview.** Top, front, right and isometric views. The levels of the flat faces
+  are written on rulers outside each view. No extension line crosses the part.
+- **Holes.** Each hole has a tag such as `H3.2`: type H3, second of its kind. Each
+  type is drawn once in section with its steps, depths and limits, and every hole has
+  a row with X, Y and Z. Holes in other directions get a view along their axis.
+- **Sections.** Cuts through the largest holes and pockets, with the cut material
+  hatched and the plane marked in the view it crosses.
+- **Tables.** Slots, bosses, rounds, flat faces, and every datum, tolerance, finish
+  and weld the file states, with the feature each applies to named in words.
+
+Every fact can be read from one table row. You never need to follow a line to find
+out what a number belongs to. All positions start from one zero, printed in the notes:
+the planar datums in letter order, or the lowest face where there is none.
+
+The notes give the share of faces the dimensions locate, such as `LOCATE 128 OF 140
+FACES`. Freeform faces are not dimensioned. The title block reads `TOLERANCE OR MATERIAL
+OPEN` until you supply `--linear-tolerance`, `--angular-tolerance` and `--material`
+or the file states them. A dense part can take a minute.
 
 ## Assign requirements to views
 
@@ -162,8 +206,8 @@ unqualified for detailed holes and drilled angles.
 Recognition requires a single closed solid, straight stock edges, separated
 openings and supported analytical walls. Outside the bored boss family, fillets, chamfers, pockets, bosses,
 oblique holes, partial breakouts and unsupported PMI need authored dimensions.
-The CLI rejects incomplete plans by default. Helios can download explicitly
-marked reference sheets for unsupported families. Conflicting PMI, illegible
+The CLI and Helios draw such a part as [model sheets](#sheets-from-any-step-model),
+and `--complete-only` rejects it. Conflicting PMI, illegible
 layouts and missing export labels stop generation.
 
 For automatic drawings the compiler reads back the status from all three
@@ -371,8 +415,12 @@ or supply an unstated hole depth.
 PDF uses embedded Inter, searchable text and vector strokes. SVG, React and editable
 PPTX consume the same annotation geometry and table data. PPTX requires Inter in the
 editor for matching metrics. Text/leader/model and table keepouts are checked;
-layout errors reject. DXF and general automatic section/detail/Assembly planning
-remain separate work. No general ISO/ASME certification is claimed.
+layout errors reject. Automatic Assembly planning remains separate work.
+
+The DXF is ASCII R12. Sheets sit one below another in paper millimetres, so measure a
+view at the scale printed on it. Visible edges, hidden edges, hatching, dimensions,
+PMI and tables are on their own layers. Lines and text are plain entities, not
+associative dimensions. For a flat pattern at true size use [Sheet Metal](firmament/sheet-metal.md). No general ISO/ASME certification is claimed.
 
 ## Title table and traceability
 

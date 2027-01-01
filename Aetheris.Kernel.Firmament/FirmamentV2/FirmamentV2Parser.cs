@@ -2991,6 +2991,8 @@ public static partial class FirmamentV2Parser
         "datumRefs" => "datum",
         "Modifiers" => "modifiers",
         "Zone" => "zone",
+        "Roughness" => "roughness", "Parameter" => "parameter", "Process" => "process", "Lay" => "lay", "Type" => "type", "Size" => "size",
+        "Length" => "length", "Pitch" => "pitch", "AllAround" => "allAround", "Field" => "field",
         _ => raw
     };
 
@@ -3032,6 +3034,13 @@ public static partial class FirmamentV2Parser
         {
             if (!fields.ContainsKey("text")) diagnostics.Add($"{PmiMissingRequiredField}:{name}: Note requires text");
             foreach (var f in fields.Keys.Where(f => f != "text")) diagnostics.Add($"{PmiUnknownField}:{name}.{f}");
+            return;
+        }
+        if (kind is "SurfaceFinish" or "Weld")
+        {
+            var (needed, known) = kind == "Weld" ? FirmamentManufacturingSymbols.WeldFields : FirmamentManufacturingSymbols.FinishFields;
+            foreach (var f in needed.Where(f => !fields.ContainsKey(f))) diagnostics.Add($"{PmiMissingRequiredField}:{name}: {kind} requires {f}");
+            foreach (var f in fields.Keys.Where(f => !known.Contains(f))) diagnostics.Add($"{PmiUnknownField}:{name}.{f}");
             return;
         }
         string[] required = kind switch { "datum"=>["target"], "diameter"=> fields.ContainsKey("dimension") ? ["target","dimension"] : fields.ContainsKey("diameter") ? ["target","diameter"] : ["target","value"], "distance"=>["targetA","targetB","dimension"], "flatness"=>["target","tolerance"], "parallel" or "perpendicular" or "coplanar"=>["target","datum","tolerance"], _=>[] };
@@ -3135,8 +3144,14 @@ public static partial class FirmamentV2Parser
             bound = new(r.Kind, r.Name, ["part"], null, null, null, [], r.SourceSpan) { Text = text };
             return true;
         }
+        string? symbol = null;
+        if (r.Kind is FirmamentV2PmiKind.SurfaceFinish or FirmamentV2PmiKind.Weld)
+        {
+            var problem = r.Kind == FirmamentV2PmiKind.Weld ? FirmamentManufacturingSymbols.Weld(name => Field(r, name), out symbol) : FirmamentManufacturingSymbols.Finish(name => Field(r, name), out symbol);
+            if (problem is not null) { diagnostics.Add($"firmament-v2-pmi-{r.Kind.ToString().ToLowerInvariant()}-invalid:{r.Name}: {problem}"); return false; }
+        }
         string? target = Field(r,"target"); string? targetA=Field(r,"targetA"); string? targetB=Field(r,"targetB");
-        if (r.Kind == FirmamentV2PmiKind.Distance && Field(r, "between") is { } between)
+        if (r.Kind is FirmamentV2PmiKind.Distance or FirmamentV2PmiKind.Weld && Field(r, "between") is { } between)
         {
             var ends = TopLevelItems(between);
             if (ends.Count != 2 || ends[0] == ends[1])
@@ -3150,8 +3165,8 @@ public static partial class FirmamentV2Parser
         if (holeSet)
         {
             var listed = PmiNames(target, diagnostics);
-            if (r.Kind != FirmamentV2PmiKind.HoleDiameter && Aetheris.Kernel.Core.Step242.Step242GeometricToleranceKinds.Find(r.Kind.ToString()) is null)
-                diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: only HoleDiameter and geometric controls accept a list of holes");
+            if (r.Kind is not (FirmamentV2PmiKind.HoleDiameter or FirmamentV2PmiKind.SurfaceFinish) && Aetheris.Kernel.Core.Step242.Step242GeometricToleranceKinds.Find(r.Kind.ToString()) is null)
+                diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: only HoleDiameter, SurfaceFinish and geometric controls accept a list of holes");
             else if (listed.Count < 2 || listed.Distinct(StringComparer.Ordinal).Count() != listed.Count)
                 diagnostics.Add($"{PmiInvalidTarget}:{r.Name}: a hole list names two or more distinct holes");
             // Holes recognized on an imported body are listed by their region name.
@@ -3169,7 +3184,7 @@ public static partial class FirmamentV2Parser
                 ValidateTarget(t, r.Kind, solids, regions, aliases, holeNames, diagnostics);
                 continue;
             }
-            if (r.Kind != FirmamentV2PmiKind.HoleDiameter && Aetheris.Kernel.Core.Step242.Step242GeometricToleranceKinds.Find(r.Kind.ToString()) is null) { diagnostics.Add($"{HoleWallConsumerInvalid}:{r.Name}"); continue; }
+            if (r.Kind is not (FirmamentV2PmiKind.HoleDiameter or FirmamentV2PmiKind.SurfaceFinish) && Aetheris.Kernel.Core.Step242.Step242GeometricToleranceKinds.Find(r.Kind.ToString()) is null) { diagnostics.Add($"{HoleWallConsumerInvalid}:{r.Name}"); continue; }
             var owners = modifyBlocks.Where(block => block.SemanticHoles.Any(hole => hole.Name == holeName)).Select(block => block.TargetSolid).Distinct(StringComparer.Ordinal).ToArray();
             // A Compose hole's wall is the hole itself as a target: its shaft walls.
             if (owners.Length == 0 && holeNames.Contains(holeName)) { composeWalls[t] = holeName; continue; }
@@ -3209,7 +3224,7 @@ public static partial class FirmamentV2Parser
         bound=new(r.Kind,r.Name,targets,dim,dimTol,ctlTol,datumRefs,r.SourceSpan,
             ProjectionSource: dimensionBinding?.Origins.Any(o => o.Binding == dimensionSource) == true ? dimensionSource
                 : dimensionBinding?.Origins.FirstOrDefault()?.Binding ?? dimensionSource, HoleWallTarget: wallTarget)
-            { UsesGeneralTolerance = general, DimensionOrigins = dimensionBinding?.Origins ?? [], Modifiers = PmiNames(Field(r, "modifiers"), diagnostics), ZoneForm = Field(r, "zone") };
+            { Text = symbol, UsesGeneralTolerance = general, DimensionOrigins = dimensionBinding?.Origins ?? [], Modifiers = PmiNames(Field(r, "modifiers"), diagnostics), ZoneForm = Field(r, "zone") };
         if (bound.ZoneForm is { } zone && !Aetheris.Kernel.Core.Step242.Step242GeometricToleranceKinds.ZoneForms.ContainsKey(zone)) diagnostics.Add("firmament-v2-pmi-zone-form-invalid");
         if (bound.Modifiers.Any(m => !Aetheris.Kernel.Core.Step242.Step242GeometricToleranceKinds.Modifiers.ContainsKey(m))
             || bound.Modifiers.Distinct().Count() != bound.Modifiers.Count

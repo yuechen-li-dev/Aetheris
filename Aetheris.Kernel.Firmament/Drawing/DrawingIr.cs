@@ -5,7 +5,13 @@ namespace Aetheris.Kernel.Firmament.Drawing;
 public enum DrawingPageOrientation { Portrait, Landscape }
 public enum DrawingProjectionKind { Orthographic, Isometric }
 public enum DrawingHiddenLinePolicy { VisibleOnly, VisibleAndHidden, Wireframe }
-public enum DrawingPrimitiveKind { Visible, Silhouette, Hidden, SurfaceGrid, CenterMark }
+public enum DrawingPrimitiveKind { Visible, Silhouette, Hidden, SurfaceGrid, CenterMark,
+    /// <summary>The outline of material cut by a section plane.</summary>
+    CutEdge,
+    /// <summary>Section lining on cut material.</summary>
+    Hatch,
+    /// <summary>Where a section plane passes through the view it is taken from.</summary>
+    CuttingPlane }
 public enum DrawingAnnotationKind { LinearDimension, DiameterDimension, RadiusDimension, Datum, FeatureControlFrame, Note }
 /// <summary>How an annotation's body is drawn: a text box, a numbered balloon (a circle around the number) or a datum
 /// feature symbol (a boxed letter whose leader ends in a filled triangle on the feature).</summary>
@@ -160,6 +166,14 @@ public sealed record DrawingAnnotationIr(
     public double BalloonRadius { get; init; }
     /// <summary>The leader ends in a dot on a surface (seen face-on) instead of an arrowhead or triangle on an edge.</summary>
     public bool DotAnchor { get; init; }
+    /// <summary>Letters alone: no box, and nothing painted over the linework behind them.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Plain { get; init; }
+    /// <summary>Reads from the sheet's right-hand side.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Rotated { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? TextSizeMillimetres { get; init; }
     public IReadOnlyList<DrawingDimensionLineIr> Strokes => DrawingAnnotationGeometry.Strokes(this).ToArray();
 }
 
@@ -176,6 +190,9 @@ public sealed record DrawingTableIr(
     DrawingLocationIr? Location = null)
 {
     public IReadOnlyList<double>? ColumnWidths { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? RowHeightMillimetres { get; init; }
+    internal double RowHeight => RowHeightMillimetres ?? 7;
     internal double CellWidth(int column, double width) => ColumnWidths?[column] ?? width / Math.Max(1, Columns.Count);
     internal double CellOffset(int column, double width) => ColumnWidths?.Take(column).Sum() ?? column * CellWidth(column, width);
 }
@@ -243,6 +260,9 @@ public sealed record DrawingGenerationOptions(bool ReferenceOnly = false, double
 {
     public IReadOnlyList<DrawingPmiBundle> Bundles { get; init; } = [];
     internal string? ReferenceReason { get; init; }
+    /// <summary>Dimension the sheets from the model's own faces and holes. Limits come from the file or these options;
+    /// whatever neither states is listed as missing.</summary>
+    public bool ModelDimensions { get; init; }
 }
 
 public sealed record DrawingDefinedHoleIr(string Identity, double X, double Y, double Diameter, string Extent,
@@ -255,6 +275,9 @@ public sealed record DrawingDefinedHoleIr(string Identity, double X, double Y, d
     public double? IncludedAngleDegrees { get; init; }
     public double? FullDiameterDepth { get; init; }
     public double? PointDepth { get; init; }
+    /// <summary>Third coordinate of the mouth from the sheet's zero, where the sheet states one.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public double? Z { get; init; }
 }
 public sealed record DrawingDefinitionEvidenceIr(bool NominalGeometryComplete, bool DimensionalTolerancesComplete,
     bool MaterialSpecified, bool ProcessCapabilityVerified, string Family, IReadOnlyList<int> CoveredFaces,
@@ -294,7 +317,13 @@ public sealed record DrawingCompileArtifacts(
     string? ReviewIrPath,
     string PdfSha256,
     string DrawingIrSha256,
-    string PptxSha256);
+    string PptxSha256)
+{
+    /// <summary>The same notes and tables as Markdown, for a reader that has no use for the picture.</summary>
+    public string? TextPath { get; init; }
+    /// <summary>The sheets as DXF R12 in paper millimetres.</summary>
+    public string? DxfPath { get; init; }
+}
 
 public sealed record DrawingCompileResult(
     bool IsSuccess,

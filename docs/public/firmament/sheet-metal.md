@@ -206,8 +206,14 @@ and its legacy reference qualify formed STEP parity. Build and flatten it:
 
 ```powershell
 aetheris build fixtures/Regression/SheetMetalSyntax/modern-bracket.firmament --output artifacts/local/bracket-formed.step --json
-aetheris sheetmetal flatten fixtures/Regression/SheetMetalSyntax/modern-bracket.firmament --step artifacts/local/bracket-flat.step --svg artifacts/local/bracket-flat.svg --json
+aetheris sheetmetal flatten fixtures/Regression/SheetMetalSyntax/modern-bracket.firmament --step artifacts/local/bracket-flat.step --dxf artifacts/local/bracket-flat.dxf --svg artifacts/local/bracket-flat.svg --json
 ```
+
+The DXF is the blank at true size in millimetres, for a laser, waterjet or punch.
+Layer `CUT` holds the outline and every opening as lines, arcs and circles, each once.
+Bend lines are on `BEND_UP` and `BEND_DOWN`, and their angles and radii on `NOTES`.
+The size depends on the K factor, so confirm `kFactor` with the shop that bends it.
+A flat without an exact outline is refused.
 
 [`profile-delta-tab-family.firmament`](../../../fixtures/Canonical/SheetMetal/profile-delta-tab-family.firmament)
 is the data-driven edge-edit example: a finite Table selects `ProfileTabSpec`,

@@ -916,7 +916,7 @@ public static class Step242Exporter
     internal static void EmitNoteSemanticPmi(Func<string, string[], string> addEntity, string shapeReference, Step242SemanticPmiNote note)
     {
         var aspectId = addEntity("SHAPE_ASPECT", [Step242TextWriter.String($"firmament-note:{note.FeatureId}"), Step242TextWriter.String($"semantic note target={note.Target}"), shapeReference, Step242TextWriter.BooleanLogical(false)]);
-        addEntity("PROPERTY_DEFINITION", [Step242TextWriter.String($"note:{note.FeatureId}"), Step242TextWriter.String(note.Text), Step242TextWriter.Ref(aspectId)]);
+        addEntity("PROPERTY_DEFINITION", [Step242TextWriter.String($"{note.Role ?? "note"}:{note.FeatureId}"), Step242TextWriter.String(note.Text), Step242TextWriter.Ref(aspectId)]);
     }
 
     private static string BuildPlane(Step242TextWriter writer, PlaneSurface plane)

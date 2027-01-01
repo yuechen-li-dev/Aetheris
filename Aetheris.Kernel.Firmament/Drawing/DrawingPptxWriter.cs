@@ -93,8 +93,8 @@ public static partial class DrawingPptxWriter
                     }
                     for (var index = 1; index < primitive.Points.Count; index++)
                         group.Line($"View.{view.Identity}.Edge.{Safe(primitive.StableId)}.{index}", primitive.Points[index - 1].X, primitive.Points[index - 1].Y, primitive.Points[index].X, primitive.Points[index].Y,
-                            primitive.Kind == DrawingPrimitiveKind.SurfaceGrid ? "94A3B8" : "111111", primitive.Kind is DrawingPrimitiveKind.SurfaceGrid or DrawingPrimitiveKind.CenterMark ? .12 : .35,
-                            dashed: primitive.Kind is DrawingPrimitiveKind.Hidden or DrawingPrimitiveKind.CenterMark);
+                            primitive.Kind == DrawingPrimitiveKind.SurfaceGrid ? "94A3B8" : primitive.Kind == DrawingPrimitiveKind.Hatch ? "475569" : "111111", primitive.Kind is DrawingPrimitiveKind.SurfaceGrid or DrawingPrimitiveKind.CenterMark or DrawingPrimitiveKind.Hatch ? .12 : primitive.Kind == DrawingPrimitiveKind.CutEdge ? .5 : .35,
+                            dashed: primitive.Kind is DrawingPrimitiveKind.Hidden or DrawingPrimitiveKind.CenterMark or DrawingPrimitiveKind.CuttingPlane);
                 }
             });
         foreach (var annotation in page.Annotations)
@@ -102,8 +102,14 @@ public static partial class DrawingPptxWriter
             {
                 var strokeIndex = 0;
                 foreach (var stroke in DrawingAnnotationGeometry.Strokes(annotation))
-                    group.Line($"PMI.{Safe(annotation.Identity)}.Leader.{strokeIndex++}", stroke.Start, stroke.End);
+                    if (annotation.Plain) group.Line($"PMI.{Safe(annotation.Identity)}.Leader.{strokeIndex++}", stroke.Start.X, stroke.Start.Y, stroke.End.X, stroke.End.Y, "5A6B85", .15);
+                    else group.Line($"PMI.{Safe(annotation.Identity)}.Leader.{strokeIndex++}", stroke.Start, stroke.End);
                 var body = annotation.SelectedCandidate.Body;
+                if (annotation.Plain)
+                {
+                    group.Text($"PMI.{Safe(annotation.Identity)}.Text", annotation.EngineeringDisplay, body.X - 1, body.Y - 1, body.Width + 2, body.Height + 2, annotation.TextSizeMillimetres ?? 3.2, centered: annotation.Rotated, rotated: annotation.Rotated);
+                    return;
+                }
                 group.Text($"PMI.{Safe(annotation.Identity)}.Text", annotation.EngineeringDisplay, body.X, body.Y, body.Width, body.Height, 3.2, centered: true,
                     fill: annotation.Shape == DrawingAnnotationShape.Balloon ? null : "FFFFFF", border: annotation.Shape != DrawingAnnotationShape.Balloon && (annotation.Kind is DrawingAnnotationKind.Datum or DrawingAnnotationKind.FeatureControlFrame || annotation.Shape == DrawingAnnotationShape.DatumFeature));
             });
@@ -251,12 +257,12 @@ public static partial class DrawingPptxWriter
             var lineXml = line is null ? "<a:ln><a:noFill/></a:ln>" : $"<a:ln w=\"{Mm(lineMm)}\"><a:solidFill><a:srgbClr val=\"{line}\"/></a:solidFill></a:ln>";
             shapes.Append($"<p:sp><p:nvSpPr><p:cNvPr id=\"{id++}\" name=\"{X(name)}\"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{Mm(x)}\" y=\"{Mm(y)}\"/><a:ext cx=\"{Mm(w)}\" cy=\"{Mm(h)}\"/></a:xfrm><a:prstGeom prst=\"{geometry}\"><a:avLst/></a:prstGeom>{fillXml}{lineXml}</p:spPr></p:sp>");
         }
-        public void Text(string name, string text, double x, double y, double w, double h, double sizeMm, bool centered = false, bool bold = false, string? fill = null, bool border = false, string borderColor = "111111")
+        public void Text(string name, string text, double x, double y, double w, double h, double sizeMm, bool centered = false, bool bold = false, string? fill = null, bool border = false, string borderColor = "111111", bool rotated = false)
         {
             var fillXml = fill is null ? "<a:noFill/>" : $"<a:solidFill><a:srgbClr val=\"{fill}\"/></a:solidFill>";
             var lineXml = border ? $"<a:ln w=\"{Mm(.3)}\"><a:solidFill><a:srgbClr val=\"{borderColor}\"/></a:solidFill></a:ln>" : "<a:ln><a:noFill/></a:ln>";
             var paragraphs = text.Replace("\r", "", StringComparison.Ordinal).Split('\n').Select(line => $"<a:p><a:pPr algn=\"{(centered ? "ctr" : "l")}\"/><a:r><a:rPr lang=\"en-US\" sz=\"{Math.Max(100, (int)Math.Round(sizeMm / 0.352777778 * 100))}\"{(bold ? " b=\"1\"" : "")}><a:latin typeface=\"Inter\"/></a:rPr><a:t>{X(line)}</a:t></a:r><a:endParaRPr lang=\"en-US\"/></a:p>");
-            shapes.Append($"<p:sp><p:nvSpPr><p:cNvPr id=\"{id++}\" name=\"{X(name)}\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{Mm(x)}\" y=\"{Mm(y)}\"/><a:ext cx=\"{Mm(w)}\" cy=\"{Mm(h)}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{fillXml}{lineXml}</p:spPr><p:txBody><a:bodyPr anchor=\"ctr\" wrap=\"square\" lIns=\"{Mm(.8)}\" tIns=\"{Mm(.4)}\" rIns=\"{Mm(.8)}\" bIns=\"{Mm(.4)}\"/><a:lstStyle/>{string.Concat(paragraphs)}</p:txBody></p:sp>");
+            shapes.Append($"<p:sp><p:nvSpPr><p:cNvPr id=\"{id++}\" name=\"{X(name)}\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{Mm(x)}\" y=\"{Mm(y)}\"/><a:ext cx=\"{Mm(w)}\" cy=\"{Mm(h)}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom>{fillXml}{lineXml}</p:spPr><p:txBody><a:bodyPr{(rotated ? " vert=\"vert270\"" : "")} anchor=\"ctr\" wrap=\"{(rotated ? "none" : "square")}\" lIns=\"{Mm(.8)}\" tIns=\"{Mm(.4)}\" rIns=\"{Mm(.8)}\" bIns=\"{Mm(.4)}\"/><a:lstStyle/>{string.Concat(paragraphs)}</p:txBody></p:sp>");
         }
         public void Table(string name, DrawingTableIr table)
         {

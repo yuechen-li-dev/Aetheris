@@ -198,7 +198,7 @@ public sealed partial class Step242PmiTransfer
         || e.Name is "DIMENSIONAL_SIZE" or "ANGULAR_SIZE" or "DIMENSIONAL_LOCATION" or "DIRECTED_DIMENSIONAL_LOCATION" or "ANGULAR_LOCATION" or "DATUM_FEATURE" or "DATUM_TARGET" or "PLACED_DATUM_TARGET_FEATURE" or "DATUM"
             or "DATUM_SYSTEM" or "DATUM_REFERENCE" or "DATUM_REFERENCE_COMPARTMENT" or "DATUM_REFERENCE_ELEMENT"
         || e.Name == "PROPERTY_DEFINITION" && e.Arguments.FirstOrDefault() is Step242StringValue name
-            && new[] { "diameter:", "dimension:", "note:" }.Any(prefix => name.Value.StartsWith(prefix, StringComparison.Ordinal))
+            && new[] { "diameter:", "dimension:", "note:", "finish:", "weld:" }.Any(prefix => name.Value.StartsWith(prefix, StringComparison.Ordinal))
         // Compatibility with prior Aetheris exports: these named association aspects were
         // separate from the property aspect. Preserve their explicit native identity receipt.
         || e.Name == "SHAPE_ASPECT" && e.Arguments.FirstOrDefault() is Step242StringValue aspectName

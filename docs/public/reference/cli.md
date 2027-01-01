@@ -28,6 +28,9 @@ Commands use `aetheris` unless a separate executable is shown. The optional `aet
 | `analyze compare <reference.step> <candidate.step> [--shape [--shape-resolution N]] [--json]` | Compare two parts: bounds, counts and surface families; with `--shape`, also which analytic surfaces each side lacks and where material differs |
 | `view <file>` | Open in bundled Cadmata |
 | `fea <file> --out-dir dir [--json]` | Compile and solve the bounded linear-elastic analysis, or find [the tones of a part](../firmament/vibration.md) and write its sound |
+| `check <step\|firmament> [--process list] [--shop shop.firmament] [--json]` | [Check a part](../manufacturing-check.md) against machining, sheet metal, molding and additive limits |
+| `diff <before> <after> [--tolerance mm] [--exit-code] [--json]` | [Compare two revisions](../compare-revisions.md) by holes, faces, datums and tolerances |
+| `mcp [--root folder]` | [Serve these commands to an AI agent](../mcp.md) |
 | `sheetmetal ...` | Inspect, recognize, recover, compare, or flatten Sheet Metal |
 | `sculpture build <source> ...` | Build the bounded non-manufacturing Sol 1 AP242 artwork, evidence, and SVG preview |
 | `section-chain <build\|inspect\|validate> <file.firmament\|flagship\|twist\|two-profile> ...` | Lower authored SectionChain, `Loft`, or `Loft<Hollow>` into SectionChain IR and report frames, spans, correspondence, pcurves, conservative intersection qualification, STEP, and reimport evidence |
@@ -129,7 +132,12 @@ Rules and limits:
 
 ```sh
 aetheris mesh part.step --format stl --output artifacts/local/part.stl --json
+aetheris mesh part.step --out artifacts/local/part.3mf
 ```
+
+Without `--format` the output's extension decides: `.stl`, `.3mf`, `.obj` or `.glb`.
+3MF states its unit, millimetres, which STL cannot, and keeps shared vertices. It
+holds one part and no print settings or colors.
 
 STL export checks paired opposite-direction edge uses, connectedness, nondegenerate
 triangles and positive signed volume. It repeats those checks after converting to
@@ -170,4 +178,4 @@ This is the transport used by [Aetheris CAD for Blender](../blender.md).
 
 ## Generate engineering drawings
 
-`aetheris drawing generate <part.firmament|model.step> --out-dir <directory> --json` creates PDF, SVG, editable PPTX, Drawing IR and validation evidence. The default automatic path requires a complete nominal dimension plan; currently rectangular plates/boxes with disjoint Z-through holes are qualified. `--linear-tolerance`, `--angular-tolerance` and `--material` are explicit drawing requirements. `--reference-only` emits clearly incomplete visualization. See [drawing generation](../drawings.md) for admission, reconstruction qualification and manufacturing limits. Use `drawing compile` for authored drawings and assembly BOMs.
+`aetheris drawing generate <part.firmament|model.step> --out-dir <directory> --json` creates PDF, SVG, DXF, editable PPTX, a Markdown copy, Drawing IR and validation evidence. A part outside the complete planner gets [sheets dimensioned from its model](../drawings.md#sheets-from-any-step-model); `--complete-only` refuses it instead. `--linear-tolerance`, `--angular-tolerance` and `--material` are explicit drawing requirements. `--reference-only` emits clearly incomplete visualization. See [drawing generation](../drawings.md) for admission, reconstruction qualification and manufacturing limits. Use `drawing compile` for authored drawings and assembly BOMs.

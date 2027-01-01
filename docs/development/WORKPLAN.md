@@ -79,3 +79,6 @@ Agreed 2026-12-25.
   See [surface measurements and limits](architecture/equation-surfacing.md) and the [original car pipeline](reports/2026-12/master-surface-cars.md).
   Resume when a downstream job needs low-pole panels, full flanges or physical gaps.
 - [ ] **19b. Deferred fixture cleanup.** Check coverage and consumers before retiring the older sports-coupe fixtures.
+- [x] **20. Supplier STEP gaps.** Model sheets, `aetheris check`, `diff` and `mcp`, DXF and 3MF, `SurfaceFinish` and `Weld`, and Compare
+  revisions in Helios. Report `reports/2027-01/supplier-step-gaps.md`. Open: AP242 surface texture entities, faster hidden lines.
+- [ ] **20b. Move any planar face of an imported solid**, with constant topology. The review of the present move is in the same report.

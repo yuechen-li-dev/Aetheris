@@ -16,7 +16,7 @@ internal static class ImportedFeaturesCommand
 
     internal static int Run(string[] args, TextWriter stdout, TextWriter stderr, JsonSerializerOptions options)
     {
-        if (args.Length == 0 || args[0] is "--help" or "-h")
+        if (args.Length == 0 || args[0] is "--help" or "-h" || args.Length == 2 && args[1] is "--help" or "-h")
         { (args.Length == 0 ? stderr : stdout).WriteLine(Usage); return args.Length == 0 ? 1 : 0; }
         var json = args.Contains("--json");
         try

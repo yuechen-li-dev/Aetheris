@@ -52,6 +52,9 @@ cannot honour.
 
 ### Manufacturing domains
 
+- [Check a part for manufacture](manufacturing-check.md): machining, sheet metal,
+  molding and additive limits on any STEP
+- [Compare two revisions](compare-revisions.md)
 - [CNC setup and stock removal review](firmament/cnc.md)
 
 - [Sheet metal](firmament/sheet-metal.md)
@@ -113,7 +116,7 @@ cannot honour.
 ## Reference
 
 - [Language reference](reference/language/README.md)
-- [CLI](reference/cli.md)
+- [CLI](reference/cli.md), and [the CLI for AI agents over MCP](mcp.md)
 - [Diagnostics](reference/diagnostics.md)
 - [Targets and selectors](reference/targets.md)
 - [Supported features](reference/supported-features.md) and [known issues](reference/known-issues.md)

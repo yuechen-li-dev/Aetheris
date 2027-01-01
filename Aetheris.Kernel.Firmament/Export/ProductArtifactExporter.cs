@@ -54,9 +54,11 @@ public static class ProductArtifactExporter
         new("usda", "OpenUSD / USDA", isPart ? "Display mesh plus the exact B-rep (Aetheris layer)" : "Scene hierarchy and static authored pose", true),
         new("stl", "STL", "Validated closed triangle mesh · millimetres", isPart, isPart ? null : "STL export currently requires a single part."),
         new("obj", "OBJ", "SurfaceMeshIR polygons · millimetres", isPart, isPart ? null : "OBJ export currently requires a single part."),
+        new("3mf", "3MF", "Validated closed mesh for 3D printing · states millimetres", isPart, isPart ? null : "3MF export currently requires a single part."),
         new("pdf", "PDF drawing", "Dimensioned for supported part families, else reference views", isPart, isPart ? null : "Automatic drawings currently require a single part."),
         new("svg", "SVG drawing", "Vector drawing sheets", isPart, isPart ? null : "Automatic drawings currently require a single part."),
-        new("pptx", "PowerPoint drawing", "Drawing sheets in an editable slide deck", isPart, isPart ? null : "Automatic drawings currently require a single part.")
+        new("pptx", "PowerPoint drawing", "Drawing sheets in an editable slide deck", isPart, isPart ? null : "Automatic drawings currently require a single part."),
+        new("dxf", "DXF drawing", "Drawing sheets as layered lines and text, at paper scale", isPart, isPart ? null : "Automatic drawings currently require a single part.")
     ];
 
     private static string TriangleObj(TriangleMesh mesh, string name)
@@ -118,6 +120,7 @@ public static class ProductArtifactExporter
                         bytes = Encoding.UTF8.GetBytes(usd); mediaType = "text/plain"; break;
                     case "stl":
                     case "obj":
+                    case "3mf":
                         if (surfaceMesh is null && closedDisplay is null)
                         {
                             var body = Step242Importer.ImportBody(source.StepText!);
@@ -139,7 +142,8 @@ public static class ProductArtifactExporter
                         }
                         var triangles = closedDisplay;
                         if (triangles is null && !SurfaceMeshIrTessellator.TryLowerToTriangleMesh(surfaceMesh!, out triangles, out var topology))
-                            throw new InvalidOperationException($"stl-mesh-not-closed: cracks={topology.CrackCount}, nonmanifold={topology.NonManifoldEdgeCount}, outward={topology.IsOutwardOriented}.");
+                            throw new InvalidOperationException($"{format}-mesh-not-closed: cracks={topology.CrackCount}, nonmanifold={topology.NonManifoldEdgeCount}, outward={topology.IsOutwardOriented}.");
+                        if (format == "3mf") { bytes = ThreeMfExporter.Serialize(triangles!, source.Name); mediaType = "model/3mf"; break; }
                         Directory.CreateDirectory(scratch);
                         var stl = Path.Combine(scratch, "model.stl"); BinaryStlExporter.Export(stl, triangles!);
                         bytes = File.ReadAllBytes(stl); mediaType = "model/stl"; break;
@@ -152,12 +156,12 @@ public static class ProductArtifactExporter
                             if (!generated.IsSuccess) throw new InvalidOperationException(string.Join("; ", generated.Diagnostics));
                             drawing = generated.Artifacts!;
                         }
-                        bytes = File.ReadAllBytes(format == "pdf" ? drawing.PdfPath : format == "svg" ? drawing.SvgPath : drawing.PptxPath);
-                        mediaType = format == "pdf" ? "application/pdf" : format == "svg" ? "image/svg+xml" : "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+                        bytes = File.ReadAllBytes(format == "pdf" ? drawing.PdfPath : format == "svg" ? drawing.SvgPath : format == "dxf" ? drawing.DxfPath! : drawing.PptxPath);
+                        mediaType = format == "pdf" ? "application/pdf" : format == "svg" ? "image/svg+xml" : format == "dxf" ? "image/vnd.dxf" : "application/vnd.openxmlformats-officedocument.presentationml.presentation";
                         break;
                 }
                 var file = new ProductExportFile(stem + "." + format, mediaType, bytes);
-                if (format is "pdf" or "svg" or "pptx")
+                if (format is "pdf" or "svg" or "pptx" or "dxf")
                 {
                     var definition = drawing!.Drawing.DefinitionEvidence
                         ?? throw new InvalidOperationException("Drawing export lacks definition evidence.");

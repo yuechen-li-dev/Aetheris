@@ -67,7 +67,7 @@ public static class StepExportInputsCodec
             Step242SemanticPmiHole => "hole",
             Step242SemanticPmiDimension => "dimension",
             Step242SemanticPmiDatum => "datum",
-            Step242SemanticPmiNote => "note",
+            Step242SemanticPmiNote note => note.Role ?? "note",
             Step242SemanticPmiGeometricTolerance => "geometricTolerance",
             _ => throw new InvalidDataException($"usd-brep-unsupported: semantic PMI kind {item.GetType().Name}.")
         });
@@ -108,6 +108,7 @@ public static class StepExportInputsCodec
             "dimension" => ReadDimension(r, feature),
             "datum" => new Step242SemanticPmiDatum(feature, r.Text(), r.Text(), r.Text()) { RequiresFaceAssociation = r.Int() == 1 },
             "note" => new Step242SemanticPmiNote(feature, r.Text(), r.Text()),
+            Step242NoteRoles.Finish or Step242NoteRoles.Weld => new Step242SemanticPmiNote(feature, r.Text(), r.Text()) { Role = kind },
             "geometricTolerance" => new Step242SemanticPmiGeometricTolerance(feature, r.Text(), r.Text(), r.Double(), ReadTextList(r), Count(r))
                 { Modifiers = ReadTextList(r), ZoneForm = r.OptionalText() },
             _ => throw RecordReader.Bad("stepPmi", $"has unknown kind '{kind}'")

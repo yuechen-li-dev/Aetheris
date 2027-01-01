@@ -160,6 +160,10 @@ export class Aetheris {
   buildCnc(projectRoot, projectDocuments, options = {}) {
     return this.transport.request({ operation: 'buildCnc', projectRoot, projectDocuments, target: options.post, stockPreview: options.stockPreview });
   }
+  async compareParts(before, after) {
+    const { mesh, ...report } = await this.transport.request({ operation: 'compareParts', revisions: [before, after] });
+    return { ...report, mesh: { before: mesh.definitions[0], after: mesh.definitions[1] } };
+  }
   async inspectStep(source) {
     if (typeof source !== 'string' && this.transport instanceof WorkerTransport)
       return this.transport.request({ operation: 'inspectStep', sourceFile: source });

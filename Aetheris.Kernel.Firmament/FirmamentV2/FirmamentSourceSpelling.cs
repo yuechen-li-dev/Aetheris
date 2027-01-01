@@ -344,6 +344,8 @@ public static class FirmamentSourceSpelling
         Add("Mate", "Interface Member At Gap Clocking Orientation Support");
         Add("Note", "Target Text");
         Add("Datum", "Target");
+        Add("SurfaceFinish", "Target Parameter Roughness Process Lay");
+        Add("Weld", "Between Target Type Size Length Pitch AllAround Field Process");
         Add("Region", "Faces Feature");
         Add("HoleDiameter", "Target Value Dimension Tolerance Datum DatumRefs");
         Add(string.Join(" ", Aetheris.Kernel.Core.Step242.Step242GeometricToleranceKinds.All.Select(k => k.Name)) + " Parallel Perpendicular", "Target Tolerance Datum DatumRefs Modifiers Zone");

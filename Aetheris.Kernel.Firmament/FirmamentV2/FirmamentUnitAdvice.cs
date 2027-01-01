@@ -22,7 +22,10 @@ public static class FirmamentUnitAdvice
         if (!parsed.IsSuccess) return [];
         var found = new List<FirmamentV2ValidationDiagnostic>();
         var kinds = Kinds(parsed.Document);
-        foreach (var expression in FirmamentSyntaxTraversal.Expressions(parsed.Document))
+        // Roughness is the one length written in micrometres or microinches.
+        var roughness = FirmamentSyntaxTraversal.Declarations(parsed.Document).SelectMany(d => d.Body?.Statements.OfType<FieldSyntax>() ?? [])
+            .Where(f => f.Name.Text is "roughness" or "Roughness").Select(f => f.Value.Span).ToHashSet();
+        foreach (var expression in FirmamentSyntaxTraversal.Expressions(parsed.Document).Where(e => !roughness.Contains(e.Span)))
             switch (expression)
             {
                 case QuantitySyntax { Value: LiteralSyntax { Kind: LiteralKind.Number } number } quantity when Spelling(number.Raw, quantity.Unit.Text) is { } known:

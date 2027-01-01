@@ -56,11 +56,11 @@ public static class DrawingVectorPdfWriter
             foreach (var primitive in view.Primitives)
             {
                 // Visible edges and contours share one weight; hidden edges and grid lines are thin and grey so they recede.
-                b.Append(primitive.Kind switch { DrawingPrimitiveKind.SurfaceGrid => "0.58 0.64 0.70 RG\n", DrawingPrimitiveKind.Hidden => "0.55 0.60 0.66 RG\n", _ => "0.07 0.09 0.12 RG\n" });
-                var weight = primitive.Kind switch { DrawingPrimitiveKind.SurfaceGrid or DrawingPrimitiveKind.CenterMark => .12, DrawingPrimitiveKind.Hidden => .18, _ => .35 };
+                b.Append(primitive.Kind switch { DrawingPrimitiveKind.SurfaceGrid => "0.58 0.64 0.70 RG\n", DrawingPrimitiveKind.Hidden => "0.55 0.60 0.66 RG\n", DrawingPrimitiveKind.Hatch => "0.28 0.33 0.41 RG\n", _ => "0.07 0.09 0.12 RG\n" });
+                var weight = primitive.Kind switch { DrawingPrimitiveKind.SurfaceGrid or DrawingPrimitiveKind.CenterMark => .12, DrawingPrimitiveKind.Hidden => .18, DrawingPrimitiveKind.Hatch => .1, DrawingPrimitiveKind.CutEdge => .5, _ => .35 };
                 // One path per primitive, so a dashed polyline keeps its dash phase across its vertices.
                 if (primitive.Points.Count < 2) continue;
-                b.Append($"{F(Pt(weight))} w {(primitive.Kind is DrawingPrimitiveKind.Hidden or DrawingPrimitiveKind.CenterMark ? "[5 3] 0 d" : "[] 0 d")} {F(X(primitive.Points[0].X))} {F(Y(primitive.Points[0].Y))} m");
+                b.Append($"{F(Pt(weight))} w {(primitive.Kind is DrawingPrimitiveKind.Hidden or DrawingPrimitiveKind.CenterMark ? "[5 3] 0 d" : primitive.Kind == DrawingPrimitiveKind.CuttingPlane ? "[17 3.4 3.4 3.4] 0 d" : "[] 0 d")} {F(X(primitive.Points[0].X))} {F(Y(primitive.Points[0].Y))} m");
                 for (var index = 1; index < primitive.Points.Count; index++) b.Append($" {F(X(primitive.Points[index].X))} {F(Y(primitive.Points[index].Y))} l");
                 b.Append(" S [] 0 d\n");
             }
@@ -68,13 +68,22 @@ public static class DrawingVectorPdfWriter
         }
         foreach (var annotation in page.Annotations)
         {
-            foreach (var stroke in DrawingAnnotationGeometry.Strokes(annotation)) Line(stroke.Start, stroke.End, .25);
+            b.Append(annotation.Plain ? "0.35 0.42 0.52 RG\n" : "0 0 0 RG\n");
+            foreach (var stroke in DrawingAnnotationGeometry.Strokes(annotation)) Line(stroke.Start, stroke.End, annotation.Plain ? .15 : .25);
+            if (annotation.Plain)
+            {
+                var size = annotation.TextSizeMillimetres ?? 3.2; var (x, y) = DrawingAnnotationGeometry.Baseline(annotation, size);
+                if (annotation.Rotated) b.Append($"BT /F1 {F(Pt(size))} Tf 0 1 -1 0 {F(X(x))} {F(Y(y))} Tm <{Utf16Hex(annotation.EngineeringDisplay)}> Tj ET\n");
+                else Text(x, y, annotation.EngineeringDisplay, Pt(size));
+                continue;
+            }
             // A balloon's body only positions its number; its circle is among the strokes and must not be painted over.
             if (annotation.Shape != DrawingAnnotationShape.Balloon)
             { b.Append("1 1 1 rg "); b.Append($"{F(X(annotation.SelectedCandidate.Body.X))} {F(Y(annotation.SelectedCandidate.Body.Bottom))} {F(X(annotation.SelectedCandidate.Body.Width))} {F(X(annotation.SelectedCandidate.Body.Height))} re f\n"); }
             b.Append("0 0 0 rg\n");
             if (annotation.Shape == DrawingAnnotationShape.DatumFeature || annotation.Shape == DrawingAnnotationShape.Box && annotation.Kind is DrawingAnnotationKind.Datum or DrawingAnnotationKind.FeatureControlFrame) Rect(annotation.SelectedCandidate.Body); Text(annotation.SelectedCandidate.Body.X + 1, annotation.SelectedCandidate.Body.Y + 4.2, annotation.EngineeringDisplay, 3.2 * PointsPerMillimetre);
         }
+        b.Append("0 0 0 RG\n");
         foreach (var table in page.Tables) RenderTable(table, page.ContentRect, b, Rect, Text);
         foreach (var note in page.LocatedNotes ?? []) Text(note.Bounds.X, note.Bounds.Y + 3, note.Text, 7.8);
         RenderInformation(page.InformationBlock, b, Rect, Text);
@@ -90,9 +99,9 @@ public static class DrawingVectorPdfWriter
 
     private static void RenderTable(DrawingTableIr table, DrawingRect content, StringBuilder b, Action<DrawingRect, double, bool> rect, Action<double, double, string, double> text)
     {
-        var bounds = table.Bounds.Width > 0 ? table.Bounds : new DrawingRect(content.X, content.Y + 10, content.Width, 60); var y = bounds.Y; const double rowHeight = 7; text(bounds.X, y - 3, table.Identity, 9);
-        for (var column = 0; column < table.Columns.Count; column++) { var cell = new DrawingRect(bounds.X + table.CellOffset(column, bounds.Width), y, table.CellWidth(column, bounds.Width), rowHeight); b.Append("0.88 0.91 0.95 rg "); rect(cell, .2, true); b.Append("0 0 0 rg\n"); text(cell.X + 1, cell.Y + 4.6, table.Columns[column], table.ColumnWidths is null ? 7 : 8.5); }
-        y += rowHeight; foreach (var row in table.Rows) { for (var column = 0; column < table.Columns.Count; column++) { var cell = new DrawingRect(bounds.X + table.CellOffset(column, bounds.Width), y, table.CellWidth(column, bounds.Width), rowHeight); rect(cell, .2, false); text(cell.X + 1, cell.Y + 4.6, row[column], table.ColumnWidths is null ? 7 : 7.9); } y += rowHeight; }
+        var bounds = table.Bounds.Width > 0 ? table.Bounds : new DrawingRect(content.X, content.Y + 10, content.Width, 60); var y = bounds.Y; var rowHeight = table.RowHeight; var baseline = rowHeight / 2 + 1.1; text(bounds.X, y - 3, table.Identity, 9);
+        for (var column = 0; column < table.Columns.Count; column++) { var cell = new DrawingRect(bounds.X + table.CellOffset(column, bounds.Width), y, table.CellWidth(column, bounds.Width), rowHeight); b.Append("0.88 0.91 0.95 rg "); rect(cell, .2, true); b.Append("0 0 0 rg\n"); text(cell.X + 1, cell.Y + baseline, table.Columns[column], table.ColumnWidths is null ? 7 : 8.5); }
+        y += rowHeight; foreach (var row in table.Rows) { for (var column = 0; column < table.Columns.Count; column++) { var cell = new DrawingRect(bounds.X + table.CellOffset(column, bounds.Width), y, table.CellWidth(column, bounds.Width), rowHeight); rect(cell, .2, false); text(cell.X + 1, cell.Y + baseline, row[column], table.ColumnWidths is null ? 7 : 7.9); } y += rowHeight; }
     }
 
     private static void RenderInformation(DrawingInformationBlockIr? block, StringBuilder b, Action<DrawingRect, double, bool> rect, Action<double, double, string, double> text)

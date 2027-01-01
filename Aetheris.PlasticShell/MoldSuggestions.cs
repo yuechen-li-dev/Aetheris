@@ -1,3 +1,4 @@
+using Aetheris.Kernel.Core.Brep.Queries;
 using System.Globalization;
 using Aetheris.Kernel.Core.Judgment;
 using Aetheris.Kernel.Core.Math;
@@ -10,7 +11,7 @@ internal static class MoldSuggestions
     internal sealed record RimSegment(Point3D[] Points, IReadOnlyList<int> Faces);
     private sealed record EjectionTarget(Point3D At, double Weight, double Radius);
 
-    public static MoldSuggestionEvidence Gate(MoldIntent intent, MoldMeshRays mesh, Vector3D pull,
+    public static MoldSuggestionEvidence Gate(MoldIntent intent, BrepMeshRays mesh, Vector3D pull,
         IReadOnlyList<MoldFaceEvidence> faces, IReadOnlyList<RimSegment> rim, double nominal, double scale, double chord,
         Func<MoldIntent, MoldLayout.Review> check,
         Func<IReadOnlyList<MoldGateEvidence>, MoldFlowEvidence?> fill)
@@ -105,7 +106,7 @@ internal static class MoldSuggestions
         }
     }
 
-    public static MoldSuggestionEvidence Ejector(MoldIntent intent, MoldMeshRays mesh, Vector3D pull, double scale,
+    public static MoldSuggestionEvidence Ejector(MoldIntent intent, BrepMeshRays mesh, Vector3D pull, double scale,
         IReadOnlyList<MoldFaceEvidence> faces, IReadOnlyDictionary<int, (Point3D Centroid, Vector3D Normal, double Area)[]> triangles,
         Point3D projectedCentroid, MoldSuggestionEvidence? gateSuggestion,
         Func<MoldIntent, MoldLayout.Review> check)

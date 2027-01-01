@@ -350,6 +350,37 @@ A build refuses a control that contradicts the faces it names, with `pmi-geometr
 
 Other combinations are written as authored, so check that they express your intent.
 
+## Surface finish and welds
+
+```firmament
+Pmi {
+    SurfaceFinish BoreFinish { target: bore; roughness: 0.4um; process: MaterialRemoval }
+    SurfaceFinish BaseFinish { target: face(-Z); roughness: 125uin; lay: Parallel }
+    Weld RibSeam {
+        between: [face(stock.Top), face(body.Side("profile:rib.Outer.Top"))]
+        type: Fillet; size: 5mm; length: 40mm; process: "GMAW"
+    }
+}
+```
+
+The whole part is
+[`welded-bracket.firmament`](../../../fixtures/Regression/ManufacturingSymbols/welded-bracket.firmament).
+
+- `SurfaceFinish` takes a face, a hole or a list of holes. `roughness` is in `um`,
+  `uin` or `mm`. `parameter` is `Ra` unless you write `Rz`, `Rq`, `Rt` or `Rmax`.
+  `process` is `Any`, `MaterialRemoval` or `NoMaterialRemoval`. `lay` is `Parallel`,
+  `Perpendicular`, `Crossed`, `Multidirectional`, `Circular`, `Radial` or `Particulate`.
+- `Weld` names the two faces that meet with `between`, or one face with `target` for a
+  plug, slot or spot weld. `type` is `Fillet`, `Square`, `V`, `Bevel`, `U`, `J`, `Flare`,
+  `Plug`, `Slot`, `Spot`, `Seam` or `Edge`. A fillet needs its leg `size`. `pitch` spaces
+  welds of a stated `length`. `allAround: true`, `field: true` and `process` are optional.
+
+Each becomes one line of words on its faces, such as `FILLET WELD 5 mm × 40 mm LONG,
+GMAW`. Drawings, [the check](../manufacturing-check.md) and
+[revision compare](../compare-revisions.md) all read it. In STEP it is a named text
+property on those faces. It is not the AP242 surface texture or weld entity, so
+another CAD system shows it as text if it shows it at all. The weld adds no geometry.
+
 ## Annotating native faces
 
 The complete buildable example is

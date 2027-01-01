@@ -74,5 +74,8 @@ Agreed 2026-12-25.
   read. Report `reports/2026-12/garments-that-fit.md`. The earlier solver is removed. Then: Templates, layers, game and DAZ export.
 - [ ] **18. Mara Venn and Telos for characters.** Full posable body, hair and expressions are checked in under `demos/mara`, page and pipeline,
   and she is a custom pass on the shared Telos host. Report `reports/2026-12/telos-passes-and-batching.md`. Next: garments on her; instanced fields; fields in shadows.
-- [ ] **19. Automotive surfacing.** Game cars from master surfaces, blends and cut curves are in `demos/cars` as a Python pipeline. Report
-  `reports/2026-12/master-surface-cars.md`. Next: the same forms in Firmament, then retire the sports-coupe fixtures.
+- [x] **19. Automotive surfacing.** Checkpoint `7860de20`. The [editable coupe](../../fixtures/Canonical/EquationSurfaces/claude-mobile.firmament)
+  builds directly in Firmament. Its adaptive body uses 28,620 poles and passed both reflection grids after STEP exchange.
+  See [surface measurements and limits](architecture/equation-surfacing.md) and the [original car pipeline](reports/2026-12/master-surface-cars.md).
+  Resume when a downstream job needs low-pole panels, full flanges or physical gaps.
+- [ ] **19b. Deferred fixture cleanup.** Check coverage and consumers before retiring the older sports-coupe fixtures.

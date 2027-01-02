@@ -47,6 +47,49 @@ Record field initializers may carry a tolerance (`diameter: 8mm tol 0.1mm`); see
 [requirements](requirements.md#tolerances). Replacing such a field without `tol`
 replaces the requirement with an untoleranced value.
 
+### Rules of a Record
+
+A `Require` in a Record states what is true of every value of it. The rule
+belongs to the data, so no part that uses the data has to repeat it:
+
+```firmament
+Enum MotorSize { Nema17 Nema23 }
+Record MotorFace {
+  size: MotorSize; body: Length; boltPitch: Length; boltHole: Length
+  Require BoltsInsideBody => body - boltPitch - boltHole >= 4mm
+}
+Static Table faces: MotorFace Key: size {
+  size: [Nema17, Nema23]
+  body: [42.3mm, 56.4mm]
+  boltPitch: [31mm, 47.14mm]
+  boltHole: [3.4mm, 5.2mm]
+}
+Static face = faces[Nema23]
+Model Plate {
+  units: mm
+  Box stock { size: [face.body, face.body, 6mm] }
+}
+```
+
+- The condition reads the Record's own fields, also those of a nested Record
+  (`size.width`). A field comes before a Static of the same name. Statics,
+  [Concept conditions](requirements.md#conditions-concept-and-require) and `Pow`,
+  `Sqrt`, `Sin`, `Cos` and `Tan` are available. It cannot call a `Function`.
+- A choice field is compared with a case: `kind != Heavy || wall >= 5mm`. Write
+  `Grade.Heavy` when two enums of the Record share the case.
+- Every named value, `with` result, Table row, Set entry and array element is
+  checked, whether or not something uses it. A failure names the value and shows
+  the condition with its numbers, at the place where the value is stated:
+  `faces[Nema23] does not meet 'BoltsInsideBody' of Record MotorFace`.
+- A tolerance does not count: the nominal value is compared.
+- The condition is checked for unknown names, units and a Bool result even when
+  the Record has no values yet.
+- A Record that a Function computes inside a formula is an intermediate value and
+  is not checked.
+
+Use a `Require` in a Template for what depends on the part, such as a hole that
+has to fit this plate.
+
 ## Tables
 
 A `Static Table` holds columns of values for a Record type, typically a range of

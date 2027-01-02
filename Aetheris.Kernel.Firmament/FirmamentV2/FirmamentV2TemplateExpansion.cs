@@ -35,7 +35,10 @@ internal sealed record TemplateArgumentIr(string Name, string Expression, Firmam
 {
     internal bool IsOverride { get; init; }
 }
-internal sealed record TemplateRecordTypeIr(string Name, ImmutableDictionary<string, string> Fields, FirmamentV2SourceSpan SourceSpan);
+internal sealed record TemplateRecordTypeIr(string Name, ImmutableDictionary<string, string> Fields, FirmamentV2SourceSpan SourceSpan)
+{
+    internal ImmutableArray<RecordRequirementIr> Requirements { get; init; } = [];
+}
 internal sealed record TemplateStaticRecordIr(string Name, string TypeName, ImmutableDictionary<string, string> Fields, FirmamentV2SourceSpan SourceSpan, string Provenance = "StaticRecord")
 {
     internal string? AuthoredName { get; init; }
@@ -666,14 +669,20 @@ internal static class FirmamentV2TemplateExpansion
     }
 
     internal static IReadOnlyDictionary<string, string>? BindRecordExpression(string source, string type,
-        string expression, string name, List<string> diagnostics, bool hostView = false)
+        string expression, string name, List<string> diagnostics, bool hostView = false,
+        string? label = null, List<FirmamentV2ValidationDiagnostic>? broken = null)
     {
         // The synthetic declaration is a transport into the existing Record owner,
         // not a second schema or expression evaluator. Authored environments remain lexical.
         var before = diagnostics.Count;
         var input = source + "\nStatic " + name + ": " + type + " = " + expression + ";";
         var scalars = new FirmamentCompileTimeValues(input);
-        var catalog = ReadDataCatalog(input, diagnostics, scalars, initialize: true);
+        var catalog = ReadDataCatalog(input, diagnostics, scalars, initialize: true, collections: false);
+        // A broken Record rule names the value as it was written, never the synthetic declaration.
+        for (var i = before; label is not null && i < diagnostics.Count; i++)
+            if (diagnostics[i].StartsWith(FirmamentRecordRequirements.Failed, StringComparison.Ordinal)) diagnostics[i] = diagnostics[i].Replace(name, label, StringComparison.Ordinal);
+        broken?.AddRange(scalars.Diagnostics.Where(d => d.Code == FirmamentRecordRequirements.Failed)
+            .Select(d => d with { Message = d.Message.Replace(name, label ?? name, StringComparison.Ordinal), ProducerCode = d.MatchCode.Replace(name, label ?? name, StringComparison.Ordinal) }));
         if (diagnostics.Count > before) return null;
         if (!catalog.Records.TryGetValue(name, out var record))
         { diagnostics.Add(UnknownStaticRecord + ":" + name + ":" + type); return null; }
@@ -727,7 +736,8 @@ internal static class FirmamentV2TemplateExpansion
         IReadOnlyDictionary<string, TemplateStaticTableIr> Tables, IReadOnlyDictionary<string, TemplateStaticRecordIr> Records,
         IReadOnlyDictionary<string, ImmutableHashSet<string>> Enums);
 
-    internal static DataCatalog ReadDataCatalog(string source, List<string> diagnostics, FirmamentCompileTimeValues? scalars = null, bool initialize = false)
+    internal static DataCatalog ReadDataCatalog(string source, List<string> diagnostics, FirmamentCompileTimeValues? scalars = null, bool initialize = false,
+        bool collections = true)
     {
         var enums = ParseEnums(source);
         var types = ParseRecordTypes(source, diagnostics);
@@ -736,6 +746,7 @@ internal static class FirmamentV2TemplateExpansion
         if (HasErrors(diagnostics)) return new(types, tables, new Dictionary<string, TemplateStaticRecordIr>(), enums);
         var records = ParseStaticRecords(source, types, enums, tables, diagnostics, scalars);
         scalars?.SetRecords(types, records);
+        if (!HasErrors(diagnostics)) FirmamentRecordRequirements.Check(source, types, enums, tables, records, diagnostics, scalars, collections);
         return new(types, tables, records, enums);
     }
 
@@ -761,13 +772,21 @@ internal static class FirmamentV2TemplateExpansion
         foreach (var declaration in declarations.Where(d => d.Type.Name.Text == "Record" && d.Name is not null && d.Body is not null && !d.Modifiers.Any(m => m.Name.Text == "Inventory")))
         {
             var fields = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
+            var requirements = ImmutableArray.CreateBuilder<RecordRequirementIr>();
             foreach (var statement in declaration.Body!.Statements)
             {
+                if (statement is DeclarationSyntax { Type: { Name.Text: "Require", Arguments.Count: 0 }, Name: { } rule, Initializer: { } condition, Body: null,
+                    HasParameterList: false, Annotation: null, ResultType: null, Modifiers.Count: 0, Clauses.Count: 0 })
+                {
+                    if (requirements.Any(r => r.Name == rule.Text)) diagnostics.Add(Prefix + "record-duplicate-requirement:" + declaration.Name!.Text + "." + rule.Text);
+                    else requirements.Add(new(rule.Text, condition, statement.Span));
+                    continue;
+                }
                 if (statement is not FieldSyntax field) { diagnostics.Add(Prefix + "record-field-declaration:" + declaration.Name!.Text); continue; }
                 var type = FirmamentSyntaxValues.Reference(field.Value) ?? source.Substring(field.Value.Span.Start, field.Value.Span.Length);
                 if (!fields.TryAdd(field.Name.Text, type)) diagnostics.Add(Prefix + "record-duplicate-field:" + field.Name.Text);
             }
-            if (!result.TryAdd(declaration.Name!.Text, new(declaration.Name.Text, fields.ToImmutable(), declaration.Span)))
+            if (!result.TryAdd(declaration.Name!.Text, new(declaration.Name.Text, fields.ToImmutable(), declaration.Span) { Requirements = requirements.ToImmutable() }))
                 diagnostics.Add(Prefix + "record-duplicate-name:" + declaration.Name.Text);
         }
         return result;

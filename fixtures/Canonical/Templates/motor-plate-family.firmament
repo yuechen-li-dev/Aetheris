@@ -1,0 +1,35 @@
+// NEMA stepper faces. The rules belong to the data: a row that breaks one is refused, whichever part uses it.
+Enum NemaSize { Nema17 Nema23 Nema34 }
+
+Record MotorFace {
+    Size: NemaSize
+    Body: Length
+    BoltPitch: Length
+    BoltHole: Length
+    Pilot: Length
+    Plate: Length
+    Require PilotClearsBolts => BoltPitch * 1.41421356 - BoltHole - Pilot >= 4mm
+    Require BoltsInsideBody => Body - BoltPitch - BoltHole >= 4mm
+}
+
+Static Table MotorFaces: MotorFace Key: Size {
+    Size: [Nema17, Nema23, Nema34]
+    Body: [42.3mm, 56.4mm, 86mm]
+    BoltPitch: [31mm, 47.14mm, 69.6mm]
+    BoltHole: [3.4mm, 5.2mm, 6.6mm]
+    Pilot: [22.5mm, 38.6mm, 73.5mm]
+    Plate: [5mm, 6mm, 8mm]
+}
+Template<Face: MotorFace>
+Struct MotorPlate {
+    Box Body { size: [Face.Body, Face.Body, Face.Plate] }
+    Modify Body {
+        Hole<Shaft> Pilot { on: +Z; center: Point2(0mm, 0mm); diameter: Face.Pilot; end: ThroughAll }
+        Hole<Shaft> A { on: +Z; center: Point2(Face.BoltPitch / 2, Face.BoltPitch / 2); diameter: Face.BoltHole; end: ThroughAll }
+        Hole<Shaft> B { on: +Z; center: Point2(-Face.BoltPitch / 2, Face.BoltPitch / 2); diameter: Face.BoltHole; end: ThroughAll }
+        Hole<Shaft> C { on: +Z; center: Point2(-Face.BoltPitch / 2, -Face.BoltPitch / 2); diameter: Face.BoltHole; end: ThroughAll }
+        Hole<Shaft> D { on: +Z; center: Point2(Face.BoltPitch / 2, -Face.BoltPitch / 2); diameter: Face.BoltHole; end: ThroughAll }
+    }
+}
+Static Chosen = MotorFaces[Nema23]
+Struct Plate = MotorPlate<Face: Chosen>

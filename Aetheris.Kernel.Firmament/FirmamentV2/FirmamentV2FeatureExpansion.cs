@@ -547,8 +547,16 @@ internal static class FirmamentV2FeatureExpansion
                 var semanticId = keyed ? $"{name.Text}.{entry.Key}" : $"{name.Text}[{entry.Key}]";
                 var physicalId = name.Text + "_" + entry.Key;
                 var sourceValue = FirmamentSyntaxWriter.Expression(entry.Value);
+                var broken = new List<FirmamentV2ValidationDiagnostic>();
                 var recordName = "__RecipePattern_" + pattern.Span.Start.ToString(CultureInfo.InvariantCulture) + "_" + entry.Key;
-                var fields = FirmamentV2TemplateExpansion.BindRecordExpression(source, elementType.Name.Text, sourceValue, recordName, diagnostics);
+                var fields = FirmamentV2TemplateExpansion.BindRecordExpression(source, elementType.Name.Text, sourceValue, recordName, diagnostics,
+                    label: collection.Name!.Text + (keyed ? "." + entry.Key : "[" + entry.Key + "]"), broken: broken);
+                if (broken.Count > 0)
+                {
+                    diagnostics.RemoveAll(d => d.StartsWith(FirmamentRecordRequirements.Failed, StringComparison.Ordinal));
+                    foreach (var rule in broken) Error(rule.Code, rule.Message, entry.Span);
+                    return true;
+                }
                 if (fields is null)
                 { Error(Prefix + "pattern-record-value", $"Pattern entry '{entry.Key}' requires Record {elementType.Name.Text}.", entry.Span); return true; }
                 var inputs = new Dictionary<string, ExpressionSyntax>(StringComparer.Ordinal) { [mapping.Key.Text] = entry.Value };

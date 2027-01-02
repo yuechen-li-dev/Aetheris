@@ -13,7 +13,8 @@ internal sealed class FirmamentSyntaxWriter(string? source = null)
     private string WriteBlock(BlockSyntax block) => "{\n" + WriteStatements(block.Statements) + "\n}";
     private string WriteType(TypeSyntax type) => type.Name.Text + (type.Arguments.Count == 0 && type.Span.Length <= type.Name.Span.Length ? "" : "<" + WriteArguments(type.Arguments) + ">");
     private string WriteArguments(IEnumerable<ArgumentSyntax> args) => string.Join(", ", args.Select(a =>
-        (a.Name is null ? "" : a.Name.Text + ": ") + WriteExpression(a.Value) + (a.Default is null ? "" : " = " + WriteExpression(a.Default))));
+        (a.Name is null ? "" : a.Name.Text + ": ") + WriteExpression(a.Value) + (a.Default is null ? "" : " = " + WriteExpression(a.Default))
+        + (a.Range is null ? "" : " within " + WriteExpression(a.Range.Minimum) + ".." + WriteExpression(a.Range.Maximum))));
     private string WriteStatement(StatementSyntax s) => s switch
     {
         DeclarationSyntax d => WriteDeclaration(d),

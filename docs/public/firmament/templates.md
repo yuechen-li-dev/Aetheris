@@ -166,7 +166,11 @@ Static Rugged = Desktop with {
 }
 ```
 
-The coherent flow is: Records, Static values, and Tables define finite data; `with` derives configurations; a Template specializes from them; `Require` rejects inadmissible combinations; Pattern expands finite features; the resulting ordinary declaration follows the normal compiler and materializer path.
+The coherent flow is: Records, Static values, and Tables define finite data; `with` derives configurations; a Template specializes from them; a `Require` in a Record rejects inadmissible data, and one in a Template inadmissible combinations; Pattern expands finite features; the resulting ordinary declaration follows the normal compiler and materializer path.
+
+The [motor plate family](../../../fixtures/Canonical/Templates/motor-plate-family.firmament) keeps its
+[rules with the data](../reference/language/data-and-choices.md#rules-of-a-record): a catalog row that
+breaks one is refused at that row.
 
 ### Select a catalog row and retain overrides
 

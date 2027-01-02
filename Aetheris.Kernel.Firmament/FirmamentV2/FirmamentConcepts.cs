@@ -143,7 +143,8 @@ internal sealed class FirmamentConcepts
         {
             foreach (var d in statements.OfType<DeclarationSyntax>())
             {
-                if (d.Type.Name.Text is "Concept" or "Template" or "Feature" || d.Modifiers.Any(m => m.Name.Text == "Template")) continue;
+                // A Record's own rules are checked on its values.
+                if (d.Type.Name.Text is "Concept" or "Template" or "Feature" or "Record" || d.Modifiers.Any(m => m.Name.Text == "Template")) continue;
                 if (d.Type.Name.Text == "Require" && d.Body is null) yield return (d, admitted);
                 else if (d.Body is not null)
                     foreach (var child in Visit(d.Body.Statements, d.Type.Name.Text is "Model" or "Struct")) yield return child;
@@ -224,6 +225,20 @@ internal sealed class FirmamentConcepts
                 LocationNote = "Location identifies the authored Require declaration; the check evaluated its specialized values." };
             return false;
         }
+    }
+
+    /// <summary>Whether a condition holds, or null and the reason when it has no answer. With typeOnly, only its names, units and types count.</summary>
+    internal bool? Test(ExpressionSyntax condition, bool typeOnly, out string problem)
+    {
+        problem = "";
+        try
+        {
+            var value = Evaluate(condition, new(StringComparer.Ordinal), [], 0, typeOnly);
+            if (value.Type == "Bool") return (bool)value.Data;
+            problem = $"It must be Bool, not {value.Type}.";
+        }
+        catch (BindingError e) { problem = e.Message; }
+        return null;
     }
 
     private sealed record Value(string Type, object Data, ExpressionSyntax Syntax, string? FailedMember = null);
@@ -362,7 +377,7 @@ internal sealed class FirmamentConcepts
     }
 
     private static bool IsNumber(Value value) => value.Type is "Int" or "Float";
-    private static ExpressionSyntax Sample(string type, FirmamentV2SourceSpan span)
+    internal static ExpressionSyntax Sample(string type, FirmamentV2SourceSpan span)
     {
         _ = FirmamentV2Parser.TryParseLetType(type, out var primitive);
         return primitive switch

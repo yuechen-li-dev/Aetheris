@@ -5,7 +5,8 @@ namespace Aetheris.Kernel.Firmament.FirmamentV2.Syntax;
 internal class FirmamentSyntaxRewriter
 {
     internal virtual BlockSyntax Block(BlockSyntax block) => block with { Statements = block.Statements.Select(Statement).ToArray() };
-    internal virtual ArgumentSyntax Argument(ArgumentSyntax a) => a with { Value = Expression(a.Value), Default = a.Default is null ? null : Expression(a.Default) };
+    internal virtual ArgumentSyntax Argument(ArgumentSyntax a) => a with { Value = Expression(a.Value), Default = a.Default is null ? null : Expression(a.Default),
+        Range = a.Range is null ? null : a.Range with { Minimum = Expression(a.Range.Minimum), Maximum = Expression(a.Range.Maximum) } };
     internal virtual TypeSyntax Type(TypeSyntax t) => t with { Arguments = t.Arguments.Select(Argument).ToArray() };
     internal virtual StatementSyntax Statement(StatementSyntax s) => s switch
     {

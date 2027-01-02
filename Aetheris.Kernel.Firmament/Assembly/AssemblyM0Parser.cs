@@ -142,10 +142,12 @@ public sealed class AssemblyM0Parser
         }
         // A part compiles with only the declarations it uses, so a document's own requirements are checked once, here.
         var requires = syntax.Document.Statements.OfType<DeclarationSyntax>().Where(d => d is { Type.Name.Text: "Require", Initializer: not null, Name: not null }).ToArray();
-        if (requires.Length > 0)
+        if (requires.Length > 0 || FirmamentRecordRequirements.Any(syntax.Document))
         {
             var values = new FirmamentCompileTimeValues(input); values.UseDataBinding(new FirmamentDataBinding(input));
             _ = FirmamentV2TemplateExpansion.ReadDataCatalog(input, [], values, initialize: true);
+            foreach (var rule in values.Diagnostics.Where(d => d.Code is FirmamentRecordRequirements.Failed or FirmamentRecordRequirements.Invalid))
+                diagnostics.Add(new(rule.Code, rule.Message) { SourceSpan = rule.SourceSpan is { } at ? new(sourceIdentity, at.Start, at.Length) : null });
             var predicates = new FirmamentConcepts(input, values);
             foreach (var require in requires)
             {

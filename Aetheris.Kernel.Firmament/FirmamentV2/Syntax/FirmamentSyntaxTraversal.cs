@@ -59,6 +59,7 @@ public static class FirmamentSyntaxTraversal
             FrameSyntax f => new[] { f.Origin }.Concat(f.Axes.Select(a => a.Value)),
             MemberSetSyntax m => new[] { m.Target }.Concat(m.Members.Select(a => a.Value)),
             MatchSyntax m => new[] { m.Scrutinee }.Concat(m.Arms.SelectMany(a => new[] { a.Pattern, a.Value })),
+            JunctionSyntax j => [j.Left, j.Right],
             _ => []
         };
         foreach (var child in children)

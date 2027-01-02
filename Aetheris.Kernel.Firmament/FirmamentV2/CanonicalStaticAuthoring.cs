@@ -580,7 +580,7 @@ internal static class CanonicalStaticAuthoring
             if (recordTypes.ContainsKey(elementType))
             {
                 fields = FirmamentV2TemplateExpansion.BindRecordExpression(source, elementType, value,
-                    "__SetValue_" + setName + "_" + entryName, diagnostics);
+                    "__SetValue_" + setName + "_" + entryName, diagnostics, label: setName + "." + entryName);
                 if (fields is null) continue;
             }
             else

@@ -134,6 +134,9 @@ internal sealed partial class FirmamentDataBinding
                     d.Body.Statements.OfType<FieldSyntax>().FirstOrDefault(f => f.Name.Text.Equals("parameters", StringComparison.OrdinalIgnoreCase))?.Value is SequenceSyntax parameters)
                     foreach (var item in parameters.Items)
                         if (item.Value is ReferenceSyntax variable) body.Values.Add(variable.Name.Text);
+                // A Record's rules read its own fields before any Static of the same name.
+                if (d.Type.Name.Text == "Record")
+                    foreach (var field in d.Body.Statements.OfType<FieldSyntax>()) body.Values.Add(field.Name.Text);
                 scopeSpans.Add((d.Body.ContentSpan, body));
                 Collect(d.Body.Statements, body);
             }
@@ -155,6 +158,7 @@ internal sealed partial class FirmamentDataBinding
                 {
                     Expression(p.Value, headers.GetValueOrDefault(d) ?? scope, true);
                     if (p.Default is not null) Expression(p.Default, headers.GetValueOrDefault(d) ?? scope, false);
+                    if (p.Range is not null) { Expression(p.Range.Minimum, headers.GetValueOrDefault(d) ?? scope, false); Expression(p.Range.Maximum, headers.GetValueOrDefault(d) ?? scope, false); }
                 }
                 if (d.Annotation is not null) Expression(d.Annotation, scope, true);
                 if (d.ResultType is not null) Expression(d.ResultType, headers.GetValueOrDefault(d) ?? scope, true);
@@ -163,7 +167,11 @@ internal sealed partial class FirmamentDataBinding
                 if (d.Body is not null)
                 {
                     if (d.Type.Name.Text == "Record")
-                        foreach (var field in d.Body.Statements.OfType<FieldSyntax>()) Expression(field.Value, scope, true);
+                        foreach (var member in d.Body.Statements)
+                        {
+                            if (member is FieldSyntax field) Expression(field.Value, scope, true);
+                            else if (member is DeclarationSyntax { Type.Name.Text: "Require", Initializer: { } condition }) Expression(condition, scopes[member], false);
+                        }
                     else Rewrite(d.Body.Statements);
                 }
             }

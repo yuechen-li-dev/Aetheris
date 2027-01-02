@@ -76,11 +76,34 @@ public static partial class FirmamentReviewCompiler
                 }
                 entries.Add(new(entryId, kind, new(authorName ?? "<missing>", StringField(entryBody, "Organization"), StringField(entryBody, "Email")), date, text, proposal, entryOrder++));
             }
+            var title = StringField(body, "Title");
+            ReviewRisk? risk = null;
+            if (Field(body, "Risk") is { } riskText) { if (Enum.TryParse<ReviewRisk>(riskText, true, out var level) && Enum.IsDefined(level)) risk = level; else Add("review-risk-invalid", $"{id}: {riskText}. Use Low, Medium or High.", body, "Risk"); }
+            var view = ReadView(body, id, Add);
             var closed=body.CompleteTree();diagnostics.AddRange(closed.Select(d=>d.Code+": "+d.Message));
             located.AddRange(closed.Where(d=>d.SourceSpan is not null).Select(d=>new ReviewSourceDiagnostic(d.Code,d.Message,new(sourcePath,d.SourceSpan!.Start,d.SourceSpan.Length))));
-            threads.Add(new(id, new(target, sourcePath, targetInfo?.CurrentValue, targetInfo?.Capabilities ?? [], null), status, entries, $"{sourcePath}:Review {id}"));
+            threads.Add(new(id, new(target, sourcePath, targetInfo?.CurrentValue, targetInfo?.Capabilities ?? [], null), status, entries, $"{sourcePath}:Review {id}") { Title = title, Risk = risk, View = view });
         }
         return new(diagnostics.Count == 0, new(threads), diagnostics, ranges){SourceDiagnostics=located};
+    }
+
+    /// <summary>The names a <c>view</c> can have.</summary>
+    public static readonly IReadOnlyList<string> Views = ["Above", "AboveBack", "Below", "BelowBack", "Top", "Bottom", "Front", "Back", "Left", "Right"];
+
+    private static ReviewViewIr? ReadView(FirmamentSyntaxScope body, string id, Action<string, string, FirmamentSyntaxScope, string?> add)
+    {
+        var (at, from, span, cut) = (body.Take("At"), Field(body, "View"), body.Take("Span"), Field(body, "Cut"));
+        if (at is null)
+        {
+            if (from is not null || span is not null || cut is not null) add("review-view-needs-point", $"{id}: view, span and cut say how to look at a point. Give it: at: [0mm, 0mm, 0mm].", body, from is not null ? "View" : span is not null ? "Span" : "Cut");
+            return null;
+        }
+        if (!FirmamentSyntaxValues.Vector(at, "mm", out var p) || p.Length != 3) { add("review-point-invalid", $"{id}: at is a point such as [3mm, 0mm, 2mm].", body, "At"); return null; }
+        if (from is not null && !Views.Contains(from)) add("review-view-invalid", $"{id}: {from}. Use {string.Join(", ", Views)}.", body, "View");
+        double? shown = null;
+        if (span is not null) { if (FirmamentSyntaxValues.TryMeasure(span, "mm", out var n) && n > 0) shown = n; else add("review-span-invalid", $"{id}: span is how much of the part the picture shows, such as 12mm.", body, "Span"); }
+        if (cut is not null and not ("X" or "Y" or "Z")) add("review-cut-invalid", $"{id}: cut is X, Y or Z: the cut is square to that axis and goes through the point.", body, "Cut");
+        return new(p[0], p[1], p[2], from ?? "Above", shown, cut is "X" or "Y" or "Z" ? cut[0] : null);
     }
 
     public static string EraseDeclarations(string source, IEnumerable<(int Start, int Length)> ranges)

@@ -394,6 +394,11 @@ An error fails the build. Problems in the Mold block itself (an unknown material
 action that releases nothing, inserts that cannot be cut, a gate or ejector pin off the part or on the wrong half, an
 edge gate off the parting line) are always errors.
 
+## Review with a customer
+
+`aetheris dfm` turns a part and its open questions into a PowerPoint deck, and reads the answers back. See
+[DFM review decks](dfm-review.md).
+
 ## Not yet
 
 An `Extrude` and a `Compose` take `draft:` ([drafted Extrude](../reference/language/solids-and-features.md#drafted-extrude),

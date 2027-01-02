@@ -235,7 +235,7 @@ public static class FirmamentSyntaxParser
                 name = null; // a target path, not a newly declared dotted identifier
             }
             // Drawing review identifiers historically allow hyphen-separated words.
-            if (type.Name.Text is "Review" or "Issue" or "Proposal" or "Resolution" && name is not null)
+            if (type.Name.Text is "Review" or "Comment" or "Issue" or "Proposal" or "Resolution" && name is not null)
                 while (Take("-"))
                 {
                     var token = Current;

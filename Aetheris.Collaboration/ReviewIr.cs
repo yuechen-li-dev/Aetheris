@@ -43,7 +43,19 @@ public sealed record ReviewThreadIr(
     ReviewTargetIr Target,
     ReviewStatus Status,
     IReadOnlyList<ReviewEntryIr> Entries,
-    string Provenance);
+    string Provenance)
+{
+    /// <summary>The issue in a few words. The identity stands in for it when the source gives none.</summary>
+    public string? Title { get; init; }
+    public ReviewRisk? Risk { get; init; }
+    public ReviewViewIr? View { get; init; }
+}
+
+public enum ReviewRisk { Low, Medium, High }
+
+/// <summary>Where on the model an issue is, and how to look at it: a point in millimetres, the side it is seen from, how
+/// much of the model the picture shows, and the axis that a cut through the point is square to.</summary>
+public sealed record ReviewViewIr(double X, double Y, double Z, string From = "Above", double? Span = null, char? Cut = null);
 
 public sealed record ReviewIr(
     IReadOnlyList<ReviewThreadIr> Threads,

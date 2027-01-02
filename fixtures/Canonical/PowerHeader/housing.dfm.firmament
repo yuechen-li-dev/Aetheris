@@ -1,0 +1,121 @@
+// The DFM review of the header's housing: what the toolmaker asks, and what has been answered.
+//   aetheris dfm build housing.dfm.firmament --pdf housing-dfm.pdf
+DfmReview HousingDfm {
+  part: "housing.firmament";
+  title: "Power header housing, 2 x 5";
+  revision: "A";
+  date: 2027-01-02;
+  preparedBy: "Claude";
+  from: "Aetheris";
+  to: "Customer";
+
+  Tool {
+    construction: "Three-plate, cold runner. Straight pull";
+    cavities: 4;
+    cavityPressure: 50MPa;
+    cycle: 18s;
+    annualVolume: 250000;
+    Parameter steel { title: "Core and cavity steel"; value: "Hardened tool steel, 50 HRC or more"; basis: "Glass fiber wears soft steel"; }
+    Parameter melt { title: "Melt temperature"; value: "280 to 300 °C"; basis: "BASF processing sheet for a PA66 GF30 (A3HG6 HR)"; }
+    Parameter mold { title: "Mold temperature"; value: "80 to 90 °C"; basis: "Same sheet"; }
+    Parameter drying { title: "Drying"; value: "80 °C, 4 h, to 0.03 to 0.06 %"; basis: "Same sheet"; }
+  }
+}
+
+Review DFM-01 {
+  title: "Build it, or buy it?";
+  target: Programme.Volume;
+  status: Open;
+  risk: High;
+  Issue DFM-01-I {
+    author: "Claude"; organization: "Aetheris"; date: 2027-01-02;
+    text: "We have assumed 250,000 parts a year. Besides this mold, a custom connector needs pins cut and pressed in, and a line to do it. A catalog header may be cheaper at this volume.";
+  }
+  Proposal DFM-01-P {
+    author: "Claude"; organization: "Aetheris"; date: 2027-01-02;
+    text: "Please confirm the yearly volume and life of the program, and what a catalog part cannot do for you. We hold tool steel until this is answered.";
+  }
+}
+
+Review DFM-02 {
+  title: "Square pin in a round hole may crack the boss";
+  target: HeaderHousing.PinBosses;
+  status: Open;
+  risk: High;
+  at: [3mm, -1.5mm, 1.8mm]; view: Front; span: 7mm; cut: Y;
+  Issue DFM-02-I {
+    author: "Claude"; organization: "Aetheris"; date: 2027-01-02;
+    text: "The 0.64 mm pin is 0.91 mm across corners and the hole is 0.80 mm, so each corner bites about 0.05 mm. Melt splits around each core pin and meets again behind it, so every boss also has a knit line, its weakest place.";
+  }
+  Proposal DFM-02-P {
+    author: "Claude"; organization: "Aetheris"; date: 2027-01-02;
+    text: "Start with 0.80 mm core pins as separate inserts and keep 0.78 and 0.82 mm pins on the shelf. Choose at first shots, by push-out force and a cracking check after heat. Please give us the push-out force you need.";
+  }
+}
+
+Review DFM-03 {
+  title: "Ten core pins are thin and easy to bend";
+  target: HeaderHousing.Bores;
+  status: Open;
+  risk: Medium;
+  at: [3mm, -1.5mm, 3mm]; view: Top; span: 9mm;
+  Issue DFM-03-I {
+    author: "Claude"; organization: "Aetheris"; date: 2027-01-02;
+    text: "Each hole is formed by a 0.8 mm pin, 2.5 mm long. Melt pushing on one side can bend it, and it is the first thing in the tool to break.";
+  }
+  Proposal DFM-03-P {
+    author: "Claude"; organization: "Aetheris"; date: 2027-01-02;
+    text: "Let each pin enter the fixed half by 0.5 mm, so both ends are held. Make all ten replaceable from the back. No change to the part.";
+  }
+}
+
+Review DFM-04 {
+  title: "Hole pitch has no tolerance on the drawing";
+  target: HeaderHousing.Holes.Pitch;
+  status: Open;
+  risk: High;
+  at: [-3mm, -1.5mm, 0.5mm]; view: Bottom; span: 14mm;
+  Issue DFM-04-I {
+    author: "Claude"; organization: "Aetheris"; date: 2027-01-02;
+    text: "The pins have to find both the board and the plug, but the 3 mm pitch carries no limit. Glass-filled nylon shrinks differently along and across the flow, so the 12 mm between end pins moves most.";
+  }
+  Proposal DFM-04-P {
+    author: "Claude"; organization: "Aetheris"; date: 2027-01-02;
+    property: "Pitch, and end pin to end pin";
+    current: "no limit";
+    proposed: "3.00 +/-0.05 mm, and 12.00 +/-0.10 mm";
+    text: "Measured dry as molded, at 23 °C. Tell us if the plug needs less, because tighter means a correction round on the tool.";
+  }
+}
+
+Review DFM-05 {
+  title: "Long walls may bow inward";
+  target: HeaderHousing.Shell;
+  status: Open;
+  risk: Medium;
+  at: [0mm, -3.9mm, 10mm]; view: Top;
+  Issue DFM-05-I {
+    author: "Claude"; organization: "Aetheris"; date: 2027-01-02;
+    text: "The shroud is an open box 17 mm long with 1 mm walls. They tend to lean in as they cool, and the plug then rubs. We have not simulated warp, so we cannot give a number.";
+  }
+  Proposal DFM-05-P {
+    author: "Claude"; organization: "Aetheris"; date: 2027-01-02;
+    text: "Measure the opening at mid-length on first shots, and correct the core if it is out. Leave the core steel-safe by 0.05 mm a side. Please tell us the smallest opening the plug accepts.";
+  }
+}
+
+Review DFM-06 {
+  title: "Parting line flash where the plug goes in";
+  target: HeaderHousing.Rim;
+  status: Open;
+  risk: Low;
+  at: [-4.5mm, -3.4mm, 10mm]; view: Above; span: 9mm;
+  Issue DFM-06-I {
+    author: "Claude"; organization: "Aetheris"; date: 2027-01-02;
+    text: "The halves meet at the rim, so any flash is on the edge the plug slides over.";
+  }
+  Proposal DFM-06-P {
+    author: "Claude"; organization: "Aetheris"; date: 2027-01-02;
+    text: "Accept flash up to 0.05 mm here. If you want a lead-in for the plug, we suggest a 0.3 mm chamfer inside the rim. The moving half can form it without moving the parting line.";
+  }
+}

@@ -59,6 +59,7 @@ cannot honour.
 
 - [Sheet metal](firmament/sheet-metal.md)
 - [Mold tooling review](firmament/mold.md)
+- [DFM review decks](firmament/dfm-review.md)
 - [Formed wire](firmament/wire-form.md), [paths, bent tubes and wires](firmament/paths.md),
   [mathematical knots](firmament/mathematical-knots.md)
 - [Welded frames](firmament/structural.md)

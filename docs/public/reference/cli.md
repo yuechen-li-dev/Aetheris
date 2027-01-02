@@ -29,6 +29,7 @@ Commands use `aetheris` unless a separate executable is shown. The optional `aet
 | `view <file>` | Open in bundled Cadmata |
 | `fea <file> --out-dir dir [--json]` | Compile and solve the bounded linear-elastic analysis, or find [the tones of a part](../firmament/vibration.md) and write its sound |
 | `check <step\|firmament> [--process list] [--shop shop.firmament] [--json]` | [Check a part](../manufacturing-check.md) against machining, sheet metal, molding and additive limits |
+| `dfm build <review.firmament> [--out deck.pptx] [--pdf deck.pdf] [--json]`, `dfm read <deck.pptx> --review <review.firmament> [--from "Name, Company"] [--received date] [--write] [--json]` | [DFM review](../firmament/dfm-review.md) of a molded part as a PowerPoint deck, and the answers read back from it |
 | `diff <before> <after> [--tolerance mm] [--exit-code] [--json]` | [Compare two revisions](../compare-revisions.md) by holes, faces, datums and tolerances |
 | `mcp [--root folder]` | [Serve these commands to an AI agent](../mcp.md) |
 | `sheetmetal ...` | Inspect, recognize, recover, compare, or flatten Sheet Metal |

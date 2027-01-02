@@ -244,6 +244,7 @@ public static class CliRunner
                 "inspect" => RunInspect(args.Skip(1).ToArray(), stdout, stderr),
                 "preset" => PresetCommand.Run(args[1..], stdout, stderr),
                 "mcp" => McpCommand.Run(args[1..], Console.In, stdout, stderr),
+                "dfm" => DfmCommand.Run(args[1..], stdout, stderr, JsonOptions),
                 "check" => ManufacturingCheckCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "diff" => RevisionDiffCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
                 "decompile" => DecompileCommand.Run(args.Skip(1).ToArray(), stdout, stderr, JsonOptions),
@@ -6015,6 +6016,7 @@ Model CanonicalPanel {
         stdout.WriteLine("  measure    Measure a compiled part and print assertion templates without claiming its assertions passed.");
         stdout.WriteLine("  3DM interop   Optional aetheris-3dm tool: inspect/recover Rhino geometry and bind qualified BReps to STEP.");
         stdout.WriteLine("  analyze    Analyze STEP topology and analytic surfaces.");
+        stdout.WriteLine("  dfm        Write a molded part's DFM review as a PowerPoint deck or PDF, and read the answers back.");
         stdout.WriteLine("  check      Check any part against machining, sheet metal, molding and printing limits.");
         stdout.WriteLine("  diff       Compare two revisions of a part by holes, faces, datums and tolerances.");
         stdout.WriteLine("  decompile  Write an imported part's outlines, holes and rounds as construction geometry to model against.");

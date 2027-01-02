@@ -938,7 +938,11 @@ public static class PrismaticSectionStackEmitter
                 inside.Where(AtInteriorRoot).Select(o => o.Name).Order(StringComparer.Ordinal).ToArray());
 
         return outsideSources is [var owner] && operations.GetValueOrDefault(owner) is { } operation && !HollowInterior.IsInterior(operation)
-            ? new(owner, ComposeFaceRole.Cap) : null;
+            ? new(owner, ComposeFaceRole.Cap)
+            // Where an addition stands out from a wall, the wall bounds its underside too. The one addition that starts at
+            // this level made the face; the others only trim it.
+            : !up && boundary.Where(o => !HollowInterior.IsInterior(o) && outsideSources.Contains(o.Name, StringComparer.Ordinal) && o.Intent != PrismaticProfileIntent.Remove && MaterialEndsHere(o)).ToArray() is [var maker]
+                ? new(maker.Name, ComposeFaceRole.Cap, outsideSources.Where(o => o != maker.Name).Order(StringComparer.Ordinal).ToArray()) : null;
     }
 
     private static FaceId AddCap(TopologyBuilder builder, PrismaticSectionRegion region, double z, Func<LineArcProfileCurve2D, double, (EdgeId Edge, bool Reverse)> edge, IReadOnlyList<(double X, double Y)> splitPoints,

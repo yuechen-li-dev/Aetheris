@@ -494,14 +494,17 @@ public static partial class FirmamentBuildAndExport
                     Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, diagnostic, "FirmamentV2.ClosedBoundary2")).ToArray());
             }
             templateBindWatch.Start();
-            var templateExpansion = FirmamentV2TemplateExpansion.Expand(boundaryExpansion.Source, staticDiagnostics);
+            // Bind the same compile-time values the parser admitted, so a recipe argument can name a Static here too.
+            var values = new FirmamentCompileTimeValues(boundaryExpansion.Source);
+            var templateExpansion = FirmamentV2TemplateExpansion.Expand(boundaryExpansion.Source, staticDiagnostics, values);
             templateBindWatch.Stop();
             if (templateExpansion is null)
             {
                 return KernelResult<FirmamentStepExportResult>.Failure(staticDiagnostics.Select(diagnostic => new Kernel.Core.Diagnostics.KernelDiagnostic(
                     Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, diagnostic, "FirmamentV2.TemplateExpansion")).ToArray());
             }
-            var featureExpansion = FirmamentV2FeatureExpansion.Expand(templateExpansion.Source, staticDiagnostics);
+            values.BindExpandedScalars(templateExpansion.Source, staticDiagnostics);
+            var featureExpansion = FirmamentV2FeatureExpansion.Expand(templateExpansion.Source, staticDiagnostics, values, boundaryExpansion.Source);
             if (featureExpansion is null)
             {
                 return KernelResult<FirmamentStepExportResult>.Failure(staticDiagnostics.Select(diagnostic => new Kernel.Core.Diagnostics.KernelDiagnostic(
@@ -510,7 +513,7 @@ public static partial class FirmamentBuildAndExport
             var specializedBoundaries = ClosedBoundary2Authoring.Expand(featureExpansion.Source, staticDiagnostics);
             if (specializedBoundaries is null)
                 return KernelResult<FirmamentStepExportResult>.Failure(staticDiagnostics.Select(SchemaDiagnostic).ToArray());
-            var staticExpansion = CanonicalStaticAuthoring.Expand(specializedBoundaries.Source, staticDiagnostics);
+            var staticExpansion = CanonicalStaticAuthoring.Expand(specializedBoundaries.Source, staticDiagnostics, values, featureExpansion.RecordPatterns);
             if (staticExpansion is null)
             {
                 return KernelResult<FirmamentStepExportResult>.Failure(staticDiagnostics
@@ -791,6 +794,22 @@ public static partial class FirmamentBuildAndExport
                 foreach (var (face, origin) in tilted) built[face] = origin;
                 return built;
             }
+            // Removals win over additions wherever they are written, so a rib drawn inside a cavity is cut away with it.
+            KernelDiagnostic[] LostAdditions(IReadOnlyDictionary<FaceId, ComposeFaceOrigin>? origins)
+            {
+                if (origins is null) return [];
+                var owners = origins.Values.Select(origin => origin.Operation).ToHashSet(StringComparer.Ordinal);
+                var removals = stack.Feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Remove).ToArray();
+                return stack.Feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Add && !HollowInterior.IsInterior(o) && !owners.Contains(o.Name))
+                    .Select(o => (Add: o, Cut: removals.FirstOrDefault(r => r.From < o.To && r.To > o.From
+                        && parsed.Profiles.TryGetValue(r.ProfileReference, out var cut) && parsed.Profiles.TryGetValue(o.ProfileReference, out var drawn)
+                        && drawn.Loops.SelectMany(loop => loop.Segments).Any(segment => segment.Geometry is LineArcLineSegment2D line
+                            ? ProfileArrangementBuilder.PointInProfile(cut, line.Start) == ArrangementPointLocation.Inside
+                            : segment.Geometry is LineArcFullCircle2D circle && ProfileArrangementBuilder.PointInProfile(cut, circle.Center) == ArrangementPointLocation.Inside))))
+                    .Where(pair => pair.Cut is not null)
+                    .Select(pair => SchemaDiagnostic($"compose-add-lost:{pair.Add.Name}: '{pair.Add.Name}' leaves nothing in the part: '{pair.Cut!.Name}' removes it. Removals win over additions, in whatever order they are written. Draw '{pair.Add.Name}' into the outline of '{pair.Cut.Name}', or use a Rib or Standoff in a Compose<Hollow>.")
+                        with { Severity = Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Warning }).ToArray();
+            }
             if (stack.Feature.Operations.Where(o => o.StartPlane is not null).ToArray() is { Length: > 0 } leaning)
             {
                 // A wall built in storeys would put a fourth face at the corners of the end that turns.
@@ -918,8 +937,9 @@ public static partial class FirmamentBuildAndExport
             {
                 junctionApplied = true;
                 var origins = FaceOrigins();
-                return JunctionFilletRoute.Apply(junction, v2Parse, new(completedBody, stack.Feature.Name, completedBody, named, Complete, origins,
+                var finished = JunctionFilletRoute.Apply(junction, v2Parse, new(completedBody, stack.Feature.Name, completedBody, named, Complete, origins,
                     makerMark is null && !onFaces ? null : CompletePlanarFeatures));
+                return finished.IsSuccess ? KernelResult<FirmamentStepExportResult>.Success(finished.Value, finished.Diagnostics.Concat(LostAdditions(origins))) : finished;
             }
             if (makerMark is not null || onFaces)
             {
@@ -962,7 +982,7 @@ public static partial class FirmamentBuildAndExport
                 RuntimeComposeFaceOrigins = faceOrigins,
                 RuntimeComposeBaseSides = stack.Feature.Operations.Where(o => o.Intent == PrismaticProfileIntent.Base)
                     .ToDictionary(o => o.Name, o => (IReadOnlyList<FaceId>)sidesByOperation[o.Name].ToArray(), StringComparer.Ordinal),
-            });
+            }, LostAdditions(faceOrigins));
         }
         if (v2Parse.BoundProfile is not null || (!v2Parse.OwnsUnifiedAdmission && ProfileAuthoringParser.IsProfileSource(materializerSource)))
         {

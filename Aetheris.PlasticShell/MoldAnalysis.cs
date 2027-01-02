@@ -318,7 +318,8 @@ public static class MoldAnalysis
 
         // Wall thickness: from each sample straight into the material to the far side.
         // Inside corners: edges where two faces meet at an angle, with the material on the outside of the turn.
-        var (corners, smooth) = InsideCorners(body, mesh.Value.EdgePolylines, edgeFaces, trianglesOf);
+        var (corners, smooth) = InsideCorners(body, mesh.Value.EdgePolylines, edgeFaces, trianglesOf,
+            patches.ToDictionary(p => p.FaceId.Value), surfaceOf, orientation, rays, pull, chord);
         var walls = WallThickness(body, patches, evidence, samplesOf, surfaceOf, smooth, eps);
         evidence = evidence.Select(f => walls.TryGetValue(f.FaceId, out var w) ? f with { MinimumWall = w.Min, MaximumWall = w.Max, WallStrength = w.Strength } : f).ToList();
         var measurements = Measure(evidence, corners, groups, actionOf.Count, body, surfaceOf, interiorOf.Keys.ToHashSet());
@@ -688,6 +689,8 @@ public static class MoldAnalysis
         var faceOfLoop = body.Topology.Faces.SelectMany(f => f.LoopIds.Select(l => (Loop: l, Face: f.Id.Value))).ToDictionary(x => x.Loop, x => x.Face);
         var adjacent = body.Topology.Coedges.GroupBy(c => c.EdgeId).Select(g => g.Select(c => faceOfLoop[c.LoopId]).Distinct().ToArray()).Where(f => f.Length == 2)
             .SelectMany(f => new[] { (f[0], f[1]), (f[1], f[0]) }).ToHashSet();
+        var blends = smooth.ToLookup(pair => pair.Item1, pair => pair.Item2);
+        var around = adjacent.ToLookup(pair => pair.Item1, pair => pair.Item2);
         var result = new Dictionary<int, (double, double, MoldEvidenceStrength)>();
         foreach (var f in evidence)
         {
@@ -710,6 +713,15 @@ public static class MoldAnalysis
                 // A single contact on a neighbour across this face's own edge: the ball is in a corner.
                 var second = rays.Closest(centre, face => Own(face) || face == contact.Value.Face || smooth.Contains((contact.Value.Face, face)), radius * 1.05 + eps);
                 if (second is null && adjacent.Contains((f.FaceId, contact.Value.Face))) continue;
+                // So is a ball that nothing stops from behind: every face it rests on lies around the same corner as this one,
+                // on the other side of a round, say. Faces that close on each other like a wedge do measure a wall.
+                if (!Behind(contact.Value) && (second is null || !Behind(second.Value))) continue;
+                bool Behind((double Distance, int Face, Point3D Point) hit) => (hit.Point - centre).Dot(normal) <= -0.5 * hit.Distance
+                    || !adjacent.Contains((f.FaceId, hit.Face)) && !around[f.FaceId].Any(between => adjacent.Contains((between, hit.Face)));
+                // A ball the size of an outside round measures the round. The walls beside it are measured from their own faces.
+                if (surfaceOf[f.FaceId] is { Aligned: true } round && blends[f.FaceId].Any()
+                    && (round.Surface?.Cylinder?.Radius ?? round.Surface?.Torus?.MinorRadius
+                        ?? (round.Surface?.Cone is { } cone ? (surfacePoint - cone.Apex).Cross(cone.Axis.ToVector()).Length : null)) is { } turn && radius > 0.8 * turn && radius < 1.25 * turn) continue;
                 any = true;
                 var thickness = 2 * radius;
                 if (Exact(surfaceOf[f.FaceId], surfaceOf.GetValueOrDefault(contact.Value.Face)) is { } exactThickness && double.Abs(exactThickness - thickness) < 0.05 * exactThickness + 2 * eps)
@@ -748,8 +760,31 @@ public static class MoldAnalysis
 
     /// <summary>Edges between two faces whose material meets on the outside of the turn, at more than 5°: no radius.</summary>
     private static (IReadOnlyList<MoldCornerEvidence> Corners, IReadOnlySet<(int, int)> Smooth) InsideCorners(BrepBody body, IReadOnlyList<DisplayEdgePolyline> polylines,
-        IReadOnlyDictionary<EdgeId, int[]> edgeFaces, IReadOnlyDictionary<int, (Point3D Centroid, Vector3D Normal, double Area)[]> trianglesOf)
+        IReadOnlyDictionary<EdgeId, int[]> edgeFaces, IReadOnlyDictionary<int, (Point3D Centroid, Vector3D Normal, double Area)[]> trianglesOf,
+        IReadOnlyDictionary<int, DisplayFaceMeshPatch> patchOf, IReadOnlyDictionary<int, (SurfaceGeometry? Surface, bool Aligned)> surfaceOf,
+        double orientation, RayGrid rays, Vector3D pull, double chord)
     {
+        // The surface's own normal at the edge. The mesh's nearest normal may sit a facet up a round, where it has already turned.
+        Vector3D NormalAt(int face, Point3D p)
+        {
+            var (surface, aligned) = surfaceOf[face];
+            var side = aligned ? 1d : -1d;
+            Vector3D Radial(Point3D origin, Vector3D axis) { var q = p - origin; var r = q - axis * q.Dot(axis); return r / double.Max(r.Length, 1e-300); }
+            switch (surface)
+            {
+                case { Plane: { } plane }: return plane.Normal.ToVector() * side;
+                case { Cylinder: { } cylinder }: return Radial(cylinder.Origin, cylinder.Axis.ToVector()) * side;
+                case { Cone: { } cone }:
+                    return (Radial(cone.Apex, cone.Axis.ToVector()) * double.Cos(cone.SemiAngleRadians) - cone.Axis.ToVector() * double.Sin(cone.SemiAngleRadians)) * side;
+                case { Sphere: { } sphere }: return (p - sphere.Center) / double.Max((p - sphere.Center).Length, 1e-300) * side;
+                case { Torus: { } torus }:
+                    var tube = p - (torus.Center + Radial(torus.Center, torus.Axis.ToVector()) * torus.MajorRadius);
+                    return tube / double.Max(tube.Length, 1e-300) * side;
+            }
+            var patch = patchOf[face];
+            var n = patch.Normals[Enumerable.Range(0, patch.Positions.Count).MinBy(i => (patch.Positions[i] - p).Length)] * orientation;
+            return n.Length > 0 ? n / n.Length : n;
+        }
         var corners = new List<MoldCornerEvidence>();
         var smooth = new HashSet<(int, int)>();
         foreach (var line in polylines)
@@ -762,14 +797,15 @@ public static class MoldAnalysis
             if (line.Points.Count > 2) tangent = line.Points[int.Min(k + 1, line.Points.Count - 1)] - line.Points[int.Max(k - 1, 0)];
             if (tangent.Length < 1e-12) continue;
             tangent /= tangent.Length;
-            var a = t1.MinBy(t => (t.Centroid - m).Length); var b = t2.MinBy(t => (t.Centroid - m).Length);
-            var cos = a.Normal.Dot(b.Normal);
+            var (normalA, normalB) = (NormalAt(faces[0], m), NormalAt(faces[1], m));
+            var cos = normalA.Dot(normalB);
             if (cos > double.Cos(5 * double.Pi / 180)) { smooth.Add((faces[0], faces[1])); smooth.Add((faces[1], faces[0])); continue; }
-            // Into face A, across the edge: concave when B's outward normal leans over it.
-            var into = a.Centroid - m; into -= tangent * into.Dot(tangent);
-            if (into.Length < 1e-12) continue;
-            into /= into.Length;
-            if (b.Normal.Dot(into) <= 0.02) continue;
+            // Step off face A and back through face B: that is inside the part where the material lies outside the turn, and
+            // outside it at an ordinary outer edge.
+            var away = normalA - normalB;
+            var step = double.Min(4 * chord / (away.Length / 2), 20 * chord);
+            // Three rays, off the edge's own middle: one may run along a seam of the mesh.
+            if (new[] { -0.37, 0.23, 0.61 }.Count(at => rays.Count(m + tangent * (at * step) + away / away.Length * step, pull, 0) % 2 == 1) < 2) continue;
             corners.Add(new(line.EdgeId.Value, faces.Order().ToArray(), 180 - double.Acos(double.Clamp(cos, -1, 1)) * 180 / double.Pi, m));
         }
         return (corners.OrderBy(c => c.EdgeId).ToArray(), smooth);

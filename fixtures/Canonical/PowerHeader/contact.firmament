@@ -1,0 +1,18 @@
+// One straight pin, the same in all ten places: square wire, pointed at both ends.
+// It is pressed into a round hole from above. The four corners bite; a round core pin in the tool is cheap, a square one is not.
+Struct Contact {
+  Profile Wire = Rect2 { center: [0mm, 0mm]; size: [0.64mm, 0.64mm] }
+  Compose Pin {
+    Base Shank { profile: Wire; from: -2.4mm; to: 7.9mm; role: Stock }
+    Add Tip { profile: Wire; from: 7.9mm; to: 8.5mm; draft: 15deg }
+    Add Tail { profile: Wire; from: -3mm; to: -2.4mm; neutral: -2.4mm; draft: -15deg }
+  }
+  Pmi {
+    Datum A { target: face(-Z) }
+    Dimension Width { target: Shank.Length; tolerance: PlusMinus(0.02mm) }
+    Dimension Depth { target: Shank.Width; tolerance: PlusMinus(0.02mm) }
+    Distance Length { between: [face(-Z), face(+Z)]; value: 11.5mm; tolerance: PlusMinus(0.15mm) }
+    Note Material { text: "BRASS SQUARE WIRE, TIN PLATED" }
+  }
+  expose { Semantic Mount { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+}

@@ -174,6 +174,14 @@ internal sealed partial class FirmamentModuleGraph
             text = drawn.Source;
         }
         var parsed = FirmamentSyntaxParser.Parse(text, path);
+        // A Mold reads the part beside it and adds nothing to it. Whoever uses the part has no use for its tool.
+        if (active.Count > 0 && parsed.Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Mold").ToArray() is { Length: > 0 } tools)
+        {
+            var kept = text.ToCharArray();
+            foreach (var tool in tools)
+                for (var i = tool.Span.Start; i < tool.Span.Start + tool.Span.Length; i++) if (kept[i] is not ('\r' or '\n')) kept[i] = ' ';
+            parsed = FirmamentSyntaxParser.Parse(text = new(kept), path);
+        }
         var module = new Module(path, text, parsed.Document) { Authored = authored }; modules.Add(path, module);
         if (!parsed.IsSuccess)
         {

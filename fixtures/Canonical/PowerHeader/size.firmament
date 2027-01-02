@@ -1,0 +1,15 @@
+// What a header of this family is. Every other file reads these, so a change here reaches the housing, the contacts and the tool.
+Record HeaderSize {
+  pitch: Length
+  columns: Int        // two rows of this many contacts
+  wall: Length        // every wall, and the floor
+  grip: Length        // the molded hole a contact is pressed into
+  Require contactsFitApart => pitch >= grip + 1.6mm + 0.5mm     // a boss of 0.8 mm wall round each hole, and steel between two bosses
+  Require wallFills => wall >= 0.75mm && wall <= 1.5mm
+  Require twoKeysFit => columns >= 3
+}
+Static Size: HeaderSize = HeaderSize { pitch: 3mm; columns: 5; wall: 1mm; grip: 0.8mm }
+
+Concept Struct Layout {
+  Points<Point3> Circuits { Grid { center: [0mm, 0mm, 0mm]; pitch: [Size.pitch, Size.pitch]; columns: Size.columns; rows: 2 } }
+}

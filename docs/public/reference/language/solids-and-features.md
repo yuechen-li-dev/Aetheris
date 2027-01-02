@@ -183,6 +183,34 @@ For a boss whose outside wall is flush with a plate lobe, trace the shared
 outer arc from one Concept guide in both profiles. Start the boss at the
 plate's top station. See the [same-radius boss fixture](../../../../fixtures/Regression/Boolean/BrepBench/boss-on-a-lobe-of-the-same-radius.firmament).
 
+### Additions and removals
+
+A `Compose` joins every addition and then cuts every removal, in whatever order they are written. An `Add` drawn inside
+a `Remove` is cut away with it, and the build warns with `compose-add-lost`. To leave a rib standing in a cavity, draw it
+into the cavity's outline, or use a `Rib` in a [hollow body](#hollow-bodies).
+
+A `Feature` can return an `Add` or a `Remove`, with an outline of its own, and a `Pattern` repeats it over points:
+
+```firmament
+Feature Post(center: Point2, height: Length, base: Length) -> Add {
+  Circle2 outline { center: center; radius: 3mm }
+  Profile section { Loop Outer { outline |> TraceLoop } }
+  return Add { profile: section; from: base; to: base + height; role: Post }
+}
+Model Plate {
+  units: mm
+  Concept Struct Layout { Points<Point2> Sites { Grid { center: [0mm, 0mm]; pitch: [10mm, 10mm]; columns: 3; rows: 2 } } }
+  Profile Outline = Rect2 { center: [0mm, 0mm]; size: [60mm, 40mm] }
+  Compose Body {
+    Base Stock { profile: Outline; from: 0mm; to: 4mm; role: Stock }
+    Pattern Posts over Layout.Sites { site => Post(center: site, height: 3mm, base: 4mm) }
+  }
+  Modify Body { EdgeFinish<Fillet> Roots { where: role Post meets Stock; radius: 0.5mm } }
+}
+```
+
+The `role` lets one finish round the foot of every post.
+
 ### Varying the profile of a Compose addition
 
 Use `topProfile:` on an `Add` when the outline changes between its bottom and

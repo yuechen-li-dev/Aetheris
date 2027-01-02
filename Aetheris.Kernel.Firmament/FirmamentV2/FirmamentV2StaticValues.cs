@@ -195,6 +195,9 @@ public static partial class FirmamentV2Parser
             }
             if (e is UnarySyntax { Operator: UnaryOperator.Not } not && ValueExpression(not.Operand, FirmamentV2PrimitiveType.Bool) is { } operand)
                 return new FirmamentV2UnaryExpression("!", operand, text);
+            if (e is UnarySyntax { Operator: UnaryOperator.Negative, Operand: ReferenceSyntax or MemberSyntax or SequenceSyntax { Kind: SequenceKind.Tuple } } negative
+                && ValueExpression(negative.Operand, expected) is { } positive)
+                return new FirmamentV2BinaryExpression(new FirmamentV2LiteralExpression(new(FirmamentV2PrimitiveType.Int, -1, -1d, null, "-1")), "*", positive, text);
             var unit = e is QuantitySyntax q ? q.Unit.Text : e is UnarySyntax { Operand: QuantitySyntax uq } ? uq.Unit.Text : "";
             // An evaluated value substituted back as a literal keeps the authored span (for example "Sqrt(3)"), so a
             // literal's Int/Float spelling comes from its own text, not from the span it replaced.

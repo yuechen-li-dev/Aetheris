@@ -182,6 +182,16 @@ internal static class TrimmedSurfaceTessellator
             // by the surface's turning in both directions.
             if (curvedU <= 1) uSegments = 1;
             if (curvedV <= 1) vSegments = 1;
+            // Where the surface turns both ways (the corner of a round), a grid cut by parameter span reads radians as
+            // millimetres and squares the excess: a 0.15 mm corner took 130,000 triangles. The samples its edges
+            // brought, or the surface's own turning where that asks for more, are what the face needs.
+            if (curvedU > 1 && curvedV > 1)
+            {
+                var tolerance = (U: 1e-9d * (uEnd - uStart), V: 1e-9d * (vEnd - vStart));
+                int Side(Func<(double U, double V), double> off, double within) => normalizedLoops[outerLoopIndex].Count(p => double.Abs(off(p)) <= within) - 1;
+                uSegments = System.Math.Min(uSegments, System.Math.Max(curvedU, System.Math.Max(Side(p => p.V - vStart, tolerance.V), Side(p => p.V - vEnd, tolerance.V))));
+                vSegments = System.Math.Min(vSegments, System.Math.Max(curvedV, System.Math.Max(Side(p => p.U - uStart, tolerance.U), Side(p => p.U - uEnd, tolerance.U))));
+            }
             if (options.VolumeOnly)
             {
                 if (curvedU > 1) uSegments = System.Math.Max(options.MinimumSegments, curvedU);

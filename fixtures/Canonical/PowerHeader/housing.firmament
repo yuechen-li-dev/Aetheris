@@ -1,0 +1,112 @@
+include "size.firmament";
+
+// The housing of a two-row, board-mounted power header, drawn to be molded with a straight open-and-shut tool.
+// Board at Z = 0. The plug comes from above. It is our own design and mates with nobody's connector.
+//
+// Every wall leans 1 degree and the ones opposite each other lean alike, so the wall stays one thickness from floor to rim.
+Feature PinBoss(center: Point2, outside: Length, bottom: Length, top: Length, lean: Angle) -> Add {
+  Circle2 outline { center: center; radius: outside }
+  Profile section { Loop Outer { outline |> TraceLoop } }
+  return Add { profile: section; from: bottom; to: top; neutral: top; draft: -lean; role: PinBoss }
+}
+
+// A hole cored from above: full size at its mouth, closing downward.
+Feature PinBore(center: Point2, mouth: Length, bottom: Length, top: Length, lean: Angle) -> Remove {
+  Circle2 outline { center: center; radius: mouth }
+  Profile section { Loop Outer { outline |> TraceLoop } }
+  return Remove { profile: section; from: bottom; to: top; draft: lean }
+}
+
+Struct HeaderHousing {
+  Static lean: Angle = 1deg
+  Static rim: Length = 10mm
+  Static underside: Length = 2mm
+  Static floorTop: Length = underside + Size.wall
+  Static span: Length = Size.pitch * (Size.columns - 1)
+  Static insideX: Length = span + 5.4mm
+  Static insideY: Length = Size.pitch + 3.8mm
+  Static rail: Length = insideX / 2 - 0.4mm
+  Static seat: Length = 0.5mm          // the bosses stop short of the board, to leave room for solder and washing
+
+  Concept Struct Holes {
+    Points<Point2> Pins { Grid { center: [0mm, 0mm]; pitch: [Size.pitch, Size.pitch]; columns: Size.columns; rows: 2 } }
+  }
+  Profile Outside = RoundedRect2 { center: [0mm, 0mm]; size: [insideX + 2 * Size.wall, insideY + 2 * Size.wall]; radius: 2mm }
+  // The shroud's opening, with two keys on the front wall. They are off center, so a plug goes in one way.
+  Static keyA: Length = Size.pitch * -1.5
+  Static keyB: Length = Size.pitch / 2
+  Static halfX: Length = insideX / 2
+  Static halfY: Length = insideY / 2
+  Concept Struct Opening on XY {
+    Polygon2 Keyed { points: [[-halfX, -halfY],
+      [keyA - 0.5mm, -halfY], [keyA - 0.5mm, 0.9mm - halfY], [keyA + 0.5mm, 0.9mm - halfY], [keyA + 0.5mm, -halfY],
+      [keyB - 0.5mm, -halfY], [keyB - 0.5mm, 0.9mm - halfY], [keyB + 0.5mm, 0.9mm - halfY], [keyB + 0.5mm, -halfY],
+      [halfX, -halfY], [halfX, halfY], [-halfX, halfY]] }
+  }
+  Profile Inside using Opening { Loop Outer { Keyed.Vertex0_Vertex1 |> Round(0.45mm) |> Keyed.Vertex1_Vertex2 |> Round(0.25mm) |> Keyed.Vertex2_Vertex3 |> Round(0.25mm) |> Keyed.Vertex3_Vertex4 |> Round(0.45mm) |> Keyed.Vertex4_Vertex5 |> Round(0.45mm) |> Keyed.Vertex5_Vertex6 |> Round(0.25mm) |> Keyed.Vertex6_Vertex7 |> Round(0.25mm) |> Keyed.Vertex7_Vertex8 |> Round(0.45mm) |> Keyed.Vertex8_Vertex9 |> Round(1mm) |> Keyed.Vertex9_Vertex10 |> Round(1mm) |> Keyed.Vertex10_Vertex11 |> Round(1mm) |> Keyed.Vertex11_Vertex0 |> Round(1mm) |> Close } }
+  // The latch is a plain ledge at the rim. Its underside faces the board, so the lower half forms it and no slide is needed.
+  // The ramp belongs on the plug.
+  Profile Ledge = Rect2 { center: [0mm, insideY / 2 + Size.wall + 0.3mm]; size: [5mm, 1.2mm] }
+  Profile RailL = Rect2 { center: [-rail, 0mm]; size: [1.2mm, 5mm] }
+  Profile RailR = Rect2 { center: [rail, 0mm]; size: [1.2mm, 5mm] }
+  // The right peg sits 1 mm off the row, so the housing goes on the board one way.
+  Profile PegL = Circle2 { center: [-rail, 0mm]; radius: 0.4mm }
+  Profile PegR = Circle2 { center: [rail, 1mm]; radius: 0.4mm }
+
+  Compose Body {
+    Base Shell { profile: Outside; from: underside; to: rim; neutral: rim; draft: -lean; role: Stock }
+    Remove Cavity { profile: Inside; from: floorTop; to: rim; draft: lean }
+    Add Latch { profile: Ledge; from: rim - 1mm; to: rim; neutral: rim; draft: -lean }
+    Add LeftRail { profile: RailL; from: 0mm; to: underside; neutral: underside; draft: -lean }
+    Add RightRail { profile: RailR; from: 0mm; to: underside; neutral: underside; draft: -lean }
+    Add LeftPeg { profile: PegL; from: -1.6mm; to: 0mm; neutral: 0mm; draft: -lean }
+    Add RightPeg { profile: PegR; from: -1.6mm; to: 0mm; neutral: 0mm; draft: -lean }
+    Pattern PinBosses over Holes.Pins { site => PinBoss(center: site, outside: Size.grip / 2 + 0.8mm, bottom: seat, top: underside, lean: lean) }
+    Pattern Funnels over Holes.Pins { site => PinBore(center: site, mouth: 0.55mm, bottom: floorTop - 0.15mm, top: floorTop, lean: 45deg) }
+    Pattern Bores over Holes.Pins { site => PinBore(center: site, mouth: Size.grip / 2, bottom: seat, top: floorTop - 0.15mm, lean: 0.5deg) }
+  }
+  Modify Body {
+    EdgeFinish<Fillet> Roots { where: role PinBoss meets Shell; radius: 0.2mm }
+    EdgeFinish<Fillet> RailRootL { where: LeftRail meets Shell; radius: 0.25mm }
+    EdgeFinish<Fillet> RailRootR { where: RightRail meets Shell; radius: 0.25mm }
+    EdgeFinish<Fillet> Hook { where: Latch meets Shell; radius: 0.3mm }
+    EdgeFinish<Fillet> PegRootL { where: LeftPeg meets LeftRail; radius: 0.15mm }
+    EdgeFinish<Fillet> PegRootR { where: RightPeg meets RightRail; radius: 0.15mm }
+    EdgeFinish<Fillet> Belly { on: Shell.Bottom; target: Boundary; radius: 0.3mm }
+    EdgeFinish<Fillet> Floor { on: face(Cavity.Floor); target: Boundary; radius: 0.3mm }
+  }
+  Pmi {
+    Datum A { target: face(LeftRail.Bottom) }
+    Distance Height { between: [face(LeftRail.Bottom), face(+Z)]; value: 10mm; tolerance: PlusMinus(0.15mm) }
+    Distance FloorHeight { between: [face(LeftRail.Bottom), face(Cavity.Floor)]; value: 3mm; tolerance: PlusMinus(0.1mm) }
+    Distance LatchThickness { between: [face(Latch.Bottom), face(+Z)]; value: 1mm; tolerance: PlusMinus(0.05mm) }
+    Note Material { text: "PA66 GF30, BLACK. WALLS 1 MM, DRAFT 1 DEG, ROUNDS AS MODELLED" }
+  }
+  expose { Semantic Mount { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }
+}
+
+// The injection tool for the housing, held to the strictest stage: every finding but a sharp corner fails the build, and
+// the Require below makes corners fail it too.
+Concept MoldsWithAStraightPull(undercuts: Int, actions: Int, corners: Int, thinnest: Length, draft: Angle) {
+  noSlides: undercuts == 0 && actions == 0
+  rounded: corners == 0
+  fills: thinnest >= 0.75mm
+  releases: draft >= 0.5deg
+}
+
+Mold HousingTool {
+  part: HeaderHousing
+  material: PA66_GF30
+  stage: Tooling
+  // The lower half forms the outside and the underside. The moving half forms the shroud's inside, so the part stays on it.
+  pull: -Z
+  parting: Plane { at: face(+Z) }
+  inserts: 8mm
+  Gate Center { kind: Pin; at: [0mm, 0mm, 2mm]; size: 0.6mm }
+  // Pins push on the floor between the contact holes.
+  Ejector E1 { at: [-4.5mm, 0mm, 3mm]; diameter: 1.5mm }
+  Ejector E2 { at: [-1.5mm, 0mm, 3mm]; diameter: 1.5mm }
+  Ejector E3 { at: [1.5mm, 0mm, 3mm]; diameter: 1.5mm }
+  Ejector E4 { at: [4.5mm, 0mm, 3mm]; diameter: 1.5mm }
+  Require review => MoldsWithAStraightPull(undercuts, actions, corner.sharp, wall.minimum, draft.minimum)
+}

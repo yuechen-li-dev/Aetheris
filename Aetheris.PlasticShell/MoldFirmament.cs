@@ -159,7 +159,8 @@ public static partial class MoldFirmament
         }
         string Text(ExpressionSyntax e) => source.Substring(e.Span.Start, e.Span.Length).Trim();
 
-        var models = document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Model" && d.Name is not null).Select(d => d.Name!.Text).ToArray();
+        var models = document.Statements.OfType<DeclarationSyntax>().Where(d => (d.Type.Name.Text == "Model"
+            || d.Type.Name.Text == "Struct" && d.Modifiers.Count == 0) && d.Name is not null).Select(d => d.Name!.Text).ToArray();
         var part = fields.TryGetValue("part", out var partField) ? Text(partField.Value) : models.Length == 1 ? models[0] : null;
         if (part is null || !models.Contains(part, StringComparer.Ordinal))
             Error(diagnostics, MoldDiagnosticCodes.PartUnresolved, part is null

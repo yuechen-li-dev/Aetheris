@@ -33,11 +33,14 @@ Mold TrayTool on RoundedTray (ABS, Concept, pull [0, 0, 1])
   projected area 9475.8 mm², volume 35369.8 mm³, shot 37.14 g; parting line 8 edges
 ```
 
+The [power header](../../../fixtures/Canonical/PowerHeader/housing.firmament) is a complete small part: a two-row
+connector housing that passes at the `Tooling` stage with no findings and no side actions, cut into its two inserts.
+
 ## Fields
 
 | Field | Meaning |
 | --- | --- |
-| `part` | The `Model` in the same file. Optional when the file has one Model. |
+| `part` | The `Model`, or a `Struct` without parameters, in the same file. Optional when the file has one. An assembly that includes the file takes the part and leaves the Mold. |
 | `material` | Default rules: `ABS`, `PC`, `PC_ABS`, `PP`, `HDPE`, `PA66`, `PA66_GF30`, `POM`, `PMMA`. |
 | `policy` | Optional `Static` whose fields override the material: `MinimumDraft`, `MinimumWall`, `MaximumWall`, `MinimumInsideRadius`, `MaximumFlowRatio`, `EjectorClearance`, `RibThicknessRatio`, `BossWallRatio`, `RibHeightRatio`, `MinimumRibDraft`. |
 | `minimumDraft` | Optional angle overriding the policy's minimum draft. |
@@ -94,7 +97,8 @@ Mold CupTool { part: Cup; material: PP; policy: HouseRule; pull: +Z }
 - **Wall thickness.** At points across each face, the diameter of the largest ball that touches the face there and
   fits inside the part. Where that ball touches an opposite plane parallel to the face, or a coaxial cylinder or cone
   of the same angle, the wall is exact; elsewhere it is the sampled value. A ball held only by a face meeting this one
-  at an edge measures the corner, not a wall, and is not counted. A face backing onto less than the policy's minimum
+  at an edge measures the corner, not a wall, and is not counted. The same holds when that edge has been rounded, and
+  for a ball the size of an outside round. A face backing onto less than the policy's minimum
   wall is thin; one backing onto more than its maximum is a thick section, which sinks and voids. The nominal wall is
   the area-weighted median of the faces' thinnest walls.
 - **Inside corners.** An edge where two faces meet at more than 5° with the material outside the turn (the floor of

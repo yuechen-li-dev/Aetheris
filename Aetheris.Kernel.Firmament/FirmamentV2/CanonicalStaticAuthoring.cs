@@ -621,8 +621,13 @@ internal static class CanonicalStaticAuthoring
     {
         var patternName = pattern.Name!.Text;
         if (set.Entries.Count > MaxPatternExpansion) { diagnostics.Add(Prefix + "pattern-expansion-limit:" + patternName + ":" + set.Entries.Count); return; }
-        if (pattern.Body!.Statements.Count != 1 || pattern.Body.Statements[0] is not MappingSyntax mapping)
+        // A recipe that draws its own outline leaves its guides and Profile ahead of the feature it returns. The feature is the
+        // entry's result; what it was drawn with takes a name of its own for every entry.
+        if (pattern.Body!.Statements.FirstOrDefault() is not MappingSyntax mapping
+            || pattern.Body.Statements.Skip(1).Any(s => s is not DeclarationSyntax { Name: not null, Body: not null })
+            || pattern.Body.Statements.Count > 1 && (conceptVolumes || mapping.Value is not DeclarationSyntax { Name: not null, Body: not null }))
         { diagnostics.Add(Prefix + "pattern-body-invalid:" + patternName); return; }
+        StatementSyntax[] members = [mapping.Value, .. pattern.Body.Statements.Skip(1)];
         var output = new List<string>(); var generated = new List<string>(); var associations = new List<FirmamentV2PatternAssociation>();
         var invocation = TemplateInvocation(mapping.Value);
         foreach (var entry in set.Entries)
@@ -634,30 +639,51 @@ internal static class CanonicalStaticAuthoring
                 text = Instantiate(template, entry.RecordFields, materializedId, true, diagnostics);
             else
             {
-                if (mapping.Value is not DeclarationSyntax declaration || declaration.Body is null || declaration.Name is null
+                if (members[^1] is not DeclarationSyntax declaration || declaration.Body is null || declaration.Name is null
                     || (conceptVolumes ? declaration.Type.Name.Text is not ("Sphere" or "Box" or "Cylinder" or "Cone" or "Frustum" or "Torus" or "Extrude" or "Revolve")
-                        : declaration.Type.Name.Text is not ("Hole" or "Slot" or "Boss" or "Pocket" or "EdgeFinish" or "Panel" or "Section")
+                        : declaration.Type.Name.Text is not ("Hole" or "Slot" or "Boss" or "Pocket" or "Add" or "Remove" or "EdgeFinish" or "Panel" or "Section")
                             && domainResults?.Contains(declaration.Type.Name.Text) != true))
                 { diagnostics.Add(Prefix + "pattern-body-invalid:" + patternName); return; }
                 var substitution = BindSetElement(mapping.Key.Text, entry, diagnostics);
                 if (substitution is null) continue;
+                var drawn = members[..^1].Cast<DeclarationSyntax>().ToArray();
+                var own = new FirmamentSyntaxSubstitution(new Dictionary<string, ExpressionSyntax>(StringComparer.Ordinal),
+                    drawn.ToDictionary(d => d.Name!.Text, d => materializedId + "__" + d.Name!.Text, StringComparer.Ordinal));
+                var guides = drawn.SelectMany(d => NameGuidePoints((DeclarationSyntax)own.Statement(substitution.Statement(d)))).ToArray();
                 var bound = (DeclarationSyntax)substitution.Statement(declaration);
+                if (drawn.Length > 0) bound = (DeclarationSyntax)own.Statement(bound);
                 bound = bound with { Name = bound.Name! with { Text = materializedId } };
-                if (bound.Type.Name.Text != "Section")
+                if (bound.Type.Name.Text is not ("Section" or "Add" or "Remove"))
                 {
                     var value = FirmamentSyntaxParser.ParseExpression(semanticId).Expression!;
                     bound = bound with { Body = bound.Body! with { Statements = new StatementSyntax[] { new FieldSyntax(new("PatternIdentity", pattern.Span), value, pattern.Span) }.Concat(bound.Body.Statements).ToArray() } };
                 }
-                text = FirmamentSyntaxWriter.Statement(bound);
+                text = FirmamentSyntaxWriter.Statements([.. guides, bound]);
             }
             if (text is null) continue;
             output.Add(text); generated.Add(semanticId);
             associations.Add(new(semanticId, set.Name, entry.Name, entry.Value, entry.SourceOrder, entry.Provenance));
         }
-        patterns.Add(new(patternName, set.Name, invocation ?? (mapping.Value as DeclarationSyntax)?.Type.Name.Text ?? "mapping",
+        patterns.Add(new(patternName, set.Name, invocation ?? (members[^1] as DeclarationSyntax)?.Type.Name.Text ?? "mapping",
             generated.Count, generated, pattern.Span, associations));
         var emitted = string.Join(Environment.NewLine, output);
         changes.Add((pattern.Span.Start, pattern.Span.Length, target is null ? emitted : "Modify " + target + " {\n" + emitted + "\n}"));
+    }
+
+    /// <summary>A guide refers to its points by name. Where an entry's own value took the place of a name, that value becomes a Point2.</summary>
+    private static IEnumerable<StatementSyntax> NameGuidePoints(DeclarationSyntax guide)
+    {
+        if (guide.Type.Name.Text is not ("Circle2" or "Line2" or "Arc2" or "Ellipse2Guide" or "CubicBezier2")) return [guide];
+        var points = new List<StatementSyntax>();
+        var fields = guide.Body!.Statements.Select(statement =>
+        {
+            if (statement is not FieldSyntax field || field.Value is not (SequenceSyntax { Items.Count: 2 } or CallSyntax { Target: ReferenceSyntax { Name.Text: "Point2" } })) return statement;
+            var name = guide.Name!.Text + "__" + field.Name.Text;
+            var position = field.Value is CallSyntax call ? new SequenceSyntax(SequenceKind.List, call.Arguments, call.Span) : field.Value;
+            points.AddRange(FirmamentSyntaxParser.Parse($"Point2 {name} {{ Position: {FirmamentSyntaxWriter.Expression(position)} }}").Document.Statements);
+            return field with { Value = new ReferenceSyntax(new(name, field.Span), field.Span) };
+        }).ToArray();
+        return [.. points, guide with { Body = guide.Body with { Statements = fields } }];
     }
 
     private static bool IsSupportedSetElementType(string type, IReadOnlyDictionary<string, FirmamentV2RecordTypeDecl> records) =>

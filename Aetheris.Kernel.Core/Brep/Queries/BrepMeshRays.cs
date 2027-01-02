@@ -96,10 +96,10 @@ public sealed class BrepMeshRays
         return found;
     }
 
-    /// <summary>The nearest point of the mesh to <paramref name="point"/>, skipping some faces: its distance and face.</summary>
-    public (double Distance, int Face)? Closest(Point3D point, Func<int, bool>? skip = null, double limit = double.PositiveInfinity)
+    /// <summary>The nearest point of the mesh to <paramref name="point"/>, skipping some faces: its distance, its face and where it is.</summary>
+    public (double Distance, int Face, Point3D Point)? Closest(Point3D point, Func<int, bool>? skip = null, double limit = double.PositiveInfinity)
     {
-        (double, int)? best = null;
+        (double, int, Point3D)? best = null;
         var stack = new Stack<Node>(); stack.Push(root);
         while (stack.TryPop(out var node))
         {
@@ -110,8 +110,9 @@ public sealed class BrepMeshRays
                 {
                     var t = triangles[i];
                     if (skip?.Invoke(t.Face) == true) continue;
-                    var d = (ClosestOnTriangle(point, t.A, t.B, t.C) - point).Length;
-                    if (d < limit) { limit = d; best = (d, t.Face); }
+                    var q = ClosestOnTriangle(point, t.A, t.B, t.C);
+                    var d = (q - point).Length;
+                    if (d < limit) { limit = d; best = (d, t.Face, q); }
                 }
                 continue;
             }
@@ -141,7 +142,7 @@ public sealed class BrepMeshRays
                     if (d < limit)
                     {
                         var n = (t.B - t.A).Cross(t.C - t.A);
-                        limit = d; best = (q, d, t.Face, n.Length > 0 ? n / n.Length : n);
+                        limit = d; best = (q, d, t.Face, n.Length > 0 ? n * (1d / n.Length) : n); // a sliver of a small part has a normal too short to divide by
                     }
                 }
                 continue;

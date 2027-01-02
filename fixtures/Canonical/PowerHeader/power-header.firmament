@@ -1,0 +1,23 @@
+include "housing.firmament";
+include "contact.firmament";
+
+// A ten-way power header: the molded housing and one straight pin, used ten times.
+// Change Size in size.firmament and the housing, the pins and the tool follow.
+Appearance BlackPlastic { color: [0.03,0.03,0.035]; metallic: 0; roughness: 0.45; }
+Appearance Tin { color: [0.78,0.79,0.8]; metallic: 1; roughness: 0.3; }
+Material Nylon { identity: "PA66 GF30"; appearance: BlackPlastic; }
+Material TinnedBrass { identity: "Brass, tin plated"; appearance: Tin; }
+
+Assembly PowerHeader {
+  <Assembly PowerHeader>
+    <Part Housing = HeaderHousing> material: Nylon; </Part>
+    Pattern Contacts over Layout.Circuits {
+      at => {
+        <Part Pin = Contact> material: TinnedBrass; Placement { from: Mount.Frame; to: World; translateLocal: [at.X, at.Y, at.Z]; } </Part>
+        // The pins are pressed in. A Pressed contact is checked only for a round pin in a round hole, so this one says: one piece.
+        Interface<Contact> Grip { a: Pin; b: PowerHeader.Housing; kind: Fused; primary: Pin }
+      }
+    }
+  </Assembly>
+  anchor: PowerHeader.Housing;
+}

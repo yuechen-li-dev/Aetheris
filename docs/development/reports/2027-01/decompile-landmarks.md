@@ -56,7 +56,7 @@ In order of the area that is open:
 4. Blind holes from below.
 5. Two traced polygons in one Profile, which clash on side names. The seal groove needs them.
 
-None of these is a limit of the landmarks.
+None of these is a limit of the landmarks. All five are closed in [ctc-02-rebuilt.md](ctc-02-rebuilt.md).
 
 ## Open
 

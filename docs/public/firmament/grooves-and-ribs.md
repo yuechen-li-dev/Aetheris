@@ -117,6 +117,15 @@ offsets must remain simple, disjoint and enclosed by the stock. The depth must
 leave a positive floor. Omit `ends` for a closed path. A through hole on the
 retained island needs a distinct support plan and currently rejects.
 
+On a Compose, the same groove goes into the flat top or bottom of a Base or an Add, which may have draft:
+
+```firmament
+Groove<Rectangular> Seal { on: face(Ring.Bottom); path: SealPath.Outer; width: 8mm; depth: 8mm }
+```
+
+Here the path is a loop of a Profile. Draw it on the groove's middle line. The groove is cut after the edge finishes. It has to
+clear every edge of its face, and openings inside the ring stay with the island.
+
 ### Bull-nose channels
 
 `Groove<BullNose>` can follow a closed chain of tangent circular arcs on a Box

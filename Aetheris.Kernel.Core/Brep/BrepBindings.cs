@@ -288,6 +288,7 @@ public sealed class BrepBindingModel
 
     public void AddFaceBinding(FaceGeometryBinding binding) => _faceBindings.Add(binding.FaceId, binding);
     public void AddPcurveBinding(CoedgePcurveBinding binding) => _pcurveBindings.Add(binding.CoedgeId, binding);
+    internal void SetFaceBinding(FaceGeometryBinding binding) => _faceBindings[binding.FaceId] = binding;
     internal void SetPatternSeed(FaceId id, int seed)
         => _faceBindings[id] = _faceBindings[id] with { PatternSeed = seed };
     internal void SetFinishGroupSeed(FaceId id, int entity, bool edge = false)
@@ -295,6 +296,8 @@ public sealed class BrepBindingModel
     internal void SetPcurveQualification(CoedgeId id, PcurveQualification qualification)
         => _pcurveBindings[id] = _pcurveBindings[id] with { Qualification = qualification };
     public bool RemovePcurveBinding(CoedgeId coedgeId) => _pcurveBindings.Remove(coedgeId);
+    /// <summary>Gives a loop to another face, or another role, where a local edit divides its face.</summary>
+    internal void SetFaceBoundaryRoleBinding(FaceBoundaryRoleBinding binding) => _faceBoundaryRoleBindings[binding.LoopId] = binding;
     public void AddFaceBoundaryRoleBinding(FaceBoundaryRoleBinding binding) => _faceBoundaryRoleBindings.Add(binding.LoopId, binding);
     public void AddVertexLoopParameterBinding(VertexLoopParameterBinding binding) => _vertexLoopParameterBindings.Add(binding.LoopId, binding);
 

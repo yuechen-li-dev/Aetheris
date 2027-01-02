@@ -228,6 +228,30 @@ internal sealed class AnalyticPlanarFaceDomain
                     deviation = double.Max(deviation, ellipse.MajorRadius * step * step / 8d + tolerance.Linear);
                     for (var i = 0; i < count; i++) points.Add(ProjectToPlane(ellipse.Evaluate(first + i * signedStep), plane));
                 }
+                else if (curve.BSpline3 is { } spline)
+                {
+                    // A chord per knot span; the control points that shape the span hold it, so their distance from the
+                    // chord bounds its sag.
+                    var binding = body.Bindings.GetEdgeBinding(edge.Id);
+                    if (binding.TrimInterval is not { } interval) return false;
+                    var chords = new List<(Point3D From, Point3D To)>();
+                    var index = -1;
+                    for (var k = 0; k + 1 < spline.KnotValues.Count; k++)
+                    {
+                        index += spline.KnotMultiplicities[k];
+                        var (low, high) = (double.Max(spline.KnotValues[k], interval.Start), double.Min(spline.KnotValues[k + 1], interval.End));
+                        if (!(high > low) || index < spline.Degree || index >= spline.ControlPoints.Count) continue;
+                        var (from, to) = (spline.Evaluate(low), spline.Evaluate(high));
+                        var (a, b) = (ProjectToPlane(from, plane), ProjectToPlane(to, plane));
+                        for (var i = index - spline.Degree; i <= index; i++)
+                            deviation = double.Max(deviation, double.Sqrt(DistancePointToSegmentSquared(ProjectToPlane(spline.ControlPoints[i], plane), a, b)) + tolerance.Linear);
+                        chords.Add((from, to));
+                    }
+                    if (chords.Count == 0) return false;
+                    if (coedge.IsReversed == binding.OrientedEdgeSense) chords = [.. Enumerable.Reverse(chords).Select(chord => (chord.To, chord.From))];
+                    if ((chords[0].From - start).Length > tolerance.Linear || (chords[^1].To - end).Length > tolerance.Linear) return false;
+                    points.AddRange(chords.Select(chord => ProjectToPlane(chord.From, plane)));
+                }
                 else return false;
             }
             if (points.Count < 3) return false;

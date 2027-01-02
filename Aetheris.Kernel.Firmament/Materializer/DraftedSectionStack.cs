@@ -67,7 +67,10 @@ public static class DraftedSectionStack
             var starting = feature.Operations.Where(o => Math.Abs(o.From - level) < Tol && o.Intent == PrismaticProfileIntent.Add && !HollowInterior.IsInterior(o)).ToArray();
             // The support is the exterior beneath: a hollow's own cavity under a boss is not a missing support.
             var supporting = feature.Operations.Where(o => o.Intent != PrismaticProfileIntent.Remove && o.From < level - Tol && o.To >= level - Tol).ToArray();
-            if (starting.Length > 0 && supporting.Length > 0 && Section(feature, starting, parsed.Profiles, level, $"overhang={level:R}", d) is { } footprint
+            // Where every support leans the other way (narrower below, as a tray cast mouth up), all of it still shows from
+            // below, and so does the underside of a lug that stands out from it: the tool leaves downward.
+            var showsFromBelow = supporting.All(o => o.DraftRadians < 0d);
+            if (starting.Length > 0 && supporting.Length > 0 && !showsFromBelow && Section(feature, starting, parsed.Profiles, level, $"overhang={level:R}", d) is { } footprint
                 && Section(feature, supporting, parsed.Profiles, level, $"support={level:R}", d) is { } support)
             {
                 var overhang = ProfileArrangementBuilder.Difference(feature.Frame, footprint.MaterialRegions, support.MaterialRegions, $"overhang={level:R}:footprint-minus-below");
@@ -99,14 +102,14 @@ public static class DraftedSectionStack
         var feature = parsed.Feature!;
         var hollow = feature.Hollow!;
         var t = hollow.WallThickness;
-        var exterior = feature.Operations.Where(o => o.SemanticFeatureKind is null or "Boss" or "Pocket").ToArray();
+        var exterior = feature.Operations.Where(o => !o.StaysSolid && o.SemanticFeatureKind is (null or "Boss" or "Pocket")).ToArray();
         var stocks = exterior.Where(o => o.Intent == PrismaticProfileIntent.Base).ToArray();
         if (stocks.Length != 1) { d.Add($"compose-draft-unsupported:Hollow: a drafted Compose<Hollow> is hollowed from one Base, not {stocks.Length}."); return null; }
         var stock = stocks[0];
         var bosses = exterior.Where(o => o.SemanticFeatureKind == "Boss").ToArray();
         var pockets = exterior.Where(o => o.SemanticFeatureKind == "Pocket").ToArray();
         foreach (var other in exterior.Where(o => o != stock && !bosses.Contains(o) && !pockets.Contains(o)))
-            d.Add($"compose-draft-unsupported:Hollow:{other.Name}: a drafted hollow is built from its Base, Bosses on its top and Pockets in its top; {other.Intent} {other.Name} cannot be hollowed with it.");
+            d.Add($"compose-draft-unsupported:Hollow:{other.Name}: a drafted hollow is built from its Base, Bosses on its top and Pockets in its top; {other.Intent} {other.Name} cannot be hollowed with it. Add hollow: false to keep it solid, outside the cavity.");
         foreach (var feature_ in bosses.Concat(pockets))
         {
             var onTop = feature_.SemanticFeatureKind == "Boss" ? Math.Abs(feature_.From - stock.To) <= Tol : Math.Abs(feature_.To - stock.To) <= Tol && feature_.SemanticRole != "ThroughCut";

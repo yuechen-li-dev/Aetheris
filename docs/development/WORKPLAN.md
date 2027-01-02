@@ -85,6 +85,6 @@ Agreed 2026-12-25.
   Report `reports/2027-01/imported-face-moves.md`.
 - [x] **20d. A tolerance per imported edge.** Every single-solid NIST part is editable at 0.01 mm. Report
   `reports/2027-01/imported-edge-gaps.md`. Open: a gap at a vertex beyond the requested tolerance, multi-body files.
-- [ ] **21. Decompile imported parts** into landmarks that an agent models against (`aetheris decompile`). First round on CTC-02: report
-  `reports/2027-01/decompile-landmarks.md`. Direct editing stays as it is; this is the direction for anything larger.
+- [ ] **21. Decompile imported parts** into landmarks that an agent models against (`aetheris decompile`). First round on CTC-02, which is now
+  rebuilt: reports `reports/2027-01/decompile-landmarks.md` and `reports/2027-01/ctc-02-rebuilt.md`. Next: a supplier's own part. Direct editing stays as it is; this is the direction for anything larger.
 - [ ] **20c. Moves that change topology** (paused in favour of 21): a face that vanishes or appears, chamfers that follow their face, replace and rotate a face.

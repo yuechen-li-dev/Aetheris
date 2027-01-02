@@ -118,7 +118,7 @@ public sealed class PartLandmarksTests
 
     [Fact]
     [Trait("Category", "SlowCorpus")]
-    public void TheDraftedCastingIsFullyExplainedAndItsPartialRebuildHoldsItsGround()
+    public void TheDraftedCastingIsFullyExplainedAndRebuilt()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "Aetheris.slnx"))) root = root.Parent;
@@ -127,8 +127,9 @@ public sealed class PartLandmarksTests
         Assert.Equal((250d, 400d), part.Blocks[0].Corners.Select(c => (double.Round(c.X, 6), double.Round(c.Y, 6))).Single(c => c.Item1 > 0 && c.Item2 == 400));
         var fixture = Path.Combine(root.FullName, "fixtures/Regression/Decompile/ctc-02.firmament");
         var report = LandmarkCheck.Run(part, Body(source: File.ReadAllText(fixture)))!;
-        Assert.InRange(report.SourceCovered, .655, 1);
-        foreach (var done in new[] { "Block1 wall", "Opening2 wall", "Block3 wall", "Opening6 wall", "Opening9 wall", "Hole1", "Hole6" })
+        Assert.InRange(report.SourceCovered, .999, 1); Assert.InRange(report.RebuildCovered, .998, 1);
+        foreach (var done in new[] { "Block1 wall", "Opening2 wall", "Block3 wall", "Opening6 wall", "Opening9 wall", "Opening4 wall", "Block5 wall", "Oval1 wall", "Turned1", "Turned2",
+            "Block7 wall", "Block8 wall", "Block10 wall", "Block11 wall", "Hole1", "Hole2", "Hole3", "Hole4", "Hole5", "Hole6", "Hole7", "Hole10" })
             Assert.True(report.Landmarks.Single(s => s.Landmark == done).Share > .999, done);
     }
 }

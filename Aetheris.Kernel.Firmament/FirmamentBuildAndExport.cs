@@ -780,6 +780,38 @@ public static partial class FirmamentBuildAndExport
             if (completedBody is null)
                 return KernelResult<FirmamentStepExportResult>.Failure([new Kernel.Core.Diagnostics.KernelDiagnostic(Kernel.Core.Diagnostics.KernelDiagnosticCode.ValidationFailed, Kernel.Core.Diagnostics.KernelDiagnosticSeverity.Error, "profile-composition-materialization-missing-body", "FirmamentV2.ProfileComposition")]);
             var named = emitted.Correspondence is { } stackCorrespondence ? NameComposeFaces(stackCorrespondence, completedBody, stack.Feature) : null;
+            var tilted = new Dictionary<FaceId, ComposeFaceOrigin>();
+            IReadOnlyDictionary<FaceId, FaceId>? became = null;
+            Dictionary<FaceId, ComposeFaceOrigin>? FaceOrigins()
+            {
+                var built = emitted.Plan?.TopologyPlan?.FaceMappings.Where(m => m.ComposeOrigin is not null).ToDictionary(m => m.FaceId, m => m.ComposeOrigin!);
+                if (built is null || became is null) return built;
+                built = built.Where(pair => became.ContainsKey(pair.Key)).GroupBy(pair => became[pair.Key], pair => pair.Value)
+                    .Where(group => group.Select(origin => (origin.Operation, origin.Role)).Distinct().Count() == 1).ToDictionary(group => group.Key, group => group.First());
+                foreach (var (face, origin) in tilted) built[face] = origin;
+                return built;
+            }
+            if (stack.Feature.Operations.Where(o => o.StartPlane is not null).ToArray() is { Length: > 0 } leaning)
+            {
+                // A wall built in storeys would put a fourth face at the corners of the end that turns.
+                var whole = BrepSplitFaceMerge.Merge(completedBody, orientLoops: true, out became);
+                named = named is null ? null : FaceCorrespondenceTransfer.Transfer(completedBody, named, whole, 0d);
+                completedBody = whole;
+                var caps = ComposeOperationCapFaces(stack.Feature, completedBody, named);
+                foreach (var operation in leaning)
+                {
+                    KernelResult<FirmamentStepExportResult> Unfit(string why) => KernelResult<FirmamentStepExportResult>.Failure([SchemaDiagnostic($"compose-add-start-plane:{operation.Name}: {why}")]);
+                    if (caps.GetValueOrDefault($"face({operation.Name}.Bottom)") is not [var end]) return Unfit("its lower end is not one exposed flat face.");
+                    var start = operation.StartPlane!;
+                    try
+                    {
+                        completedBody = BrepImportedEdgeFinish.TiltFlatFace(completedBody, new(end), new(start.Origin,
+                            Direction3D.Create(start.AxisZ.Z > 0 ? -start.AxisZ.ToVector() : start.AxisZ.ToVector()), start.AxisX));
+                    }
+                    catch (ArgumentException error) { return Unfit(error.Message); }
+                    tilted[new(end)] = new(operation.Name, ComposeFaceRole.Cap);
+                }
+            }
             if (selectors?.RimFillets is { Count: > 0 } rimFinishes)
             {
                 if (named is null || DraftedSectionStack.IsDrafted(stack.Feature))
@@ -805,8 +837,11 @@ public static partial class FirmamentBuildAndExport
             }
             var additions = stack.Feature.PlanarCapAdditions;
             var planarDrills = stack.Feature.PlanarBlindDrills;
-            if (additions.Count > 0 || planarDrills.Count > 0)
-                receipts = [.. receipts, .. additions.Select(addition => new FirmamentFeatureReceipt(stack.Feature.Name, "Add", addition.Name)),
+            var faceFeatures = stack.Feature.FaceFeatures;
+            var onFaces = additions.Count + planarDrills.Count + faceFeatures.Count > 0;
+            if (onFaces)
+                receipts = [.. receipts, .. faceFeatures.Select(item => new FirmamentFeatureReceipt(stack.Feature.Name, item.Kind, item.Name)),
+                    .. additions.Select(addition => new FirmamentFeatureReceipt(stack.Feature.Name, "Add", addition.Name)),
                     .. planarDrills.Select(drill => new FirmamentFeatureReceipt(stack.Feature.Name, "Hole", drill.Name))];
             var engineering = EngineeringFeatureReports(stack.Feature);
             foreach (var fillet in selectors?.RimFillets ?? [])
@@ -831,7 +866,7 @@ public static partial class FirmamentBuildAndExport
             {
                 // Additions without a root round and the drills are local edits of the finished solid: one batch,
                 // spliced once when they keep apart. Any refusal is reported by the edit-by-edit route below.
-                if (additions.Count > 0 && additions.Count + planarDrills.Count > 1 && BatchedPlanarFeatures(body) is { } batched)
+                if (additions.Count > 0 && faceFeatures.Count == 0 && additions.Count + planarDrills.Count > 1 && BatchedPlanarFeatures(body) is { } batched)
                     return makerMark is null ? KernelResult<BrepBody>.Success(batched) : makerMark.Apply(batched, sourceDirectory, resources);
                 if (additions.Count > 0)
                 {
@@ -847,6 +882,14 @@ public static partial class FirmamentBuildAndExport
                         if (!added.IsSuccess) return added;
                         body = added.Value;
                     }
+                }
+                foreach (var item in faceFeatures)
+                {
+                    var foot = item is PrismaticFaceFeature.WallBoss boss
+                        ? junction?.Finishes.OfType<JunctionFilletRoute.Finish.Between>().Where(boss.IsFoot).Select(finish => (double?)finish.Radius).FirstOrDefault() : null;
+                    var built = item.TryApply(body, foot);
+                    if (!built.IsSuccess) return built;
+                    body = built.Value;
                 }
                 var drilled = PrismaticPlanarBlindDrill.ApplyAll(body, planarDrills);
                 if (!drilled.IsSuccess) return drilled;
@@ -874,12 +917,11 @@ public static partial class FirmamentBuildAndExport
             if (junction is not null)
             {
                 junctionApplied = true;
-                var origins = emitted.Plan?.TopologyPlan?.FaceMappings.Where(m => m.ComposeOrigin is not null)
-                    .ToDictionary(m => m.FaceId, m => m.ComposeOrigin!);
+                var origins = FaceOrigins();
                 return JunctionFilletRoute.Apply(junction, v2Parse, new(completedBody, stack.Feature.Name, completedBody, named, Complete, origins,
-                    makerMark is null && additions.Count == 0 && planarDrills.Count == 0 ? null : CompletePlanarFeatures));
+                    makerMark is null && !onFaces ? null : CompletePlanarFeatures));
             }
-            if (makerMark is not null || additions.Count > 0 || planarDrills.Count > 0)
+            if (makerMark is not null || onFaces)
             {
                 var planar = CompletePlanarFeatures(completedBody);
                 if (!planar.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(planar.Diagnostics);
@@ -909,8 +951,7 @@ public static partial class FirmamentBuildAndExport
             }
             var step = Step242Exporter.ExportBodyWithFaceEntities(completedBody, semanticPmi, out var faceEntities);
             if (!step.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(step.Diagnostics);
-            var faceOrigins = selectors?.RimFillets.Count > 0 ? null : emitted.Plan?.TopologyPlan?.FaceMappings.Where(m => m.ComposeOrigin is not null)
-                .ToDictionary(m => m.FaceId, m => m.ComposeOrigin!);
+            var faceOrigins = selectors?.RimFillets.Count > 0 ? null : FaceOrigins();
             var sidesByOperation = (faceOrigins ?? []).Where(p => p.Value.Role == ComposeFaceRole.Side)
                 .ToLookup(p => p.Value.Operation, p => p.Key, StringComparer.Ordinal);
             return KernelResult<FirmamentStepExportResult>.Success(Complete(step.Value) with

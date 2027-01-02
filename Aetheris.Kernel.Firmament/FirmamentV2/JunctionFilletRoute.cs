@@ -34,6 +34,15 @@ internal static class JunctionFilletRoute
 
     internal abstract record Finish(string Name, double Radius, FirmamentV2SourceSpan Span)
     {
+        /// <summary>On an outside round of a hollow body, the radius its cavity gets there instead of the concentric one.</summary>
+        public double? Inside { get; init; }
+
+        /// <summary>Which corners a derived inside round takes: those it fills (true) or those it cuts (false).</summary>
+        public bool? OnlyFills { get; init; }
+
+        /// <summary>One of two concentric rounds on the two sides of one wall, and whether it is the cavity's.</summary>
+        public (bool Inner, bool Concentric)? Side { get; init; }
+
         /// <summary>Faces the author accepts losing to this finish, as <c>Rib.Top</c>.</summary>
         public IReadOnlyList<string> MayConsume { get; init; } = [];
 
@@ -111,10 +120,16 @@ internal static class JunctionFilletRoute
                 continue;
             }
             var convex = convexFinishes.Contains(finish);
-            string[] allowed = convex ? ["Target", "Radius", "Kind", "Unsafe", "MayConsume"] : cap is null ? ["Where", "Radius", "Kind", "MayConsume"] : ["On", "Face", "Target", size, "Kind", "MayConsume"];
+            string[] allowed = convex ? ["Target", "Radius", "Kind", "Unsafe", "MayConsume"] : cap is null ? ["Where", "Radius", "Inside", "Kind", "MayConsume"] : capChamfer ? ["On", "Face", "Target", size, "Kind", "MayConsume"] : ["On", "Face", "Target", size, "Inside", "Kind", "MayConsume"];
             var extra = fields.Select(f => f.Name.Text).FirstOrDefault(f => !allowed.Any(n => FirmamentSyntaxFields.SameField(f, n)));
             var duplicate = cap is null && !convex ? null : allowed.FirstOrDefault(n => fields.Count(f => FirmamentSyntaxFields.SameField(f.Name.Text, n)) > 1);
             var mayConsume = MayConsume(finish);
+            double? inside = null;
+            if (Field(finish, "Inside") is { } within)
+            {
+                if (TryLength(within, out var authored) && authored > 0) inside = authored;
+                else { errors.Add(($"{Code}-inside-invalid:{name}: inside is the positive radius of the round on the cavity side.", finish.Span)); continue; }
+            }
             if (mayConsume is null)
                 errors.Add(($"{Code}-may-consume-invalid:{name}: mayConsume takes a list of faces the finish may use up, such as mayConsume: [Rib.Top, Rib.Wall].", finish.Span));
             else if (kind != "Fillet" && !capChamfer)
@@ -140,9 +155,9 @@ internal static class JunctionFilletRoute
             else if (convex)
                 found.Add(new Finish.Convex(name, radius, finish.Span) { MayConsume = mayConsume });
             else if (cap is not null)
-                found.Add(new Finish.Boundary(name, radius, finish.Span, cap, rim.Profile ?? WallProfile(finish), capChamfer) { MayConsume = mayConsume });
+                found.Add(new Finish.Boundary(name, radius, finish.Span, cap, rim.Profile ?? WallProfile(finish), capChamfer) { MayConsume = mayConsume, Inside = inside });
             else
-                found.Add(new Finish.Between(name, radius, finish.Span, new(where!.Left.Name.Text, where.Left.Role), new(where.Right.Name.Text, where.Right.Role)) { MayConsume = mayConsume });
+                found.Add(new Finish.Between(name, radius, finish.Span, new(where!.Left.Name.Text, where.Left.Role), new(where.Right.Name.Text, where.Right.Role)) { MayConsume = mayConsume, Inside = inside });
         }
         // Remove the finishes, last first; a Modify left empty goes with them.
         var removals = new List<FirmamentV2SourceSpan>();
@@ -285,8 +300,12 @@ internal static class JunctionFilletRoute
         if (composition.Feature is not { } feature)
             return Refuse(request, "the edge finish needs an admitted Compose body"
                 + (composition.Diagnostics.Count > 0 ? $" ({string.Join("; ", composition.Diagnostics.Take(3))})" : ""));
+        var authoredFinishes = request.Finishes;
+        if (WithInsides(request, feature, out var misplaced) is { } paired) request = paired;
+        else return Refuse(misplaced!.Value.Finish, misplaced.Value.Why);
         var rounds = request.Finishes.Where(finish => input.AfterFinishes is null || finish is not Finish.Between between
-            || !feature.PlanarCapAdditions.Any(addition => AtClippedAddition(between, addition))).ToArray();
+            || !feature.PlanarCapAdditions.Any(addition => AtClippedAddition(between, addition))
+                && !feature.FaceFeatures.OfType<PrismaticFaceFeature.WallBoss>().Any(boss => boss.IsFoot(between))).ToArray();
         // Sections that change with height have no prism to test a face against: the faces' own origins say whose they are.
         CrownedBridge? crown = null; Dictionary<Finish, HashSet<EdgeId>>? owned = null;
         if (rounds.Length > 0 && DraftedSectionStack.HasVaryingSections(feature))
@@ -296,6 +315,9 @@ internal static class JunctionFilletRoute
             crown = FindCrownedBridge(request.Finishes, feature, composition.Profiles);
             if (crown is not null) rounds = rounds.Except(crown.Finishes).ToArray();
             owned = rounds.OfType<Finish.Between>().ToDictionary(finish => (Finish)finish, finish => SelectOwnedEdges(body, feature, origins, finish).ToHashSet());
+            // A tray that only turns out has no corner for the wider of the two derived rounds.
+            foreach (var idle in owned.Where(pair => pair.Value.Count == 0 && pair.Key.OnlyFills is not null).Select(pair => pair.Key).ToArray())
+            { owned.Remove(idle); rounds = [.. rounds.Where(finish => finish != idle)]; }
             if (owned.FirstOrDefault(pair => pair.Value.Count == 0).Key is { } nowhere)
                 return Refuse(nowhere, "no edge of the body lies where these operations meet");
         }
@@ -327,7 +349,9 @@ internal static class JunctionFilletRoute
                 var capFaces = FirmamentBuildAndExport.ComposeOperationCapFaces(feature, body, selectionCorrespondence);
                 foreach (var finish in boundaries)
                 {
-                    if (capFaces.GetValueOrDefault(finish.Face) is not [var id])
+                    // An end turned onto a leaning plane is off its level; its provenance still says whose it is.
+                    if (capFaces.GetValueOrDefault(finish.Face) is not [var id] && (!finish.Face.EndsWith(".Bottom)", StringComparison.Ordinal)
+                        || (id = LeaningEnd(feature, input.Origins, finish.Face[5..^8])) == 0))
                         return Refuse(finish, "the selector must resolve to exactly one exposed planar cap.");
                     var face = body.Topology.GetFace(new FaceId(id));
                     var outerLoops = face.LoopIds.Where(loop => body.Bindings.TryGetFaceBoundaryRoleBinding(loop, out var role)
@@ -367,6 +391,7 @@ internal static class JunctionFilletRoute
             var offered = 0;
             Finish? conflict = null;
             var chamfered = capEdges.Where(pair => pair.Key.Chamfer).SelectMany(pair => pair.Value).ToHashSet();
+            var sharp = body;
             var rounded = UniformRounding.RoundSelectedEdges(body, edge =>
             {
                 static bool Upright(SurfaceGeometry s) => s.Plane is not { } plane || double.Abs(plane.Normal.ToVector().Z) < 1e-9;
@@ -414,6 +439,13 @@ internal static class JunctionFilletRoute
                 return Refuse(emptyRound, "the body has no sharp convex edges.");
             if (rounded.IsSuccess && owned?.FirstOrDefault(pair => claimed[pair.Key] < pair.Value.Count).Key is { } partly)
                 return Refuse(partly, "an edge it selects borders a freeform or toroidal face, which the ball cannot follow yet.");
+            var inRuns = false;
+            if (!rounded.IsSuccess && owned is not null && capEdges.Keys.All(finish => !finish.Chamfer) && rounds.All(finish => finish is Finish.Between or Finish.Boundary)
+                && InRuns(sharp, feature, input.Origins!, rounds, capEdges, out var unfinished) is var staged)
+            {
+                if (staged is not null) { rounded = KernelResult<BrepBody>.Success(staged); inRuns = true; }
+                else if (unfinished is { } left && outcome.Refusal?.Code.EndsWith("unsupported", StringComparison.Ordinal) == true) return Refuse(left.Finish, left.Why);
+            }
             if (!rounded.IsSuccess)
             {
                 // The finishes whose edges did not fit, or all of them when the construction cannot say.
@@ -421,7 +453,7 @@ internal static class JunctionFilletRoute
                 if (stuck.Length == 0) stuck = rounds;
                 return Refuse(stuck[0], string.Join("; ", rounded.Diagnostics.Select(d => d.Message)), all: stuck);
             }
-            if (outcome.Consumed.Count > 0 || outcome.Slivers.Count > 0)
+            if (!inRuns && (outcome.Consumed.Count > 0 || outcome.Slivers.Count > 0))
             {
                 var lost = Losses(request, body, feature, composition.Profiles, owned is null ? null : input.Origins, outcome, finishOf,
                     FirmamentBuildAndExport.ComposeOperationCapFaces(feature, body, selectionCorrespondence));
@@ -443,7 +475,7 @@ internal static class JunctionFilletRoute
             if (!revised.IsSuccess) return KernelResult<FirmamentStepExportResult>.Failure(revised.Diagnostics);
             body = revised.Value;
         }
-        var receipts = request.Finishes.Select(f => f.Name)
+        var receipts = authoredFinishes.Select(f => f.Name)
             .Select(name => new FirmamentFeatureReceipt(request.Host ?? input.FeatureId, "EdgeFinish", name));
         // Faces the fillet kept are the faces they were; a rounding face belongs to the finish whose radius it has.
         var correspondence = input.Correspondence is { } before && input.NamedBody is { } built
@@ -598,11 +630,148 @@ internal static class JunctionFilletRoute
             && (f.Left.Name == a.Name && f.Right.Name == b.Name || f.Left.Name == b.Name && f.Right.Name == a.Name)).ToArray();
     }
 
+    private static string InsideOf(PrismaticProfileCompositionFeature feature) => feature.Name + ".Inside";
+
+    /// <summary>
+    /// A hollow body's outside rounds with the rounds its cavity gets for them. The wall is one thickness, so the cavity's
+    /// round shares the outside one's centre line: less the wall where the wall turns out (sharp, for a round no larger
+    /// than the wall), and more by the wall where it turns in. <c>inside</c> states another radius, as a casting often has. A round authored on the
+    /// cavity's own floor stands instead of the derived one.
+    /// </summary>
+    private static Request? WithInsides(Request request, PrismaticProfileCompositionFeature feature, out (Finish Finish, string Why)? misplaced)
+    {
+        misplaced = null;
+        var stock = feature.Operations.FirstOrDefault(o => o.Intent == PrismaticProfileIntent.Base);
+        var floor = $"face({feature.Name}.Floor)";
+        var finishes = new List<Finish>();
+        foreach (var finish in request.Finishes)
+        {
+            var at = feature.Hollow is not { } hollow || stock is null || IsChamfer(finish) ? null : finish switch
+            {
+                Finish.Between { Left: { Role: false } left, Right: var right } when left == right && left.Name == stock.Name && DraftedSectionStack.IsDrafted(feature) => "corners",
+                Finish.Boundary { WallProfile: null } rim when rim.Face == $"face({stock.Name}.Bottom)" && FirmamentBuildAndExport.HollowFloor(feature) is not null => "floor",
+                _ => null,
+            };
+            if (at is null)
+            {
+                finishes.Add(finish);
+                if (finish.Inside is null) continue;
+                misplaced = (finish, "inside belongs to an outside round of a hollow body: the corners of a drafted Base (where: Stock meets Stock) or the rim of its closed end. Round the corners of an undrafted one in its Profile; the cavity follows.");
+                return null;
+            }
+            var wall = feature.Hollow!.WallThickness; var concentric = finish.Inside is null;
+            if (at == "floor" && request.Finishes.OfType<Finish.Boundary>().Any(other => other.Face == floor)) { finishes.Add(finish); continue; }
+            finishes.Add(finish with { Side = (false, concentric) });
+            // Where the wall turns out, the cavity's corner is the tighter one; where it turns in, the wider.
+            void Partner(double radius, bool? fills)
+            {
+                if (!(radius > 1e-6)) return;
+                finishes.Add(at == "floor" ? new Finish.Boundary(finish.Name + "Inside", radius, finish.Span, floor, null) { Side = (true, concentric) }
+                    : new Finish.Between(finish.Name + "Inside", radius, finish.Span, new(InsideOf(feature), false), new(InsideOf(feature), false)) { OnlyFills = fills, Side = (true, concentric) });
+            }
+            if (!concentric || at == "floor") Partner(finish.Inside ?? finish.Radius - wall, null);
+            else { Partner(finish.Radius - wall, true); Partner(finish.Radius + wall, false); }
+        }
+        return request with { Finishes = finishes };
+    }
+
+    private static int LeaningEnd(PrismaticProfileCompositionFeature feature, IReadOnlyDictionary<FaceId, ComposeFaceOrigin>? origins, string operation) =>
+        feature.Operations.Any(o => o.Name == operation && o.StartPlane is not null)
+            ? origins?.Where(pair => pair.Value.Operation == operation && pair.Value.Role == ComposeFaceRole.Cap).Select(pair => pair.Key.Value).SingleOrDefault() ?? 0 : 0;
+
+    /// <summary>
+    /// The finishes one run of edges at a time, for bodies whose edges meet in ways one construction has no corner for:
+    /// where a wall turns both in and out, or a fill meets a cut. An operation's own upright corners go first, since a
+    /// run follows a flat face only while the walls beside it run into each other; after that, whichever run can be
+    /// rounded next is, until none is left. Each pass reads the body the last one left, so the order the finishes are
+    /// written in does not matter.
+    /// </summary>
+    private static BrepBody? InRuns(BrepBody source, PrismaticProfileCompositionFeature feature, IReadOnlyDictionary<FaceId, ComposeFaceOrigin> provenance,
+        IReadOnlyList<Finish> rounds, IReadOnlyDictionary<Finish.Boundary, HashSet<EdgeId>> capEdges, out (Finish Finish, string Why)? unfinished)
+    {
+        unfinished = null;
+        // A round's own faces take ids no face here has had, so a face stays whose it is from pass to pass.
+        var body = BrepSplitFaceMerge.Merge(source, orientLoops: true, out var became);
+        var origins = provenance.Where(pair => became.ContainsKey(pair.Key)).GroupBy(pair => became[pair.Key], pair => pair.Value)
+            .Where(group => group.Select(origin => (origin.Operation, origin.Role)).Distinct().Count() == 1).ToDictionary(group => group.Key, group => group.First());
+        IReadOnlyDictionary<EdgeId, FaceId[]> Uses(BrepBody at) => at.Topology.Faces.SelectMany(face => face.LoopIds.SelectMany(loop => at.Topology.GetLoop(loop).CoedgeIds)
+            .Select(id => (at.Topology.GetCoedge(id).EdgeId, face.Id))).GroupBy(use => use.EdgeId, use => use.Id).ToDictionary(group => group.Key, group => group.Distinct().ToArray());
+        // A cap's finish keeps the pairs of faces its edges lay between: edge ids do not last.
+        var before = Uses(source);
+        var pairs = capEdges.ToDictionary(pair => (Finish)pair.Key, pair => pair.Value.Where(edge => before.GetValueOrDefault(edge)?.Length == 2)
+            .Select(edge => (A: became[before[edge][0]], B: became[before[edge][1]])).SelectMany(p => new[] { p, (p.B, p.A) }).ToHashSet());
+        HashSet<EdgeId> Edges(Finish finish)
+        {
+            if (finish is Finish.Between between) return [.. SelectOwnedEdges(body, feature, origins, between)];
+            return [.. Uses(body).Where(use => use.Value is [var a, var b] && pairs[finish].Contains((a, b))).Select(use => use.Key)];
+        }
+        // The two sides of one wall: a face is on the cavity's side by what it was built as, or by the finish that made it.
+        var made = new Dictionary<FaceId, bool>();
+        bool IsInner(FaceId face) => made.TryGetValue(face, out var inner) ? inner
+            : origins.TryGetValue(face, out var origin) && feature.Hollow is not null && (origin.Operation.StartsWith(feature.Name + "Cavity", StringComparison.Ordinal)
+                || origin.Role is ComposeFaceRole.Floor or ComposeFaceRole.Ceiling);
+        void Claim(BrepBody now, Finish finish)
+        {
+            var had = body.Topology.Faces.Select(face => face.Id).ToHashSet();
+            foreach (var face in now.Topology.Faces) if (!had.Contains(face.Id)) made[face.Id] = finish.Side?.Inner == true;
+            body = now;
+        }
+        static bool Uprights(Finish finish) => finish is Finish.Between { Left: var left, Right: var right } && left == right;
+        // The cavity's side first: its rounds fill, so an outside one never has to pass a corner that is still sharp behind it.
+        var pending = rounds.OrderBy(finish => !Uprights(finish)).ThenBy(finish => finish.Side?.Inner != true).ToList();
+        if (pending.FirstOrDefault(finish => Edges(finish).Count == 0) is { } lost)
+        { unfinished = (lost, "its edges could not be followed once the walls' storeys were joined."); return null; }
+        while (pending.Count > 0)
+        {
+            var moved = false;
+            string? why = null; Finish? stuck = null;
+            foreach (var finish in pending.ToArray())
+            {
+                while (Edges(finish) is { Count: > 0 } edges)
+                {
+                    try
+                    {
+                        Claim(BrepImportedEdgeFinish.RoundFlatRun(body, edges, finish.Radius,
+                            finish.Side is { Concentric: true } side ? face => IsInner(face) != side.Inner : null).Body, finish);
+                        moved = true;
+                    }
+                    catch (ArgumentException error) { if (stuck is null) (stuck, why) = (finish, error.Message); break; }
+                }
+                if (Edges(finish).Count == 0) pending.Remove(finish);
+            }
+            if (moved) continue;
+            // Corners of three sharp edges are the one construction's own. It takes a finish whole, so it waits until no run
+            // can go on: a corner that another finish was about to open up would be closed the wrong way.
+            foreach (var finish in pending.ToArray())
+            {
+                var edges = Edges(finish);
+                var whole = UniformRounding.RoundSelectedEdges(body, edge => edges.Contains(edge.Edge) ? finish.Radius : null);
+                if (!whole.IsSuccess) continue;
+                foreach (var id in origins.Keys.Where(id => !whole.Value.Topology.Faces.Any(face => face.Id == id) || !SameSurface(whole.Value.GetFaceSurface(id), body.GetFaceSurface(id))).ToArray()) origins.Remove(id);
+                Claim(whole.Value, finish); moved = true;
+                if (Edges(finish).Count == 0) pending.Remove(finish);
+                break;
+            }
+            if (!moved && pending.Count > 0) { unfinished = (stuck ?? pending[0], why ?? "its edges could not be rounded."); return null; }
+        }
+        return body;
+
+        static bool SameSurface(SurfaceGeometry a, SurfaceGeometry b) => a.Plane is { } p && b.Plane is { } q
+            ? double.Abs(p.Normal.ToVector().Dot(q.Normal.ToVector())) > 1 - 1e-12 && double.Abs((q.Origin - p.Origin).Dot(p.Normal.ToVector())) < 1e-7
+            : a.Kind == b.Kind && a.Equals(b);
+    }
+
     private static EdgeId[] SelectOwnedEdges(BrepBody body, PrismaticProfileCompositionFeature feature,
+        IReadOnlyDictionary<FaceId, ComposeFaceOrigin> origins, Finish.Between finish) => finish.OnlyFills is { } fills
+        ? [.. SelectOwnedEdgesAnyWay(body, feature, origins, finish).Where(edge => BrepImportedEdgeFinish.RoundWouldFill(body, edge) == fills)]
+        : SelectOwnedEdgesAnyWay(body, feature, origins, finish);
+
+    private static EdgeId[] SelectOwnedEdgesAnyWay(BrepBody body, PrismaticProfileCompositionFeature feature,
         IReadOnlyDictionary<FaceId, ComposeFaceOrigin> origins, Finish.Between finish)
     {
         bool Owns(FaceId face, Operand operand) => origins.TryGetValue(face, out var owner)
-            && (operand.Role ? feature.Operations.Any(o => o.Name == owner.Operation && o.SemanticRole == operand.Name)
+            && (operand.Name == InsideOf(feature) ? owner.Operation.StartsWith(feature.Name + "Cavity", StringComparison.Ordinal) && feature.Hollow is not null
+                : operand.Role ? feature.Operations.Any(o => o.Name == owner.Operation && o.SemanticRole == operand.Name)
                 : owner.Operation == operand.Name);
         // An operation meets itself where its own walls meet: at its upright corners, not at its rims.
         bool Upright(FaceId face) => origins[face].Role == ComposeFaceRole.Side;

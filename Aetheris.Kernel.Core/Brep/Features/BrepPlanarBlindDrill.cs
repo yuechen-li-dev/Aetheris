@@ -90,6 +90,20 @@ internal static partial class BrepImportedEdgeFinish
             || counterbore is { } step && (!(step.Radius > radius + tol) || !(step.Depth > tol && step.Depth < shaftDepth - tol)
                 || !double.IsFinite(step.Radius)))
             throw new ArgumentException("The drill needs a positive shaft and point, and any counterbore must leave a narrower shaft.");
+        var spans = new List<(double Start, double End, double Radius)>();
+        if (counterbore is { } recess) spans.Add((0, recess.Depth, recess.Radius));
+        spans.Add((counterbore?.Depth ?? 0, shaftDepth + tipLength, radius));
+        return ClearedToolEntry(body, mouth, axis, radial, spans, null, context).Entry;
+    }
+
+    /// <summary>A round stepped tool's way into the solid: the one exposed flat it enters square to its mouth, and,
+    /// for a tool that goes through, the one flat (at any tilt) its last span comes out of. Everything else has to keep
+    /// clear of every span. <paramref name="exit"/> names the radius that comes out; the last span then ends there.</summary>
+    private static (Face Entry, Face? Exit, Range ExitDepth) ClearedToolEntry(BrepBody body, Point3D mouth, Direction3D axis, Direction3D radial,
+        List<(double Start, double End, double Radius)> spans, double? exit, AnalyticPatchBatch.Context context)
+    {
+        const double tol = 1e-7;
+        const double clearance = 1e-5;
         var z = axis.ToVector();
         var x = radial.ToVector();
         var y = z.Cross(x);
@@ -102,9 +116,30 @@ internal static partial class BrepImportedEdgeFinish
         if (candidates is not [var entry])
             throw new ArgumentException("The tool must enter one exposed planar face square to its mouth.");
 
-        var spans = new List<(double Start, double End, double Radius)>();
-        if (counterbore is { } recess) spans.Add((0, recess.Depth, recess.Radius));
-        spans.Add((counterbore?.Depth ?? 0, shaftDepth + tipLength, radius));
+        Face? leaving = null;
+        Range leavingDepth = default;
+        if (exit is { } bore)
+        {
+            var from = spans[^1].Start;
+            var hit = body.Topology.Faces.Where(face => face.Id != entry.Id && Surface(body, face.Id).Plane is not null)
+                .Select(face => (Face: face, Plane: Surface(body, face.Id).Plane!.Value, Out: Outward(body, face.Id)))
+                .Where(item => item.Out.Dot(z) > 1e-3)
+                .Select(item => (item.Face, item.Out, Depth: (item.Plane.Origin - mouth).Dot(item.Out) / z.Dot(item.Out)))
+                .Where(item => item.Depth > from + tol && AnalyticPlanarFaceDomain.TryContainsInPlanarFace(body, item.Face.Id, mouth + z * item.Depth, numeric, default, out var inside) && inside)
+                .OrderBy(item => item.Depth).FirstOrDefault();
+            if (hit.Face is null) throw new ArgumentException("The bore does not come out of one flat face along its axis.");
+            var slope = bore * double.Sqrt(double.Max(0, 1 - hit.Out.Dot(z) * hit.Out.Dot(z))) / hit.Out.Dot(z);
+            leaving = hit.Face;
+            leavingDepth = new(hit.Depth - slope, hit.Depth + slope);
+            if (leavingDepth.Low <= from + tol) throw new ArgumentException("The bore comes out before its last step begins.");
+            spans[^1] = (from, leavingDepth.High, spans[^1].Radius);
+            // The opening keeps off the exit face's own boundary: every edge is clear across some direction in that plane,
+            // or piece by piece where it runs round the opening.
+            foreach (var edge in Edges(leaving))
+                if (!Around().Any(direction => CurveRange(body, edge, mouth, direction).Clears(new(-bore - clearance, bore + clearance), tol))
+                    && MayMeet(Curve(body, edge), body.Bindings.GetEdgeBinding(edge).TrimInterval, new(-bore - clearance, bore + clearance), leavingDepth, 0))
+                    throw new ArgumentException("The bore may reach a boundary of the face it comes out of.");
+        }
         foreach (var (start, end, size) in spans)
         {
             var width = size + clearance;
@@ -115,12 +150,13 @@ internal static partial class BrepImportedEdgeFinish
                     + z * ((i & 4) == 0 ? depth.Low : depth.High)).ToArray();
             if (start == 0 && BoundaryMeets(entry, lateral, depth))
                 throw new ArgumentException("The drill mouth may reach an existing boundary on its support.");
-            foreach (var face in body.Topology.Faces.Where(face => face.Id != entry.Id))
+            foreach (var face in body.Topology.Faces.Where(face => face.Id != entry.Id && face.Id != leaving?.Id))
             {
                 var surface = Surface(body, face.Id);
                 if (Ranged(face, z).Clears(depth, tol)
                     || Ranged(face, x).Clears(lateral, tol)
-                    || Ranged(face, y).Clears(lateral, tol)) continue;
+                    || Ranged(face, y).Clears(lateral, tol)
+                    || Slants().Any(direction => Ranged(face, direction).Clears(lateral, tol))) continue;
                 if (surface.Plane is { } plane)
                 {
                     if (SectionPoint(corners, plane) is not { } probe) continue;
@@ -132,13 +168,36 @@ internal static partial class BrepImportedEdgeFinish
                         (corner - cylinder.Origin).Cross(cylinder.Axis.ToVector()).Length < cylinder.Radius - tol)
                     || BoundaryRange(face, z).Clears(depth, tol) || BoundaryRange(face, x).Clears(lateral, tol)
                     || BoundaryRange(face, y).Clears(lateral, tol))) continue;
+                // Inside a bored boss: every corner of the span's box within the (convex) cone is within its wall.
+                if (surface.Cone is { } cone && corners.All(corner =>
+                    {
+                        var along = (corner - cone.Apex).Dot(cone.Axis.ToVector());
+                        return along > tol && (corner - cone.Apex - cone.Axis.ToVector() * along).Length < along * double.Tan(cone.SemiAngleRadians) - tol;
+                    })) continue;
+                // A spline face is held by its control net strip by strip; each strip only has to clear in its own direction.
+                if (surface.BSplineSurfaceWithKnots is { } net && (net.Weights is null || net.Weights.All(row => row.All(w => w > 0)))
+                    && Enumerable.Range(0, net.ControlPoints.Count - net.DegreeU).All(strip =>
+                    {
+                        var hull = net.ControlPoints.Skip(strip).Take(net.DegreeU + 1).SelectMany(row => row).ToArray();
+                        return Project(hull, mouth, z).Clears(depth, tol) || Around().Any(direction => Project(hull, mouth, direction).Clears(lateral, tol));
+                    })) continue;
                 if (surface.Torus is { } torus && corners.All(corner =>
                         (corner - torus.Center).Cross(torus.Axis.ToVector()).Length < torus.MajorRadius - torus.MinorRadius - tol)) continue;
                 throw new ArgumentException($"The blind drill clearance may reach face {face.Id.Value} ({surface.Kind}).");
             }
         }
 
-        return entry;
+        return (entry, leaving, leavingDepth);
+
+        // The tool is round, so its width is the same across every direction square to its axis: a face that stands
+        // clear along any of them is clear. These find the gap beside a wall that runs at an angle to the tool's frame.
+        IEnumerable<Vector3D> Around() => [x, y, .. Slants()];
+
+        IEnumerable<Vector3D> Slants()
+        {
+            for (var i = 1; i < 12; i++)
+                if (i != 6) yield return x * double.Cos(i * double.Pi / 12) + y * double.Sin(i * double.Pi / 12);
+        }
 
         // A face's extent along a direction, measured from the world origin once for every drill of the set and moved
         // to this drill's mouth: a projection's range shifts with its reference point.
@@ -174,6 +233,12 @@ internal static partial class BrepImportedEdgeFinish
             if (CurveRange(curve, trim, mouth, x).Clears(lateral, tol)
                 || CurveRange(curve, trim, mouth, y).Clears(lateral, tol)
                 || CurveRange(curve, trim, mouth, z).Clears(depth, tol)) return false;
+            if (curve.BSpline3 is { } spline)
+                return Enumerable.Range(0, spline.ControlPoints.Count - spline.Degree).Any(strip =>
+                {
+                    var hull = spline.ControlPoints.Skip(strip).Take(spline.Degree + 1).ToArray();
+                    return !Project(hull, mouth, z).Clears(depth, tol) && !Around().Any(direction => Project(hull, mouth, direction).Clears(lateral, tol));
+                });
             if (level == 10 || trim is not { } interval || curve.Kind is not (CurveGeometryKind.Line3 or CurveGeometryKind.Circle3 or CurveGeometryKind.Ellipse3))
                 return true;
             var mid = (interval.Start + interval.End) / 2;

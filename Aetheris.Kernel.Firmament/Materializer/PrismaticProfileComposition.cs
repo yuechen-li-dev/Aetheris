@@ -29,6 +29,13 @@ public sealed record PrismaticProfileOperation(
     /// removals open toward <see cref="To"/> and narrow downward, so every wall releases along +Z.</summary>
     public double DraftRadians { get; init; }
 
+    /// <summary>Authored <c>hollow: false</c> in a hollow body: a lug, a foot or an opening the cavity does not follow.</summary>
+    public bool StaysSolid { get; init; }
+
+    /// <summary>The leaning plane an Add starts on. The section stack builds it from <see cref="From"/>, the plane's lowest
+    /// height under the Profile; that flat end is then turned onto the plane.</summary>
+    internal ConstructionPlane? StartPlane { get; init; }
+
     /// <summary>Height where the drafted section is the Profile itself; by default the bottom of a material
     /// operation and the mouth of a removal.</summary>
     public double? DraftNeutral { get; init; }
@@ -219,6 +226,7 @@ public sealed record PrismaticProfileCompositionFeature(
     internal PrismaticCylindricalRoof? Roof { get; init; }
     internal IReadOnlyList<PrismaticPlanarCapAddition> PlanarCapAdditions { get; init; } = [];
     internal IReadOnlyList<PrismaticPlanarBlindDrill> PlanarBlindDrills { get; init; } = [];
+    internal IReadOnlyList<PrismaticFaceFeature> FaceFeatures { get; init; } = [];
 
     public IEnumerable<(string Name, string StableId, string ProfileReference)> AllSlotProfiles =>
         (CapsuleSlots ?? []).Select(x => (x.Name, x.StableId, x.ProfileReference))
@@ -458,6 +466,7 @@ public static class PrismaticProfileCompositionParser
             if (hollow is not null && statement is FieldSyntax hollowField
                 && (FirmamentSyntaxFields.SameField(hollowField.Name.Text, "WallThickness") || FirmamentSyntaxFields.SameField(hollowField.Name.Text, "Openings"))) continue;
             if (statement is FieldSyntax draftField && FirmamentSyntaxFields.SameField(draftField.Name.Text, "Draft")) continue;
+            if (statement is DeclarationSyntax onFace && PrismaticFaceFeature.Claims(onFace)) continue;
             if (statement is DeclarationSyntax declared && declared.Type.Name.Text is
                 "Base" or "Add" or "Remove" or "Boss" or "Pocket" or "AddOffset" or "RemoveOffset" or "Hole" or "Slot" or "EdgeFinish" or "Placement" or "Point2" or "Line2" or "Circle2" or "Path" or "Profile" or "Rect2" or "Axis2" or "Plane") continue;
             if (statement is DeclarationSyntax interior && interior.Type.Name.Text is "Rib" or "Standoff")
@@ -516,7 +525,7 @@ public static class PrismaticProfileCompositionParser
                     planarCapAdditions.Add(new(name, profile, seat, slope!));
                 continue;
             }
-            double from, to;
+            double from, to; ConstructionPlane? startPlane = null;
             if (declaration.Type.Name.Text == "Base" && profiles.TryGetValue(profile, out var sectionOfBase)
                 && declaration.Body?.Statements.OfType<FieldSyntax>().Any(f => (FirmamentSyntaxFields.SameField(f.Name.Text, "From") || FirmamentSyntaxFields.SameField(f.Name.Text, "To"))
                     && f.Value is MemberSyntax) == true)
@@ -528,8 +537,34 @@ public static class PrismaticProfileCompositionParser
                 if (low.Value.Slope != default || high.Value.Slope != default || low.Value.Round is not null || high.Value.Round is not null)
                     ends = new(low.Value.Slope, high.Value.Slope) { StartRound = low.Value.Round, EndRound = high.Value.Round };
             }
+            else if (declaration.Type.Name.Text == "Add" && StartsOnPlane(declaration, out var startName) && profiles.TryGetValue(profile, out var footing))
+            {
+                fields.Take("From");
+                to = fields.Number("To", "mm");
+                from = double.NaN;
+                if (!ConceptIrResolver.TryResolveConstructionPlane(source, startName, out startPlane, out var planeProblem, compileTime) || startPlane is null)
+                    diagnostics.Add($"compose-add-start-plane:{name}: {planeProblem ?? $"'{startName}' is not a Construction Plane."}");
+                else if (Math.Abs(startPlane.AxisZ.Z) < 0.5)
+                    diagnostics.Add($"compose-add-start-plane:{name}: '{startName}' is too steep; an Add starts on a plane within 60 degrees of level.");
+                else
+                {
+                    var n = startPlane.AxisZ.ToVector();
+                    from = footing.Loops.SelectMany(l => l.Segments).Select(s => { ResolvedProfile2DValidator.Endpoints(s.Geometry, out var p, out _); return p; })
+                        .Min(p => startPlane.Origin.Z - ((p.X - startPlane.Origin.X) * n.X + (p.Y - startPlane.Origin.Y) * n.Y) / n.Z);
+                    // The flat end is scaffolding that the plane replaces, so any level just below will do. Ends that are
+                    // about level share one: two measured planes a micron apart must not make a storey of that height.
+                    from = operations.Where(o => o.StartPlane is not null && o.From <= from && o.From > from - 0.5).Select(o => o.From).DefaultIfEmpty(Math.Floor(from * 10) / 10 - 0.1).First();
+                }
+            }
             else (from, to) = (fields.Number("From", "mm"), fields.Number("To", "mm"));
             var role = fields.Word("Role") ?? declaration.Type.Name.Text;
+            var staysSolid = false;
+            if (fields.Take("Hollow") is { } hollowExpression)
+            {
+                staysSolid = hollowExpression is LiteralSyntax { Kind: LiteralKind.Boolean, Raw: var raw } && string.Equals(raw, "false", StringComparison.OrdinalIgnoreCase);
+                if (!staysSolid || hollow is null || declaration.Type.Name.Text == "Base")
+                    diagnostics.Add($"compose-hollow-field-invalid:{name}: hollow: false keeps an Add or a Remove of a Compose<Hollow> out of the hollowing; leave it out everywhere else.");
+            }
             var draftExpression = fields.Take("Draft");
             var neutralExpression = fields.Take("Neutral");
             var roofExpression = fields.Take("Roof");
@@ -566,7 +601,7 @@ public static class PrismaticProfileCompositionParser
                     diagnostics.Add($"compose-top-profile-invalid:{name}: Use matching single-loop profiles in the same frame on an undrafted Add. Keep the local X stations and circular arcs fixed and move straight walls in parallel.");
             }
             operations.Add(new(name, Enum.Parse<PrismaticProfileIntent>(declaration.Type.Name.Text), profile, from, to, role, $"offset:{declaration.Span.Start}")
-                { DraftRadians = operationDraft ?? 0d, DraftNeutral = neutral, Transition = transition });
+                { StartPlane = startPlane, StaysSolid = staysSolid, DraftRadians = operationDraft ?? 0d, DraftNeutral = neutral, Transition = transition });
         }
         var baseOperations = operations.Where(o => o.Intent == PrismaticProfileIntent.Base).ToArray();
         if (baseOperations.Length != 1)
@@ -592,7 +627,7 @@ public static class PrismaticProfileCompositionParser
         }
         if (stock is not null)
         {
-            foreach (var declaration in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Boss"))
+            foreach (var declaration in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Boss" && !PrismaticFaceFeature.Claims(d)))
             {
                 var name = declaration.Name?.Text ?? "";
                 var fields = new FirmamentSyntaxFields(declaration, diagnostics);
@@ -897,7 +932,14 @@ public static class PrismaticProfileCompositionParser
             { diagnostics.Add($"{diagnostic}:{name}:entry-footprint-is-not-contained-in-the-exposed-local-support:radius={entryRadius:R}"); return false; }
             return true;
         }
-        foreach (var declaration in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Hole"))
+        var faceFeatures = new List<PrismaticFaceFeature>();
+        foreach (var declaration in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>().Where(PrismaticFaceFeature.Claims))
+        {
+            if (!names.Add(declaration.Name?.Text ?? "")) { diagnostics.Add($"compose-duplicate-operation:{declaration.Name?.Text}"); continue; }
+            if (!placement.TryResolveConstructionPlane(out var faceFrame, out var frameProblem) || faceFrame is null) { diagnostics.Add(frameProblem ?? "compose-placement-fields-invalid"); continue; }
+            if (PrismaticFaceFeature.Bind(declaration, source, profiles, operations, faceFrame, compileTime, diagnostics) is { } faceFeature) faceFeatures.Add(faceFeature);
+        }
+        foreach (var declaration in operationsSyntax.Document.Statements.OfType<DeclarationSyntax>().Where(d => d.Type.Name.Text == "Hole" && !PrismaticFaceFeature.Claims(d)))
         {
             var name = declaration.Name?.Text ?? "";
             var fields = new FirmamentSyntaxFields(declaration, diagnostics);
@@ -1025,7 +1067,8 @@ public static class PrismaticProfileCompositionParser
                 var totalDepth = string.Equals(depthEnd.Groups["kind"].Value, "TotalDepth", StringComparison.OrdinalIgnoreCase);
                 var direction = plane!.AxisZ;
                 var inclined = Math.Abs(direction.X) < 1 - 1e-8 && Math.Abs(direction.Y) < 1 - 1e-8 && Math.Abs(direction.Z) < 1 - 1e-8;
-                if (inclined || schemaVariant == "Shaft" && direction.Z > 1 - 1e-8)
+                // Beside a feature added to a finished face the drill is a cut in the finished solid too: that face may be its mouth.
+                if (inclined || faceFeatures.Count > 0 || schemaVariant == "Shaft" && direction.Z > 1 - 1e-8)
                 {
                     var radius = localDiameter / 2;
                     var pointAngle = angle * Math.PI / 180;
@@ -1296,8 +1339,14 @@ public static class PrismaticProfileCompositionParser
         }
         var levels = operations.SelectMany(o => new[] { o.From, o.To }).Concat(countersinkHoles.Select(h => h.ConeFrom)).Distinct().Order().ToArray();
         operations.AddRange(interiorOperations);
-        var feature = diagnostics.Count == 0 ? new PrismaticProfileCompositionFeature(compose.Name.Text, placement.ProfilePlane, placement.Axis, placement, operations, levels, "parser-backed-scaffold-profile-composition", shaftHoles, capsuleSlots, roundedRectangleSlots, constructionPlaneBlindDrills, counterboreHoles, bosses, pockets, materialOffsets, countersinkHoles) { Hollow = hollow, Ends = ends, FaceHoles = faceHoles, Roof = roof, PlanarCapAdditions = planarCapAdditions, PlanarBlindDrills = planarBlindDrills } : null;
+        var feature = diagnostics.Count == 0 ? new PrismaticProfileCompositionFeature(compose.Name.Text, placement.ProfilePlane, placement.Axis, placement, operations, levels, "parser-backed-scaffold-profile-composition", shaftHoles, capsuleSlots, roundedRectangleSlots, constructionPlaneBlindDrills, counterboreHoles, bosses, pockets, materialOffsets, countersinkHoles) { Hollow = hollow, Ends = ends, FaceHoles = faceHoles, Roof = roof, PlanarCapAdditions = planarCapAdditions, PlanarBlindDrills = planarBlindDrills, FaceFeatures = faceFeatures } : null;
         return new(feature, profiles, diagnostics.Distinct().ToArray(), expansion.Evidence);
+    }
+
+    private static bool StartsOnPlane(DeclarationSyntax declaration, out string plane)
+    {
+        plane = declaration.Body?.Statements.OfType<FieldSyntax>().FirstOrDefault(f => FirmamentSyntaxFields.SameField(f.Name.Text, "From"))?.Value is ReferenceSyntax named ? named.Name.Text : "";
+        return plane.Length > 0;
     }
 
     /// <summary>The axis a host face names: the Compose's own faces (<c>Plate.Top</c>) or, since the Base is the
@@ -1619,12 +1668,12 @@ public static class PrismaticProfileCompositionParser
                 if (statement is FirmamentV2.Syntax.FieldSyntax field) diagnostics.Add($"{FirmamentV2Parser.CanonicalFieldUnknown}:Modify:{field.Name.Text}");
                 else if (statement is not FirmamentV2.Syntax.DeclarationSyntax feature) diagnostics.Add(FirmamentV2Parser.CanonicalModifyMalformed);
                 // Only these lower into the section stack. Anything else would be admitted and never cut.
-                else if (feature.Type.Name.Text is not ("Hole" or "Slot" or "Pattern" or "EdgeFinish"))
-                    diagnostics.Add($"{ComposeModifyFeatureUnsupported}:{feature.Type.Name.Text}:{feature.Name?.Text}: {feature.Type.Name.Text} is not supported on a Profile-based body; Modify on Compose or Extrude takes Hole, Slot, Pattern and EdgeFinish. Use a Pattern of Hole for a grid of openings.");
+                else if (feature.Type.Name.Text is not ("Hole" or "Slot" or "Groove" or "Pattern" or "EdgeFinish"))
+                    diagnostics.Add($"{ComposeModifyFeatureUnsupported}:{feature.Type.Name.Text}:{feature.Name?.Text}: {feature.Type.Name.Text} is not supported on a Profile-based body; Modify on Compose or Extrude takes Hole, Slot, Groove, Pattern and EdgeFinish. Use a Pattern of Hole for a grid of openings.");
         foreach (Match modify in ModifyHead.Matches(source))
         {
             var body = Block(source, source.IndexOf('{', modify.Index));
-            if (body is null || !Regex.IsMatch(body, @"\b(?:Hole\s*<|Slot\s*<|Pattern\s+)", RegexOptions.CultureInvariant)) continue;
+            if (body is null || !Regex.IsMatch(body, @"\b(?:Hole\s*<|Slot\s*<|Groove\s*<|Pattern\s+)", RegexOptions.CultureInvariant)) continue;
             if (!string.Equals(modify.Groups["target"].Value, composeName, StringComparison.Ordinal))
             {
                 diagnostics.Add($"{FirmamentV2Parser.ModifyTargetNotBoundToActiveCompose}:target={modify.Groups["target"].Value}:compose={composeName}:features must target the active Compose body.");

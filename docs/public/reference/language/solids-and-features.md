@@ -236,6 +236,46 @@ The plane must stay below the seat inside the footprint. A straight span
 may land on the seat and become a shared edge. The footprint must fit inside
 the exposed seat and clear its existing trims and adjoining faces.
 
+### Starting an addition on a leaning plane
+
+An `Add` can also begin on a Construction Plane and end at a level: `from` names the plane and `to` is a height. This is the
+underside of a lug that leans. The plane may lean up to 60 degrees, and the walls may have draft.
+
+```firmament
+Add Lug { profile: Ear; from: Underside; to: 40mm; neutral: 40mm; draft: -3deg }
+```
+
+The walls that reach the plane must be flat. Leave the Profile's corners sharp and round them with `where: Lug meets Lug`.
+
+### Bosses on a side wall
+
+A `Boss` with `from` grows along a Construction Plane's normal until it reaches a named operation. Draw its Profile in the plane's
+own X and Y, at the boss's flat end. The wall behind it may lean.
+
+```firmament
+Model PadOnACasting {
+  units: mm
+  Concept Struct Ends { Right: Plane { origin: [62mm, 0mm, 20mm]; normal: [-1, 0, 0]; up: [0, 0, 1] } }
+  Construction Plane RightEnd { trace: Ends.Right }
+  Profile Outline = Rect2 { center: [0mm, 0mm]; size: [100mm, 60mm] }
+  Profile Disc = Circle2 { center: [0mm, 0mm]; radius: 10mm }
+  Compose Part {
+    Base Stock { profile: Outline; from: 0mm; to: 40mm; draft: 4deg }
+    Boss Pad { from: RightEnd; to: Stock; profile: Disc; draft: 3deg }
+  }
+  Modify Part {
+    EdgeFinish<Fillet> Foot { where: Pad meets Stock; radius: 2mm }
+    Hole<Stepped> Bore { from: RightEnd; center: [0mm, 0mm]; steps: [[12mm, 3mm], [5mm, 20mm], [9mm, Through]] }
+  }
+}
+```
+
+The boss widens toward the body by `draft`, which defaults to 0. Its outline is a circle, an ellipse or a chain of lines and arcs
+without sharp corners. The boss, with its foot round, has to stand on one flat face and clear the edges of it.
+
+These bosses are built after the edge finishes, in source order, and holes from a plane come after them. So a hole can start on
+the flat end of a boss.
+
 ### Cylindrical roof on a Compose addition
 
 Use `roof:` on a rectangular `Add` to form a crossbar with a flat top and two
@@ -330,7 +370,8 @@ Model DraftedBlock {
     whatever their shapes, so a vertical rib joins a vertical standoff;
   - walls that meet or part within the height of a slab, such as a pocket that
     reaches the outer wall as both tilt (`compose-draft-walls-cross`);
-  - a Boss wider than the drafted top it stands on (`compose-draft-overhang`);
+  - a Boss wider than the drafted top it stands on (`compose-draft-overhang`). Where everything below leans the other way, as
+    in a tray with negative draft, a lug that stands out is no undercut: its underside faces the way the tool leaves;
   - countersinks, recessed side holes, construction-plane holes, and chamfers
     on a drafted Compose (`compose-draft-unsupported`). Fillets build, both on
     a cap's rim and where two operations meet.
@@ -352,8 +393,9 @@ tray), so that it widens toward its opening.
 A drafted hollow is refused when a Pocket is too deep to leave a wall under it
 (`hollow-pocket-too-deep`), when the wall around a Pocket or Boss would leave
 the body's cavity or meet another's (`hollow-feature-too-close`), or when it
-has operations other than one `Base` with Bosses and Pockets on its top, and
-interior Ribs and Standoffs.
+has operations other than one `Base` with Bosses and Pockets on its top,
+interior Ribs and Standoffs, and what is marked
+[`hollow: false`](#solid-parts-of-a-hollow-body).
 
 ### Hollow bodies
 
@@ -388,10 +430,8 @@ Model EnclosureLid {
 
 For a [tray with a rounded floor](../../../../fixtures/Regression/Shell/BrepBench/l-tray-with-a-rounded-floor.firmament),
 give `Compose<Hollow> Body` a single `Base Stock` and `openings: [Top]`.
-Use two `EdgeFinish<Fillet>` declarations in the same `Modify Body` block.
-Select `face(Stock.Bottom)` for the outside and `face(Body.Floor)` for the
-derived floor, both with `target: Boundary`. Subtract the wall thickness
-from the outside radius to keep the two rounds concentric.
+Round the outside with `on: face(Stock.Bottom); target: Boundary`. The cavity
+gets its own round from it, as described [below](#rounds-go-through-the-wall).
 
 The paired rounds require complete tangent loops of lines and circular
 arcs, with a positive inner radius. The outside round must leave a
@@ -400,6 +440,39 @@ to select. Unmatched rounds still have to clear the opposite wall.
 
 For a sealed spheroid, see [Ellipsoid](#primitives). For open bodies of revolution, see
 [`Revolve<Hollow>`](../../firmament/revolve.md#hollow-revolutions).
+
+#### Rounds go through the wall
+
+You round the outside of a hollow body, and the cavity follows, so that the wall stays one thickness:
+
+```firmament
+EdgeFinish<Fillet> Corners { where: Shell meets Shell; radius: 8mm }
+EdgeFinish<Fillet> Heel { on: face(Shell.Bottom); target: Boundary; radius: 8mm }
+```
+
+With a 3 mm wall, the cavity gets R5 where the wall turns out and along its floor, and R11 where the wall turns in. A round that is no
+larger than the wall leaves the cavity sharp where the wall turns out.
+
+- This holds for the rim of the closed end, and for the upright corners of a drafted Base. Without draft, round the corners in the
+  Profile, which the cavity follows as well.
+- A casting often has one radius inside and out. State it with `inside`: `radius: 25mm; inside: 25mm`.
+- A finish that you write on `face(Body.Floor)` replaces the derived one.
+
+#### Solid parts of a hollow body
+
+`hollow: false` on an `Add` or a `Remove` keeps it out of the hollowing: a foot, a lug, or an opening through the wall. The cavity is then
+made from the other operations alone.
+
+```firmament
+Compose<Hollow> Casting {
+  wallThickness: 40mm
+  openings: [Top]
+  Base Shell { profile: Body; from: -330mm; to: 0mm; neutral: 0mm; draft: -2deg }
+  Add Foot { profile: Ring; from: -360mm; to: -330mm; draft: -3deg; hollow: false }
+}
+```
+
+A drafted hollow body needs this on every `Add` and `Remove`.
 
 #### Interior ribs and standoffs
 
@@ -683,7 +756,25 @@ Rules:
   draft on the hole and any corridor it cannot prove clear of the exposed shell.
   See the [CTC-04 wedge drills](../../../../fixtures/Regression/Decompile/ctc-04.firmament).
 
-In a Compose body, all three variants are supported on the `+Z` support with
+`Hole<Stepped>` turns a bore of several diameters right through a wall, from a plane on the flat face that it enters square:
+
+```firmament
+Hole<Stepped> Bore { from: RightEnd; center: [0mm, 0mm]; steps: [[120mm, 8mm], [40mm, 49mm], [115mm, Through]] }
+```
+
+Each step gives a diameter and a depth from the mouth inward. The last one goes `Through` and can come out of a leaning face. Steps can get
+narrower or wider, so one hole can have a seat on either side.
+
+`Hole<Spotface>` cuts a round flat. `from` is the plane of the finished flat, looking into the material, and everything in front of it within
+`diameter` goes. The face may lean, and the flat may run out over one straight round beside it.
+
+```firmament
+Hole<Spotface> Seat { from: SeatLevel; center: [302mm, 97mm]; diameter: 60mm }
+```
+
+Both are made on the finished body of a Compose, after its edge finishes.
+
+In a Compose body, the other three variants are supported on the `+Z` support with
 `end: ThroughAll`:
 
 - The entry is found from the material at the hole's centre, so a taller boss
@@ -967,8 +1058,11 @@ without a qualifying mitre.
 EdgeFinish<Fillet> Corners { where: Shell meets Shell; radius: 25mm }
 ```
 
-On leaning walls this keeps one radius from top to bottom, while `Round` in the Profile gives a cone. A round that also runs along
-the floor cannot yet pass a corner where an inward and an outward corner meet, and is refused there.
+On leaning walls this keeps one radius from top to bottom, while `Round` in the Profile gives a cone.
+
+On a drafted Compose, rounds can also follow each other where the corners turn both in and out, or where a lug meets its wall. Round the
+upright corners and the rim in separate finishes, in any order: the compiler rounds the upright corners first, and then each rim in one
+run. A rim with a sharp upright corner that turns both ways is still refused.
 
 #### Selecting one cap
 

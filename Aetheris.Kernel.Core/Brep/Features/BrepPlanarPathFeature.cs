@@ -399,8 +399,14 @@ internal sealed class AnalyticPatchBuilder
     {
         var id = new FaceId(++face); var sid = new SurfaceGeometryId(++surface);
         geometry.AddSurface(sid, support); additions.AddFace(new(id, loops)); bindings.AddFaceBinding(new(id, sid, aligned)); AddedFaces.Add(id);
-        for (var i = 0; i < loops.Length; i++) bindings.AddFaceBoundaryRoleBinding(new(id, loops[i], i == 0 ? FaceBoundaryRole.Outer : FaceBoundaryRole.Inner));
+        for (var i = 0; i < loops.Length; i++) bindings.SetFaceBoundaryRoleBinding(new(id, loops[i], i == 0 ? FaceBoundaryRole.Outer : FaceBoundaryRole.Inner));
         if (!Roles.TryGetValue(role, out var list)) Roles[role] = list = []; list.Add(id); return id;
+    }
+    /// <summary>Puts an existing face on another surface, facing out of the material along its normal.</summary>
+    internal void Resurface(FaceId id, SurfaceGeometry support)
+    {
+        var sid = new SurfaceGeometryId(++surface);
+        geometry.AddSurface(sid, support); bindings.SetFaceBinding(new(id, sid, true));
     }
     internal void ReplaceFace(Face f)
     {

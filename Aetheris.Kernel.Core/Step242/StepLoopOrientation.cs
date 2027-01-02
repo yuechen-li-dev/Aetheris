@@ -22,6 +22,10 @@ internal static class StepLoopOrientation
     /// <summary>The loops whose authored direction is reversed on export.</summary>
     public static IReadOnlySet<LoopId> ReversedLoops(BrepBody body, IReadOnlyDictionary<LoopId, IReadOnlyList<(Coedge Coedge, bool IsReversed)>> uses)
     {
+        // A loop no face owns (left where a local edit replaced a face) bounds nothing, and would make its edges look shared
+        // by three.
+        var owned = body.Topology.Faces.SelectMany(face => face.LoopIds).ToHashSet();
+        uses = uses.Where(pair => owned.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value);
         var byEdge = new Dictionary<EdgeId, List<(LoopId Loop, bool Reversed)>>();
         foreach (var (loop, loopUses) in uses)
             foreach (var use in loopUses)

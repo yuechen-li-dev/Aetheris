@@ -1,8 +1,7 @@
-// NIST CTC-02 (testdata/step242/nist/CTC/nist_ctc_02_asme1_ap242-e2.stp), a drafted casting, rebuilt in part.
+// NIST CTC-02 (testdata/step242/nist/CTC/nist_ctc_02_asme1_ap242-e2.stp), a drafted casting, rebuilt.
 // The first section is what `aetheris decompile` wrote. The second is the part, modeled against it.
-// Built: the hollow body, the foot ring with its recess and keyhole, the flange holes, and the floor, belly and foot rounds.
-// Still missing: the ears, the side bosses with their bores, the seal groove, the foot holes, and the upright corner rounds,
-// which cannot yet be combined with the floor rounds at the waist. Check progress with
+// It stands within 0.02 mm of the original except in the six corners of the foot's recess. There the original's walls
+// taper to less than its floor round and a free-form patch covers the difference, up to 0.52 mm from the plain R8 here. Check with
 //   aetheris decompile <original.stp> --against <this.step>
 Model Ctc02Casting {
     units: mm
@@ -71,6 +70,7 @@ Model Ctc02Casting {
         // Ends at Z = -360.
         // Ends at Z = -352.
         // maybe a fill: all 6 flat walls run 8 mm from the walls of Opening4.
+        // maybe a groove with Opening4: 8 mm wide, 8 mm deep. Its middle line is Opening4Outline |> Inset(4mm) |> Round(14mm).
         // Corner rounds: all R10.
         Polygon2 Block5Outline {
             points: [
@@ -106,6 +106,8 @@ Model Ctc02Casting {
             ]
         }
     }
+    Concept Struct Block7Ends { Block7Lean: Plane { Origin: [274.906mm, 196.902mm, -45.695mm]; Normal: [0.08715574, 0, -0.9961947]; Up: [0, 1, 0] } }
+    Construction Plane Block7End { Trace: Block7Ends.Block7Lean }
 
     Concept Struct Block8 on XY {
         // MATERIAL inside this outline, drawn at Z = 40. Walls lean 3 deg; the outline gets larger toward +Z.
@@ -121,6 +123,8 @@ Model Ctc02Casting {
             ]
         }
     }
+    Concept Struct Block8Ends { Block8Lean: Plane { Origin: [-262.363mm, 231.687mm, -46.792mm]; Normal: [-0.08715574, 0, -0.9961947]; Up: [0, 1, 0] } }
+    Construction Plane Block8End { Trace: Block8Ends.Block8Lean }
 
     Concept Struct Opening9 on XY {
         // EMPTY inside this outline, drawn at Z = -290. Walls are square.
@@ -159,6 +163,8 @@ Model Ctc02Casting {
             ]
         }
     }
+    Concept Struct Block10Ends { Block10Lean: Plane { Origin: [-187.363mm, 635.313mm, -46.792mm]; Normal: [-0.08715574, 0, -0.9961947]; Up: [0, 1, 0] } }
+    Construction Plane Block10End { Trace: Block10Ends.Block10Lean }
 
     Concept Struct Block11 on XY {
         // MATERIAL inside this outline, drawn at Z = 40. Walls lean 3 deg; the outline gets larger toward +Z.
@@ -173,19 +179,33 @@ Model Ctc02Casting {
             ]
         }
     }
+    Concept Struct Block11Ends { Block11Lean: Plane { Origin: [215.446mm, 589.342mm, -44.335mm]; Normal: [0.08715574, 0, -0.9961947]; Up: [0, 1, 0] } }
+    Construction Plane Block11End { Trace: Block11Ends.Block11Lean }
 
-    Concept Struct Oval1 on YZ {
+    Concept Struct Oval1 {
         // Ellipse at X = 265, half axes 120 x 90 (fits to 8E-14 mm). Its wall leans 3 deg.
-        Point2 Oval1Center { position: [200mm, -185mm] }
+        // Oval1From looks into the material at the flat end; draw the ellipse about its origin.
+        Oval1Seat: Plane { Origin: [265mm, 200mm, -185mm]; Normal: [-1, 0, 0]; Up: [0, 0, 1] }
+        Points<Point2> Sites {
+            S1: Point2(0mm, 0mm);
+        }
     }
+    Construction Plane Oval1From { Trace: Oval1.Oval1Seat }
 
-    Concept Struct Oval2 on YZ {
+    Concept Struct Oval2 {
         // Ellipse at X = -265, half axes 120 x 90 (fits to 4E-14 mm). Its wall leans 3 deg.
-        Point2 Oval2Center { position: [200mm, -185mm] }
+        // Oval2From looks into the material at the flat end; draw the ellipse about its origin.
+        Oval2Seat: Plane { Origin: [-265mm, 200mm, -185mm]; Normal: [1, 0, 0]; Up: [0, 0, 1] }
+        Points<Point2> Sites {
+            S1: Point2(0mm, 0mm);
+        }
     }
+    Construction Plane Oval2From { Trace: Oval2.Oval2Seat }
 
     Concept Struct Turned1 {
-        // 6X round recess, dia 60 at its flat end Z = -41. Sites are (X, Y).
+        // 6X round recess, dia 60 at its flat end Z = -41.
+        // Sites are in Turned1From's own X and Y, which are (X, Y) of the part.
+        Turned1Seat: Plane { Origin: [0mm, 0mm, -41mm]; Normal: [0, 0, 1]; Up: [0, 1, 0] }
         Points<Point2> Sites {
             S1: Point2(-302mm, 97mm);
             S2: Point2(-302mm, 302mm);
@@ -195,20 +215,25 @@ Model Ctc02Casting {
             S6: Point2(302mm, 302mm);
         }
     }
+    Construction Plane Turned1From { Trace: Turned1.Turned1Seat }
 
     Concept Struct Turned2 {
-        // 1X round boss, dia 200 at its flat end Y = -40, wall leans 3 deg. Sites are (X, Z).
+        // 1X round boss, dia 200 at its flat end Y = -40, wall leans 3 deg.
+        Turned2Seat: Plane { Origin: [0mm, -40mm, -140mm]; Normal: [0, 1, 0]; Up: [0, 0, 1] }
         Points<Point2> Sites {
-            S1: Point2(0mm, -140mm);
+            S1: Point2(0mm, 0mm);
         }
     }
+    Construction Plane Turned2From { Trace: Turned2.Turned2Seat }
 
     Concept Struct Turned3 {
-        // 1X round boss, dia 200 at its flat end Y = 820, wall leans 3 deg. Sites are (X, Z).
+        // 1X round boss, dia 200 at its flat end Y = 820, wall leans 3 deg.
+        Turned3Seat: Plane { Origin: [0mm, 820mm, -140mm]; Normal: [0, -1, 0]; Up: [0, 0, 1] }
         Points<Point2> Sites {
-            S1: Point2(0mm, -140mm);
+            S1: Point2(0mm, 0mm);
         }
     }
+    Construction Plane Turned3From { Trace: Turned3.Turned3Seat }
 
     Concept Struct Hole1 {
         // 30X hole from Z = 0 toward -Z: dia 10.1 for 30, then 118 deg cone dia 10.1 to 0. Sites are (X, Y).
@@ -248,8 +273,10 @@ Model Ctc02Casting {
     }
 
     Concept Struct Hole2 {
-        // 22X hole from Z = -360 toward +Z: dia 8.38 for 25, then 118 deg cone dia 8.38 to 0. Sites are (X, Y).
+        // 22X hole from Z = -360 toward +Z: dia 8.38 for 25, then 118 deg cone dia 8.38 to 0.
         // maybe laid out from Block3Outline: 22 of 22 sit 13 mm from its sides.
+        // Sites are in Hole2From's own X and Y, which are (X, Y) of the part.
+        Hole2Seat: Plane { Origin: [0mm, 0mm, -360mm]; Normal: [0, 0, 1]; Up: [0, 1, 0] }
         Points<Point2> Sites {
             S1: Point2(-122mm, 128mm);
             S2: Point2(-122mm, 176mm);
@@ -275,9 +302,12 @@ Model Ctc02Casting {
             S22: Point2(122mm, 361.795mm);
         }
     }
+    Construction Plane Hole2From { Trace: Hole2.Hole2Seat }
 
     Concept Struct Hole3 {
-        // 10X hole from X = -265 toward +X: dia 8.38 for 25, then 118 deg cone dia 8.38 to 0. Sites are (Y, Z).
+        // 10X hole from X = -265 toward +X: dia 8.38 for 25, then 118 deg cone dia 8.38 to 0.
+        // Sites are in Hole3From's own X and Y, which are (Y, Z) of the part.
+        Hole3Seat: Plane { Origin: [-265mm, 0mm, 0mm]; Normal: [1, 0, 0]; Up: [0, 0, 1] }
         Points<Point2> Sites {
             S1: Point2(112mm, -185mm);
             S2: Point2(126.83mm, -225mm);
@@ -291,22 +321,26 @@ Model Ctc02Casting {
             S10: Point2(288mm, -185mm);
         }
     }
+    Construction Plane Hole3From { Trace: Hole3.Hole3Seat }
 
     Concept Struct Hole4 {
-        // 10X hole from X = 265 toward -X: dia 8.38 for 25, then 118 deg cone dia 8.38 to 0. Sites are (Y, Z).
+        // 10X hole from X = 265 toward -X: dia 8.38 for 25, then 118 deg cone dia 8.38 to 0.
+        // Sites are in Hole4From's own X and Y, which are (-Y, Z) of the part.
+        Hole4Seat: Plane { Origin: [265mm, 0mm, 0mm]; Normal: [-1, 0, 0]; Up: [0, 0, 1] }
         Points<Point2> Sites {
-            S1: Point2(112mm, -185mm);
-            S2: Point2(126.83mm, -225mm);
-            S3: Point2(126.83mm, -145mm);
-            S4: Point2(171.1mm, -253mm);
-            S5: Point2(171.1mm, -117mm);
-            S6: Point2(228.9mm, -253mm);
-            S7: Point2(228.9mm, -117mm);
-            S8: Point2(273.17mm, -225mm);
-            S9: Point2(273.17mm, -145mm);
-            S10: Point2(288mm, -185mm);
+            S1: Point2(-288mm, -185mm);
+            S2: Point2(-273.17mm, -225mm);
+            S3: Point2(-273.17mm, -145mm);
+            S4: Point2(-228.9mm, -253mm);
+            S5: Point2(-228.9mm, -117mm);
+            S6: Point2(-171.1mm, -253mm);
+            S7: Point2(-171.1mm, -117mm);
+            S8: Point2(-126.83mm, -225mm);
+            S9: Point2(-126.83mm, -145mm);
+            S10: Point2(-112mm, -185mm);
         }
     }
+    Construction Plane Hole4From { Trace: Hole4.Hole4Seat }
 
     Concept Struct Hole5 {
         // 6X hole from Z = 40 toward -Z, through: dia 22 for 81. Sites are (X, Y).
@@ -330,32 +364,44 @@ Model Ctc02Casting {
     }
 
     Concept Struct Hole7 {
-        // 1X hole from Y = -40 toward +Y, through: dia 120 for 8, then dia 40 for 49, then dia 75 for 8, then dia 115 for 21.921. Sites are (X, Z).
+        // 1X hole from Y = -40 toward +Y, through: dia 120 for 8, then dia 40 for 49, then dia 75 for 8, then dia 115 for 21.921.
+        // steps: [[120mm, 8mm], [40mm, 49mm], [75mm, 8mm], [115mm, Through]]
+        Hole7Seat: Plane { Origin: [0mm, -40mm, -140mm]; Normal: [0, 1, 0]; Up: [0, 0, 1] }
         Points<Point2> Sites {
-            S1: Point2(0mm, -140mm);
+            S1: Point2(0mm, 0mm);
         }
     }
+    Construction Plane Hole7From { Trace: Hole7.Hole7Seat }
 
     Concept Struct Hole8 {
-        // 1X hole from Y = 820 toward -Y, through: dia 120 for 8, then dia 40 for 49, then dia 75 for 8, then dia 115 for 21.921. Sites are (X, Z).
+        // 1X hole from Y = 820 toward -Y, through: dia 120 for 8, then dia 40 for 49, then dia 75 for 8, then dia 115 for 21.921.
+        // steps: [[120mm, 8mm], [40mm, 49mm], [75mm, 8mm], [115mm, Through]]
+        Hole8Seat: Plane { Origin: [0mm, 820mm, -140mm]; Normal: [0, -1, 0]; Up: [0, 0, 1] }
         Points<Point2> Sites {
-            S1: Point2(0mm, -140mm);
+            S1: Point2(0mm, 0mm);
         }
     }
+    Construction Plane Hole8From { Trace: Hole8.Hole8Seat }
 
     Concept Struct Hole9 {
-        // 1X hole from X = -201.507 toward -X, through: dia 115 for 23.493, then dia 52 for 32, then dia 100 for 8. Sites are (Y, Z).
+        // 1X hole from X = -265 toward +X, through: dia 100 for 8, then dia 52 for 32, then dia 115 for 23.493.
+        // steps: [[100mm, 8mm], [52mm, 32mm], [115mm, Through]]
+        Hole9Seat: Plane { Origin: [-265mm, 200mm, -185mm]; Normal: [1, 0, 0]; Up: [0, 0, 1] }
         Points<Point2> Sites {
-            S1: Point2(200mm, -185mm);
+            S1: Point2(0mm, 0mm);
         }
     }
+    Construction Plane Hole9From { Trace: Hole9.Hole9Seat }
 
     Concept Struct Hole10 {
-        // 1X hole from X = 201.507 toward +X, through: dia 115 for 23.493, then dia 52 for 32, then dia 100 for 8. Sites are (Y, Z).
+        // 1X hole from X = 265 toward -X, through: dia 100 for 8, then dia 52 for 32, then dia 115 for 23.493.
+        // steps: [[100mm, 8mm], [52mm, 32mm], [115mm, Through]]
+        Hole10Seat: Plane { Origin: [265mm, 200mm, -185mm]; Normal: [-1, 0, 0]; Up: [0, 0, 1] }
         Points<Point2> Sites {
-            S1: Point2(200mm, -185mm);
+            S1: Point2(0mm, 0mm);
         }
     }
+    Construction Plane Hole10From { Trace: Hole10.Hole10Seat }
 
     // ROUNDS, apart from the corner rounds above:
     //   R25 inside: Opening2 end to Opening2 wall
@@ -389,31 +435,108 @@ Model Ctc02Casting {
     Static bodyDraft: Angle = 2deg
     Static footDraft: Angle = 3deg
     Static footHeight: Length = 30mm
+    Static sealWidth: Length = 8mm
     Static sealDepth: Length = 8mm
 
     Profile Body using Block1 { Loop Outer { Block1Outline |> TraceLoop } }
-    // Opening2: the body's own outline, one wall thickness in.
-    Profile Cavity using Block1 { Loop Outer { Block1Outline |> TraceLoop |> Inset(wall / Cos(bodyDraft)) } }
     Profile Foot using Block3 { Loop Outer { Block3Outline |> TraceLoop } }
-    Profile SealOuter using Opening4 { Loop Outer { Opening4Outline |> TraceLoop |> Round(18mm) } }
+    Profile SealPath using Opening4 { Loop Outer { Opening4Outline |> TraceLoop |> Inset(sealWidth / 2) |> Round(14mm) } }
     // Removes are drawn where they open upward, so the recess is taken in by its own draft.
-    Profile Recess using Opening6 { Loop Outer { Opening6Outline |> TraceLoop |> Inset(footHeight * Tan(footDraft)) |> Round(8mm) } }
-    Profile Keyhole using Opening9 { Loop Outer { Opening9S1 |> Opening9S2 |> Opening9S3 |> Opening9S4 |> Opening9S5 |> Opening9S6 |> Opening9S7 |> Opening9S8 |> Close } }
+    Profile Recess using Opening6 { Loop Outer { Opening6Outline |> TraceLoop |> Inset(footHeight * Tan(footDraft)) } }
+    // Opening9 is two cuts: a rounded slot, and an R60 bore through its middle.
+    Profile KeySlot = RoundedRect2 { center: [0mm, 286mm]; size: [70mm, 180mm]; radius: 15mm }
+    Profile KeyBore = Circle2 { center: [0mm, 286mm]; radius: 60mm }
+    Profile RoundPad = Circle2 { center: [0mm, 0mm]; radius: 100mm }
+    Profile OvalPad = Ellipse2 { center: [0mm, 0mm]; axisLengths: [240mm, 180mm] }
 
-    Compose Casting {
-      Base Shell { profile: Body; from: -330mm; to: 0mm; neutral: 0mm; draft: -1 * bodyDraft; role: Stock }
-      Add Ring { profile: Foot; from: -360mm; to: -330mm; draft: -1 * footDraft }
-      Pocket Inside { on: Top; profile: Cavity; depth: 330mm - wall; draft: bodyDraft }
-      Remove Mouth { profile: Recess; from: -360mm; to: -330mm; draft: -1 * footDraft }
-      Remove Keyway { profile: Keyhole; from: -330mm; to: -290mm; draft: 0deg }
+    // The ears are Block7, 8, 10 and 11: two outlines, each drawn once and mirrored. Their flanks run on into the wall,
+    // and the two ledges take them down to the rim again inside their upright faces.
+    Concept Struct Ears on XY {
+        Polygon2 BigEarOutline {
+            points: [
+                [225mm, 29.723mm], [340mm, 50mm], [340mm, 140mm], [305mm, 146.171mm],
+                [305mm, 253.829mm], [340mm, 260mm], [340mm, 350mm], [225mm, 370.277mm]
+            ]
+        }
+        Polygon2 SmallEarOutline { points: [[155mm, 554.604mm], [265mm, 574mm], [265mm, 690mm], [155mm, 709.396mm]] }
     }
+    Concept Struct Middle { Across: Plane { Origin: [0mm, 0mm, 0mm]; Normal: [1, 0, 0]; Up: [0, 0, 1] } }
+    Construction Plane MiddlePlane { Trace: Middle.Across }
+    Profile BigEar using Ears { Loop Outer { BigEarOutline |> TraceLoop } }
+    Profile SmallEar using Ears { Loop Outer { SmallEarOutline |> TraceLoop } }
+    Mirrored Profile BigEarLeft from BigEar { across: MiddlePlane }
+    Mirrored Profile SmallEarLeft from SmallEar { across: MiddlePlane }
+    Profile BigLedgeArea = Rect2 { center: [0mm, 200mm]; size: [540mm, 480mm] }
+    Profile SmallLedgeArea = Rect2 { center: [0mm, 632mm]; size: [390mm, 300mm] }
+
+    Compose<Hollow> Casting {
+      wallThickness: wall
+      openings: [Top]
+      Base Shell { profile: Body; from: -330mm; to: 0mm; neutral: 0mm; draft: -1 * bodyDraft }
+      Add Ring { profile: Foot; from: -360mm; to: -330mm; draft: -1 * footDraft; hollow: false }
+      Remove Mouth { profile: Recess; from: -360mm; to: -330mm; draft: -1 * footDraft; hollow: false }
+      Remove Keyway { profile: KeySlot; from: -330mm; to: -290mm; draft: 0deg; hollow: false }
+      Remove KeywayBore { profile: KeyBore; from: -330mm; to: -290mm; draft: 0deg; hollow: false }
+      Add RightBigEar { profile: BigEar; from: Block7End; to: 40mm; neutral: 40mm; draft: -1 * footDraft; hollow: false }
+      Add LeftBigEar { profile: BigEarLeft; from: Block8End; to: 40mm; neutral: 40mm; draft: -1 * footDraft; hollow: false }
+      Add RightSmallEar { profile: SmallEar; from: Block11End; to: 40mm; neutral: 40mm; draft: -1 * footDraft; hollow: false }
+      Add LeftSmallEar { profile: SmallEarLeft; from: Block10End; to: 40mm; neutral: 40mm; draft: -1 * footDraft; hollow: false }
+      Remove BigLedge { profile: BigLedgeArea; from: 0mm; to: 40mm; draft: 0deg; hollow: false }
+      Remove SmallLedge { profile: SmallLedgeArea; from: 0mm; to: 40mm; draft: 0deg; hollow: false }
+      Boss FrontPad { from: Turned2From; to: Shell; profile: RoundPad; draft: 3deg }
+      Boss BackPad { from: Turned3From; to: Shell; profile: RoundPad; draft: 3deg }
+      Boss RightPad { from: Oval1From; to: Shell; profile: OvalPad; draft: 3deg }
+      Boss LeftPad { from: Oval2From; to: Shell; profile: OvalPad; draft: 3deg }
+    }
+
+    Concept Struct EarTops { Level: Plane { Origin: [0mm, 0mm, 40mm]; Normal: [0, 0, -1]; Up: [0, 1, 0] } }
+    Construction Plane EarTop { Trace: EarTops.Level }
     Feature FlangeTap(site: Point2) -> Hole<Shaft> { return Hole<Shaft> { on: +Z; center: site; diameter: 10.1mm; end: ShaftDepth(30mm) } }
     Feature Dowel(site: Point2) -> Hole<Shaft> { return Hole<Shaft> { on: +Z; center: site; diameter: 12mm; end: ShaftDepth(25mm) } }
+    Feature FootTap(site: Point2) -> Hole<Shaft> { return Hole<Shaft> { from: Hole2From; center: site; diameter: 8.38mm; end: ShaftDepth(25mm) } }
+    Feature LeftTap(site: Point2) -> Hole<Shaft> { return Hole<Shaft> { from: Hole3From; center: site; diameter: 8.38mm; end: ShaftDepth(25mm) } }
+    Feature RightTap(site: Point2) -> Hole<Shaft> { return Hole<Shaft> { from: Hole4From; center: site; diameter: 8.38mm; end: ShaftDepth(25mm) } }
+    Feature Spot(site: Point2) -> Hole<Spotface> { return Hole<Spotface> { from: Turned1From; center: site; diameter: 60mm } }
+    Feature EarBolt(site: Point2) -> Hole<Stepped> { return Hole<Stepped> { from: EarTop; center: site; steps: [[22mm, Through]] } }
+
     Modify Casting {
+      Groove<Rectangular> Seal { on: face(Ring.Bottom); path: SealPath.Outer; width: sealWidth; depth: sealDepth }
+      Hole<Stepped> FrontBore { from: Turned2From; center: [0mm, 0mm]; steps: [[120mm, 8mm], [40mm, 49mm], [75mm, 8mm], [115mm, Through]] }
+      Hole<Stepped> BackBore { from: Turned3From; center: [0mm, 0mm]; steps: [[120mm, 8mm], [40mm, 49mm], [75mm, 8mm], [115mm, Through]] }
+      Hole<Stepped> RightBore { from: Oval1From; center: [0mm, 0mm]; steps: [[100mm, 8mm], [52mm, 32mm], [115mm, Through]] }
+      Hole<Stepped> LeftBore { from: Oval2From; center: [0mm, 0mm]; steps: [[100mm, 8mm], [52mm, 32mm], [115mm, Through]] }
       Pattern Flange over Hole1.Sites { site => FlangeTap(site: site) }
       Pattern Dowels over Hole6.Sites { site => Dowel(site: site) }
+      Pattern FootTaps over Hole2.Sites { site => FootTap(site: site) }
+      Pattern LeftTaps over Hole3.Sites { site => LeftTap(site: site) }
+      Pattern RightTaps over Hole4.Sites { site => RightTap(site: site) }
+      Pattern Spots over Turned1.Sites { site => Spot(site: site) }
+      // The six bolts are symmetric about X = 0, which EarTop, looking down, turns over.
+      Pattern EarBolts over Hole5.Sites { site => EarBolt(site: site) }
+
+      // The cavity takes its rounds from these two. This casting states R25 inside as well, where one wall all round would be sharp.
+      EdgeFinish<Fillet> BodyCorners { where: Shell meets Shell; radius: 25mm; inside: 25mm }
+      EdgeFinish<Fillet> Belly { on: Shell.Bottom; target: Boundary; radius: 25mm; inside: 25mm }
       EdgeFinish<Fillet> FootJoint { where: Ring meets Shell; radius: 10mm }
-      EdgeFinish<Fillet> FloorRound { on: Inside.Floor; target: Boundary; radius: 25mm }
-      EdgeFinish<Fillet> BellyRound { on: Shell.Bottom; target: Boundary; radius: 25mm }
+      EdgeFinish<Fillet> RecessCorners { where: Mouth meets Mouth; radius: 8mm }
+      EdgeFinish<Fillet> RecessFloor { on: face(Mouth.Top); target: Boundary; radius: 8mm }
+      EdgeFinish<Fillet> FrontFoot { where: FrontPad meets Shell; radius: 10mm }
+      EdgeFinish<Fillet> BackFoot { where: BackPad meets Shell; radius: 10mm }
+      EdgeFinish<Fillet> RightFoot { where: RightPad meets Shell; radius: 10mm }
+      EdgeFinish<Fillet> LeftFoot { where: LeftPad meets Shell; radius: 10mm }
+      EdgeFinish<Fillet> BigLedgeRound { on: face(BigLedge.Floor); target: BigLedgeArea.Outer; radius: 6mm }
+      EdgeFinish<Fillet> SmallLedgeRound { on: face(SmallLedge.Floor); target: SmallLedgeArea.Outer; radius: 6mm }
+      EdgeFinish<Fillet> RightBigEarCorners { where: RightBigEar meets RightBigEar; radius: 10mm }
+      EdgeFinish<Fillet> RightBigEarUnder { on: face(RightBigEar.Bottom); target: Boundary; radius: 10mm }
+      EdgeFinish<Fillet> RightBigEarRoot { where: RightBigEar meets Shell; radius: 10mm }
+      EdgeFinish<Fillet> LeftBigEarCorners { where: LeftBigEar meets LeftBigEar; radius: 10mm }
+      EdgeFinish<Fillet> LeftBigEarUnder { on: face(LeftBigEar.Bottom); target: Boundary; radius: 10mm }
+      EdgeFinish<Fillet> LeftBigEarRoot { where: LeftBigEar meets Shell; radius: 10mm }
+      EdgeFinish<Fillet> RightSmallEarCorners { where: RightSmallEar meets RightSmallEar; radius: 10mm }
+      EdgeFinish<Fillet> RightSmallEarUnder { on: face(RightSmallEar.Bottom); target: Boundary; radius: 10mm }
+      EdgeFinish<Fillet> RightSmallEarRoot { where: RightSmallEar meets Shell; radius: 10mm }
+      EdgeFinish<Fillet> LeftSmallEarCorners { where: LeftSmallEar meets LeftSmallEar; radius: 10mm }
+      EdgeFinish<Fillet> LeftSmallEarUnder { on: face(LeftSmallEar.Bottom); target: Boundary; radius: 10mm }
+      EdgeFinish<Fillet> LeftSmallEarRoot { where: LeftSmallEar meets Shell; radius: 10mm }
     }
 }

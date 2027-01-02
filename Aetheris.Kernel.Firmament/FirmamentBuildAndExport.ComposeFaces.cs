@@ -67,12 +67,12 @@ public static partial class FirmamentBuildAndExport
     }
 
     // The same cap before and after normalization, without exposing generated cavity names.
-    private static (string Profile, double Level)? HollowFloor(PrismaticProfileCompositionFeature feature)
+    internal static (string Profile, double Level)? HollowFloor(PrismaticProfileCompositionFeature feature)
     {
         if (feature.Hollow is { OpenTop: true, OpenBottom: false } hollow
-            && feature.Operations is [{ Intent: PrismaticProfileIntent.Base } stock])
+            && feature.Operations.Where(o => !o.StaysSolid).ToArray() is [{ Intent: PrismaticProfileIntent.Base } stock])
             return (stock.ProfileReference, stock.From + hollow.WallThickness);
-        if (feature.Operations is [{ Intent: PrismaticProfileIntent.Base } outer, { SemanticRole: "HollowCavity", SemanticFeatureKind: "Hollow" } cavity]
+        if (feature.Operations.Where(o => !o.StaysSolid).ToArray() is [{ Intent: PrismaticProfileIntent.Base } outer, { SemanticRole: "HollowCavity", SemanticFeatureKind: "Hollow" } cavity]
             && cavity.From > outer.From && cavity.To == outer.To)
             return (cavity.ProfileReference, cavity.From);
         return null;

@@ -130,5 +130,5 @@ public static class PrismaticHollowCavity
     }
 
     private static bool IsExterior(PrismaticProfileOperation operation) =>
-        operation.SemanticFeatureKind is null or "Boss" or "Pocket";
+        !operation.StaysSolid && operation.SemanticFeatureKind is (null or "Boss" or "Pocket");
 }

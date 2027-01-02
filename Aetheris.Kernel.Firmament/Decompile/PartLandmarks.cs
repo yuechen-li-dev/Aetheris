@@ -57,6 +57,17 @@ public sealed class PartLandmarks
 
     public BrepFeatureSurvey Survey { get; }
     public IReadOnlyList<LandmarkBlock> Blocks { get; private set; } = [];
+    /// <summary>A bore that comes out through a leaning or round face, told from the flat face square to it: the side it
+    /// can be dimensioned and cut from.</summary>
+    private SurveyedHole FromTheSquareSide(SurveyedHole hole)
+    {
+        if (!hole.Through || Square(hole.Mouth) || !Square(hole.End)) return hole;
+        var depth = hole.Depth;
+        return new(hole.End, -hole.Direction, [.. hole.Segments.Reverse().Select(s => s with { From = depth - s.To, To = depth - s.From, FromDiameter = s.ToDiameter, ToDiameter = s.FromDiameter })], true, true);
+
+        bool Square(Point3D at) => Survey.Planes.Any(p => double.Abs(p.Normal.Dot(hole.Direction)) > 1 - 1e-9 && double.Abs((p.Inside - at).Dot(p.Normal)) < 1e-6);
+    }
+
     /// <summary>Holes that are made the same way from the same height, under one name.</summary>
     public IReadOnlyList<(string Name, string Kind, IReadOnlyList<SurveyedHole> Members)> Holes { get; }
     public IReadOnlyList<LandmarkTurned> Turned { get; private set; } = [];
@@ -85,7 +96,7 @@ public sealed class PartLandmarks
         inside = survey.Patches.Where(p => p.TriangleIndices.Count > 0).GroupBy(p => p.FaceId).ToDictionary(g => g.Key, g => Centre(g.First()));
         foreach (var plane in survey.Planes) outward[plane.Face] = plane.Normal;
         FindSmooth(); FindGroups(); FindRounds();
-        Holes = survey.Holes.GroupBy(LandmarkWriter.Kind).OrderByDescending(g => g.Count()).Select((g, i) => ($"Hole{i + 1}", g.Key, (IReadOnlyList<SurveyedHole>)g.ToArray())).ToArray();
+        Holes = survey.Holes.Select(FromTheSquareSide).GroupBy(LandmarkWriter.Kind).OrderByDescending(g => g.Count()).Select((g, i) => ($"Hole{i + 1}", g.Key, (IReadOnlyList<SurveyedHole>)g.ToArray())).ToArray();
         foreach (var (name, _, members) in Holes) foreach (var f in members.SelectMany(h => h.Faces)) explained.TryAdd(f, name);
         // The flat steps inside a stepped hole.
         foreach (var plane in survey.Planes)

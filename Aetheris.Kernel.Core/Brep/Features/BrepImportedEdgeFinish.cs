@@ -312,19 +312,46 @@ internal static partial class BrepImportedEdgeFinish
         var edges = face.LoopIds.SelectMany(id => body.Topology.GetLoop(id).CoedgeIds)
             .Select(id => body.Topology.GetCoedge(id).EdgeId).Distinct().ToArray();
         if (surface.Plane is not null) return BoundaryRange(origin, axis);
-        if (surface.Cylinder is { } cylinder)
-            return AxialRange(cylinder.Origin, cylinder.Axis.ToVector(), _ => cylinder.Radius);
+        // Every point of a trimmed cylinder is on a ruling, between two points of the boundary: the boundary's extent is the
+        // face's. The whole cylinder would reach across to the side the face does not cover.
+        if (surface.Cylinder is not null) return BoundaryRange(origin, axis);
         if (surface.Cone is { } cone)
             return AxialRange(cone.Apex, cone.Axis.ToVector(),
                 span => double.Max(double.Abs(span.Low), double.Abs(span.High)) * double.Tan(cone.SemiAngleRadians),
                 includeApex: true);
-        if (surface.Sphere is { } sphere) return Around(sphere.Center, sphere.Radius);
+        if (surface.Sphere is { } sphere) return BallCorner(sphere) ?? Around(sphere.Center, sphere.Radius);
         if (surface.Torus is { } torus)
             return Around(torus.Center, torus.MajorRadius * torus.Axis.ToVector().Cross(axis).Length + torus.MinorRadius);
         if (surface.BSplineSurfaceWithKnots is { } spline &&
             (spline.Weights is null || spline.Weights.SelectMany(row => row).All(weight => double.IsFinite(weight) && weight > 0)))
             return Project(spline.ControlPoints.SelectMany(row => row), origin, axis);
         return new(double.NegativeInfinity, double.PositiveInfinity);
+
+        // A piece of a ball inside great circles reaches past its boundary only at the ball's own extreme point, and only
+        // when that point is on the inner side of every one of them.
+        Range? BallCorner(SphereSurface ball)
+        {
+            if (face.LoopIds is not [var only] || edges.Length < 3) return null;
+            var inward = new List<Vector3D>();
+            var outward = body.Bindings.GetFaceBinding(face.Id).Orientation.IsAlignedWithSurface ? 1d : -1d;
+            var corners = new List<Vector3D>();
+            foreach (var use in body.Topology.GetLoop(only).CoedgeIds.Select(body.Topology.GetCoedge))
+            {
+                var binding = body.Bindings.GetEdgeBinding(use.EdgeId);
+                if (Curve(body, use.EdgeId).Circle3 is not { } arc || binding.TrimInterval is not { } trim || trim.End - trim.Start > double.Pi - 1e-6
+                    || (arc.Center - ball.Center).Length > 1e-6 || double.Abs(arc.Radius - ball.Radius) > 1e-6) return null;
+                var forward = use.IsReversed != binding.OrientedEdgeSense;
+                // Walked forward the arc turns about its normal; the face is on the left seen from outside.
+                inward.Add(arc.Normal.ToVector() * (forward ? outward : -outward));
+                corners.Add((arc.Evaluate(trim.Start) - ball.Center) * (1 / ball.Radius)); corners.Add((arc.Evaluate(trim.End) - ball.Center) * (1 / ball.Radius));
+            }
+            if (corners.Any(corner => inward.Any(side => corner.Dot(side) < -1e-6))) return null;
+            var range = BoundaryRange(origin, axis);
+            var at = (ball.Center - origin).Dot(axis);
+            var unit = axis * (1 / axis.Length);
+            return new(inward.All(side => unit.Dot(side) < 1e-9) ? at - ball.Radius * axis.Length : range.Low,
+                inward.All(side => unit.Dot(side) > -1e-9) ? at + ball.Radius * axis.Length : range.High);
+        }
 
         Range Around(Point3D center, double width)
         {

@@ -26,8 +26,13 @@ public static class BrepSplitFaceMerge
 {
     public static BrepBody Merge(BrepBody body) => Merge(body, orientLoops: false);
 
-    internal static BrepBody Merge(BrepBody body, bool orientLoops)
+    internal static BrepBody Merge(BrepBody body, bool orientLoops) => Merge(body, orientLoops, out _);
+
+    /// <param name="became">The face of the result each of the input's faces is now part of.</param>
+    internal static BrepBody Merge(BrepBody body, bool orientLoops, out IReadOnlyDictionary<FaceId, FaceId> became)
     {
+        var map = body.Topology.Faces.ToDictionary(face => face.Id, face => face.Id);
+        became = map;
         ArgumentNullException.ThrowIfNull(body);
         var topology = body.Topology;
         // Pcurves are derived and tied to coedges this pass renumbers: they are not carried over (export derives
@@ -183,6 +188,7 @@ public static class BrepSplitFaceMerge
             edgeMap[e] = (id, false);
         }
         var resultFaces = new List<FaceId>();
+        var faceMap = new Dictionary<FaceId, FaceId>();
         foreach (var (root, loops) in loopsOf.OrderBy(x => x.Key.Value))
         {
             var loopIds = new List<LoopId>();
@@ -204,7 +210,7 @@ public static class BrepSplitFaceMerge
                     builder.AddCoedge(new Coedge(cids[i], mapped[i].Edge, lid, cids[(i + 1) % cids.Length], cids[(i + cids.Length - 1) % cids.Length], mapped[i].Reversed));
                 builder.AddLoop(new Loop(lid, cids)); loopIds.Add(lid);
             }
-            var face = builder.AddFace(loopIds); resultFaces.Add(face);
+            var face = builder.AddFace(loopIds); resultFaces.Add(face); faceMap[root] = face;
             for (var i = 0; i < loopIds.Count; i++)
                 bindings.AddFaceBoundaryRoleBinding(new FaceBoundaryRoleBinding(face, loopIds[i], i == 0 ? FaceBoundaryRole.Outer : FaceBoundaryRole.Inner));
             var sid = new SurfaceGeometryId(geometry.Surfaces.Count() + 1); geometry.AddSurface(sid, surfaces[root].Surface);
@@ -215,7 +221,10 @@ public static class BrepSplitFaceMerge
         // Every loop walks head to tail, and every edge is used once each way: otherwise keep the body as it was.
         LastFailure = Connected(result);
         if (LastFailure is not null) return body;
-        return BrepBindingValidator.Validate(result, requireAllEdgeAndFaceBindings: true).IsSuccess ? result : body;
+        if (!BrepBindingValidator.Validate(result, requireAllEdgeAndFaceBindings: true).IsSuccess) return body;
+        // A group kept apart after all leaves each member under its own id.
+        foreach (var face in faces) map[face.Id] = faceMap.TryGetValue(face.Id, out var own) ? own : faceMap[Root(face.Id)];
+        return result;
 
         // A use of an old edge, re-expressed on the edge now carrying it: walk it the same way in space.
         bool DirectionOf(EdgeId old, bool reversed, EdgeId target)

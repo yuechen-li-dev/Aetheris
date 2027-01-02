@@ -27,6 +27,9 @@ Concept Struct Opening2 on XY {
 - **`Block` and `Opening`** are closed runs of walls, with material inside or outside. Corners are where the walls would meet with
   their rounds taken off. An outline is given at the height where its numbers are roundest, counter-clockwise from the lower left.
 - **`Hole`** groups holes that are made the same way from the same height. **`Turned`** is a round boss or recess, and **`Oval`** an elliptical one.
+- **Planes to start from.** Each group of holes that does not come from the top, each pad and each leaning end has a Construction Plane, such as
+  `Hole3From`, that looks into the material. Its sites are in the plane's own X and Y. Use it as it stands:
+  `Hole<Shaft> { from: Hole3From; center: site; ... }`. A through bore is told from the side that it enters square, with its `steps`.
 - **Measured and noticed are kept apart.** Values are measured on the exact surfaces. A comment that starts with `maybe` is only an
   observation: a reflection, an equal wall thickness, holes that keep their distance from an edge. Use it or ignore it.
 - **What is not understood is listed**, by face, at the end.
@@ -38,7 +41,8 @@ Profile Body using Block1 { Loop Outer { Block1Outline |> TraceLoop } }
 Profile Cavity using Block1 { Loop Outer { Block1Outline |> TraceLoop |> Inset(40mm / Cos(2deg)) } }
 ```
 
-The second line uses the hint and not the cavity's own coordinates, so the wall stays 40 mm when the body changes. A model that only
+The second line uses the hint and not the cavity's own coordinates, so the wall stays 40 mm when the body changes. For a thin-walled part,
+[`Compose<Hollow>`](../reference/language/solids-and-features.md#hollow-bodies) says the same with less. A model that only
 copies every landmark matches the part, but cannot be edited any better than the STEP file.
 
 ## What is still missing
@@ -47,7 +51,8 @@ copies every landmark matches the part, but cannot be edited any better than the
 reports surface that the source does not have. A piece counts when the rebuild has an exact surface within `--tolerance` (0.02 mm by default) that faces
 the same way. Both commands accept `--json`.
 
-The [CTC-02 casting](../../../fixtures/Regression/Decompile/ctc-02.firmament) is a partial rebuild made this way. Its landmarks come first and the model after them.
+The [CTC-02 casting](../../../fixtures/Regression/Decompile/ctc-02.firmament) is a rebuild made this way. Its landmarks come first and the model after them. It differs from
+the original only in six small corners of the foot's recess.
 
 ## Limits
 

@@ -77,9 +77,11 @@ Struct HeaderHousing {
   }
   Pmi {
     Datum A { target: face(LeftRail.Bottom) }
-    Distance Height { between: [face(LeftRail.Bottom), face(+Z)]; value: 10mm; tolerance: PlusMinus(0.15mm) }
-    Distance FloorHeight { between: [face(LeftRail.Bottom), face(Cavity.Floor)]; value: 3mm; tolerance: PlusMinus(0.1mm) }
-    Distance LatchThickness { between: [face(Latch.Bottom), face(+Z)]; value: 1mm; tolerance: PlusMinus(0.05mm) }
+    // Each of these can be reached with the tool that housing.drawing.firmament names for it. The floor is measured down from
+    // the rim, because nothing touches the floor and the feet at once.
+    Distance Height { between: [face(LeftRail.Bottom), face(+Z)]; value: 10mm; tolerance: PlusMinus(0.1mm) }
+    Distance RimDepth { between: [face(Cavity.Floor), face(+Z)]; value: 7mm; tolerance: PlusMinus(0.1mm) }
+    Distance LatchThickness { between: [face(Latch.Bottom), face(+Z)]; value: 1mm; tolerance: PlusMinus(0.1mm) }
     Note Material { text: "PA66 GF30, BLACK. WALLS 1 MM, DRAFT 1 DEG, ROUNDS AS MODELLED" }
   }
   expose { Semantic Mount { DatumFrame Frame = [0,0,0] x [1,0,0] y [0,1,0] z [0,0,1]; } }

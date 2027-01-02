@@ -1,0 +1,31 @@
+// The pin's drawing. Square wire, so almost everything that matters is the wire.
+PartDrawing ContactDrawing {
+  part: "contact.firmament";
+  title: "Header pin, 0.64 square";
+  number: "PH10-02";
+  revision: "A";
+  material: "BRASS WIRE, TIN PLATED";
+  company: "Aetheris";
+  drawnBy: "Claude";
+  date: 2027-01-02;
+  status: "FOR REVIEW";
+  notesAt: [250mm, 24mm, 150mm];
+
+  View Front { from: Front; scale: 10; at: [75mm, 130mm] }
+  View Side { from: Right; scale: 10; at: [150mm, 130mm] }
+  View End { from: Top; scale: 20; at: [212mm, 90mm] }
+
+  Bundle Grip { records: [Width, Depth]; purpose: "THE CORNERS SET HOW HARD THE PIN BITES IN THE HOUSING AND HOW THE PLUG'S CONTACT GRIPS IT." }
+  Dimension Width { number: 1; view: Front; along: X; from: [-0.32mm, 0mm, 2mm]; to: [0.32mm, 0mm, 2mm]; label: [-12mm, 6mm]; method: Micrometer; stage: Sample; where: "Middle of the pin, over the plating" }
+  Dimension Depth { number: 2; view: Side; along: Y; from: [0mm, -0.32mm, 2mm]; to: [0mm, 0.32mm, 2mm]; label: [-12mm, 6mm]; method: Micrometer; stage: Sample; where: "Middle of the pin, over the plating" }
+  Bundle Reach { records: [Length, Points]; purpose: "LONG ENOUGH TO BE SOLDERED AND TO REACH THE PLUG, WITH POINTS THAT FIND THEIR HOLES." }
+  Dimension Length { number: 3; view: Front; along: Z; from: [0mm, 0mm, -3mm]; to: [0mm, 0mm, 8.5mm]; side: Right; method: Caliper; stage: Sample; where: "Over both points" }
+  Check Points { number: 4; text: "BOTH ENDS POINTED, NO BURR"; method: Visual; stage: Sample; where: "At 10x. A burr past the wire's own size fails" }
+
+  Reference PointLength { view: Side; along: Z; from: [0mm, 0.318mm, 7.9mm]; to: [0mm, 0mm, 8.5mm]; centers: true; value: 0.6mm; side: Right }
+  Callout Angle { view: End; at: [0.25mm, -0.1mm, 8.2mm]; label: [10mm, -14mm]; text: "15° EACH SIDE, BOTH ENDS" }
+
+  Note Plating { text: "TIN 3 TO 5 MICROMETERS OVER NICKEL 1.3 AT LEAST. CUT ENDS MAY BE BARE. SUPPLIER'S X-RAY REPORT WITH EVERY LOT." }
+  Note Straight { text: "STRAIGHTNESS IS NOT A SIZE ON THIS DRAWING. WHAT COUNTS IS WHERE THE TIPS END UP, AND THAT IS CHECKED ON THE FINISHED HEADER, PH10-00." }
+  Note Model { text: "FOR SHAPE NOT DIMENSIONED HERE, USE THE 3D MODEL. SIZES IN ( ) ARE FOR INFORMATION AND ARE NOT INSPECTED." }
+}

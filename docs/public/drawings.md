@@ -24,6 +24,9 @@ same notes and tables as text, for a program or an AI agent to read. The compile
 body geometry. Generation options are explicit drawing authoring inputs; they do
 not rewrite the part or add these requirements to its AP242 PMI.
 
+To design the drawing yourself, with tolerances, inspection methods and notes, write a
+[part drawing](firmament/part-drawing.md).
+
 ## Which sheets you get
 
 `generate` takes the first of these that the part allows:

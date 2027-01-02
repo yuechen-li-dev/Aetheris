@@ -86,6 +86,13 @@ Review DFM-04 {
     proposed: "3.00 +/-0.05 mm, and 12.00 +/-0.10 mm";
     text: "Measured dry as molded, at 23 °C. Tell us if the plug needs less, because tighter means a correction round on the tool.";
   }
+  Proposal DFM-04-P2 {
+    author: "Claude"; organization: "Aetheris"; date: 2027-01-02;
+    property: "Pin tips on the finished header";
+    current: "pitch of the molded holes";
+    proposed: "position dia. 0.3 mm, all ten pins";
+    text: "We take the first proposal back. Nobody can measure the pitch of ten small drafted holes on the line, and it is not what the plug feels. One camera looks at the tips of every finished header instead. See drawing PH10-00, no. 1.";
+  }
 }
 
 Review DFM-05 {

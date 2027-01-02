@@ -99,6 +99,8 @@ public static partial class FirmamentDrawingCompiler
         IReadOnlyList<string> expectedPmi = [];
         if (Path.GetExtension(path).Equals(".firmament", StringComparison.OrdinalIgnoreCase))
         {
+            if (IsPartDrawing(source))
+                return options != new DrawingGenerationOptions() ? Failure("drawing-authored-options-unsupported: A PartDrawing states its own requirements. Put them in its source.") : PartSheets(path, source, outputDirectory, signoff);
             if (IsDrawingSource(source))
             {
                 if (options != new DrawingGenerationOptions()) return Failure("drawing-authored-options-unsupported: Generation options apply to automatic part/STEP drawings; keep authored drawing requirements in its metadata.");

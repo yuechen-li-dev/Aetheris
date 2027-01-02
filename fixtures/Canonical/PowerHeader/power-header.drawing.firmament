@@ -1,0 +1,62 @@
+// The finished header's drawing. One camera on the line, and it looks at the one thing that decides whether the plug goes on.
+PartDrawing HeaderDrawing {
+  part: "power-header.firmament";
+  title: "Power header, 2 x 5, 3 mm pitch";
+  number: "PH10-00";
+  revision: "A";
+  material: "SEE PARTS LIST";
+  company: "Aetheris";
+  drawnBy: "Claude";
+  date: 2027-01-02;
+  status: "FOR REVIEW";
+  notesAt: [302mm, 24mm, 104mm];
+  itemsAt: [302mm, 196mm];
+
+  View Top { from: Top; scale: 5; at: [84mm, 72mm] }
+  View Front { from: Front; scale: 5; at: [84mm, 176mm] }
+  View MiddleSection { from: Right; cut: X; through: 0mm; letter: "A"; scale: 5; at: [216mm, 176mm]; on: Top }
+  View Board { title: "Board layout, component side"; part: "board.firmament"; from: Top; scale: 3; at: [232mm, 76mm] }
+  View Picture { title: "For orientation"; from: Above; scale: 1.5; at: [60mm, 258mm] }
+
+  Datum A { view: MiddleSection; at: [-8.3mm, -2.45mm, 0mm]; label: [0mm, 9mm] }
+  Datum B { view: Top; at: [8.7mm, 0.9mm, 10mm]; label: [15mm, 0mm] }
+  Datum C { view: Top; at: [7.5mm, 3.4mm, 10mm]; label: [0mm, -17mm] }
+
+  Bundle Mating { records: [PinTips, TipDepth]; purpose: "TEN PINS FIND TEN CONTACTS AT ONCE, AND NO PIN STANDS PROUD OF THE SHROUD THAT PROTECTS IT." }
+  Position PinTips { number: 1; critical: true; view: Top; at: [6mm, -1.5mm, 8.5mm]; zone: 0.3mm; datums: [A, B, C]; count: 10; label: [2mm, 36mm];
+    method: AOI; stage: Every; where: "From above, standing on its feet. All ten tips in one picture; the worst pin decides, keep all ten readings" }
+  Dimension TipDepth { number: 2; view: MiddleSection; along: Z; from: [-3mm, 1.5mm, 8.5mm]; to: [-3mm, 3.9mm, 10mm]; value: 1.5mm; tolerance: 0.15mm; side: Right;
+    method: DepthGage; stage: Sample; where: "Base across the rim, rod on the point. Highest and lowest pin" }
+
+  Bundle Mounting { records: [BoardGage]; purpose: "THE HEADER DROPS INTO THE BOARD AND SITS FLAT. ONE GAGE ANSWERS FOR TEN TAILS AND TWO PEGS AT ONCE." }
+  Check BoardGage { number: 3; text: "GAGE BG-1 GOES ON, BOTH FEET TOUCH"; method: GoGage; stage: Every; where: "Plate with the board layout at its smallest holes: ten of 1.12, two of 1.00" }
+
+  Bundle Retention { records: [PushOut]; purpose: "THE PLUG PUSHES ON THE PINS EVERY TIME IT GOES ON. A PIN THAT MOVES OPENS THE CIRCUIT OR LIFTS ITS SOLDER JOINT." }
+  Check PushOut { number: 4; critical: true; text: "PUSH-OUT FORCE 15 N MIN, EACH PIN"; method: ForceGage; stage: Sample; where: "Push on the tip, 25 mm/min, before soldering. Destroys the sample" }
+
+  Reference PinPitch { basic: true; view: Top; along: X; from: [-6mm, 1.5mm, 8.5mm]; to: [-3mm, 1.5mm, 8.5mm]; centers: true; value: 3mm; side: Above }
+  Reference Span { basic: true; view: Top; along: X; from: [-6mm, 1.5mm, 8.5mm]; to: [6mm, 1.5mm, 8.5mm]; centers: true; value: 12mm; side: Above }
+  Reference RowPitch { basic: true; view: Top; along: Y; from: [-6mm, -1.5mm, 8.5mm]; to: [-6mm, 1.5mm, 8.5mm]; centers: true; value: 3mm; side: Left }
+  Reference TailLength { view: Front; along: Z; from: [-6mm, -1.5mm, -3mm]; to: [-8.3mm, -2.2mm, 0mm]; value: 3mm; side: Left }
+  Reference OverallLength { view: Front; along: X; from: [-9.7mm, 0mm, 9.99mm]; to: [9.7mm, 0mm, 9.99mm]; value: 19.4mm; side: Above }
+  Reference OverallHeight { view: Front; along: Z; from: [6mm, -1.5mm, -3mm]; to: [6mm, -3.9mm, 10mm]; value: 13mm; side: Right }
+
+  Reference BoardPins { advice: true; view: Board; along: X; from: [-6.6mm, 1.5mm, -0.5mm]; to: [-5.4mm, 1.5mm, -0.5mm]; value: 1.2mm; tolerance: 0.08mm; diameter: true; count: 10; label: [-8mm, -34mm] }
+  Reference BoardPegs { advice: true; view: Board; along: X; from: [7.775mm, 1mm, -0.5mm]; to: [8.825mm, 1mm, -0.5mm]; value: 1.05mm; tolerance: 0.05mm; diameter: true; count: 2; label: [-6mm, -26mm] }
+  Reference BoardPitch { basic: true; view: Board; along: X; from: [-6mm, -1.5mm, 0mm]; to: [-3mm, -1.5mm, 0mm]; centers: true; value: 3mm; side: Below }
+  Reference BoardPegSpan { basic: true; view: Board; along: X; from: [-8.3mm, 0mm, 0mm]; to: [8.3mm, 1mm, 0mm]; centers: true; value: 16.6mm; side: Below }
+  Reference BoardPegOffset { basic: true; view: Board; along: Y; from: [8.3mm, 0mm, 0mm]; to: [8.3mm, 1mm, 0mm]; centers: true; value: 1mm; side: Right }
+  Reference BoardRows { basic: true; view: Board; along: Y; from: [6mm, -1.5mm, 0mm]; to: [6mm, 1.5mm, 0mm]; centers: true; value: 3mm; side: Right }
+
+  Item Housing { number: 1; definition: HeaderHousing; partNumber: "PH10-01"; text: "HOUSING" }
+  Item Pin { number: 2; definition: Contact; partNumber: "PH10-02"; text: "PIN, 0.64 SQUARE" }
+
+  Note Datums { text: "A IS THE PLANE OF THE FEET. B AND C ARE THE MIDDLE OF THE OPENING, WHICH IS WHAT THE PLUG FEELS AND WHAT THE CAMERA CAN SEE. SIZES IN A BOX ARE EXACT; THE POSITION TOLERANCE APPLIES TO THEM." }
+  Note State { text: "MEASURE AT 23 ±2 °C, AT LEAST 24 H AFTER THE PINS ARE PRESSED IN." }
+  Note Critical { text: "A TRIANGLE MARKS A CRITICAL REQUIREMENT: 30 PARTS FROM EACH CAVITY BEFORE RELEASE, PPK 1.33 OR MORE." }
+  Note Pressing { text: "PRESS THE PINS IN FROM ABOVE. NO CRACK AT ANY BOSS, SEEN AT 10X." }
+  Note Solder { text: "FOR WAVE OR HAND SOLDERING. THE HOUSING IS NOT FOR REFLOW." }
+  Note Rating { text: "NO VOLTAGE OR CURRENT RATING IS GIVEN. IT MATES ONLY WITH A PLUG MADE TO THIS DRAWING." }
+  Note Board { text: "THE BOARD LAYOUT IS A RECOMMENDATION: FINISHED HOLES, BOARD 1.6 THICK. PEG HOLES NOT PLATED." }
+  Note Packing { text: "PACK IN TRAYS SO THAT NOTHING TOUCHES THE PINS. MARK LOT AND CAVITY ON THE TRAY." }
+}

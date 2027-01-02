@@ -40,7 +40,10 @@ public readonly record struct DrawingRect(double X, double Y, double Width, doub
 
 public sealed record DrawingSemanticVersionIr(int Major, int Minor, int Patch)
 {
-    public override string ToString() => $"{Major}.{Minor}.{Patch}";
+    /// <summary>A revision in the customer's own style, such as a letter.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Text { get; init; }
+    public override string ToString() => Text ?? $"{Major}.{Minor}.{Patch}";
 }
 
 public sealed record DrawingMetadataIr(
@@ -323,6 +326,8 @@ public sealed record DrawingCompileArtifacts(
     public string? TextPath { get; init; }
     /// <summary>The sheets as DXF R12 in paper millimetres.</summary>
     public string? DxfPath { get; init; }
+    /// <summary>The requirements of a part drawing as a table to fill in, one row each.</summary>
+    public string? InspectionPath { get; init; }
 }
 
 public sealed record DrawingCompileResult(

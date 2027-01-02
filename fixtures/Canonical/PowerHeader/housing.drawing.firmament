@@ -1,0 +1,84 @@
+// The housing's drawing: what is inspected, with what, and why.
+//   aetheris drawing generate housing.drawing.firmament --out-dir artifacts/local/drawing/housing
+// Points are where the tool touches, in the part's millimetres. The value is read there and has to agree.
+PartDrawing HousingDrawing {
+  part: "housing.firmament";
+  title: "Power header housing, 2 x 5";
+  number: "PH10-01";
+  revision: "A";
+  material: "PA66 GF30, BLACK";
+  company: "Aetheris";
+  drawnBy: "Claude";
+  date: 2027-01-02;
+  status: "FOR REVIEW";
+  criticalMark: Triangle;
+  notesAt: [302mm, 24mm, 104mm];
+
+  View Top { from: Top; scale: 5; at: [94mm, 72mm] }
+  View Bottom { from: Bottom; scale: 5; at: [216mm, 72mm] }
+  View RowSection { from: Front; cut: Y; through: -1.5mm; letter: "B"; scale: 5; at: [94mm, 176mm]; on: Top }
+  View MiddleSection { from: Right; cut: X; through: 0mm; letter: "A"; scale: 5; at: [216mm, 176mm]; on: Top }
+  View Picture { title: "For orientation"; from: Above; scale: 1.5; at: [40mm, 258mm] }
+  View Underside { title: "Board side"; from: Below; scale: 1.5; at: [95mm, 258mm] }
+
+  // ---- the plug has to go in, and stop where it should
+  Bundle PlugFit { records: [OpeningWidth, OpeningLength, RimDepth, PlugGage]; purpose: "THE PLUG GOES IN WITHOUT FORCE, ONE WAY ONLY, AND REACHES THE FLOOR. LONG WALLS BOW INWARD FIRST, SO THE WIDTH IS TAKEN AT MID-LENGTH." }
+  // A caliper's inside jaws go in about 2 mm and touch at their tips, where the drafted walls are closest.
+  Dimension OpeningWidth { number: 1; critical: true; view: Top; along: Y; from: [-1.5mm, -3.365mm, 8mm]; to: [-1.5mm, 3.365mm, 8mm]; value: 6.73mm; tolerance: 0.1mm; side: Left;
+    method: Caliper; stage: Sample; where: "Inside jaws 2 mm below the rim, at mid-length, between the keys" }
+  Dimension OpeningLength { number: 2; view: Top; along: X; from: [-8.665mm, 2mm, 8mm]; to: [8.665mm, 2mm, 8mm]; value: 17.33mm; tolerance: 0.1mm; side: Above;
+    method: Caliper; stage: Sample; where: "Inside jaws 2 mm below the rim, at mid-width" }
+  Dimension RimDepth { number: 3; view: MiddleSection; along: Z; from: [0mm, 0.8mm, 3mm]; to: [0mm, 3.9mm, 10mm]; side: Right;
+    method: DepthGage; stage: Sample; where: "Base across the rim, rod on the floor between the holes" }
+  Check PlugGage { number: 4; text: "GAGE PG-1 DROPS TO THE FLOOR"; method: GoGage; stage: Sample; where: "Block 17.00 x 6.40, corners R1.2, nose chamfer 0.5, two slots 1.5 wide and 1.0 deep at -4.5 and +1.5" }
+
+  // ---- the latch
+  Bundle Latching { records: [LatchThickness, WidthOverLatch, BodyWidth]; purpose: "THE PLUG'S HOOK REACHES UNDER THE LEDGE AND HOLDS. THE LEDGE STICKS OUT BY NO. 6 LESS NO. 7: 0.9 MM, AND 0.7 AT WORST." }
+  Dimension LatchThickness { number: 5; view: MiddleSection; along: Z; from: [0mm, 5mm, 9mm]; to: [0mm, 5mm, 10mm]; side: Right;
+    method: Caliper; stage: Sample; where: "Knife edges of the jaws, middle of the ledge" }
+  Dimension BodyWidth { number: 7; view: MiddleSection; along: Y; from: [-6mm, -4.4mm, 9.99mm]; to: [-6mm, 4.4mm, 9.99mm]; value: 8.8mm; tolerance: 0.1mm; side: Above;
+    method: Caliper; stage: Sample; where: "At the rim, beside the ledge, at both ends" }
+  Dimension WidthOverLatch { number: 6; view: MiddleSection; along: Y; from: [0mm, -4.4mm, 9.99mm]; to: [0mm, 5.3mm, 9.99mm]; value: 9.7mm; tolerance: 0.1mm; side: Above;
+    method: Caliper; stage: Sample; where: "At the rim, across the middle of the ledge" }
+
+  // ---- the board
+  Bundle BoardFit { records: [Height, PegDiameter, OverPegs, HousingLength]; purpose: "THE HOUSING SITS FLAT ON BOTH FEET, ITS PEGS FIND THEIR HOLES, AND IT KEEPS TO ITS PLACE ON THE BOARD." }
+  Dimension Height { number: 8; view: MiddleSection; along: Z; from: [-8.3mm, -2.2mm, 0mm]; to: [-8.9mm, -2.2mm, 10mm]; side: Left;
+    method: HeightGage; stage: Sample; where: "Rim down on a surface plate. Both feet; they differ by 0.1 or less" }
+  Dimension PegDiameter { number: 9; view: Bottom; along: X; from: [-8.686mm, 0mm, -0.8mm]; to: [-7.914mm, 0mm, -0.8mm]; value: 0.77mm; plus: 0.03mm; minus: 0.03mm; diameter: true; count: 2; label: [-10mm, 34mm];
+    method: Micrometer; stage: Sample; where: "Half way down the peg" }
+  Dimension OverPegs { number: 10; view: RowSection; along: X; from: [-8.686mm, 0mm, -0.8mm]; to: [8.686mm, 1mm, -0.8mm]; value: 17.37mm; tolerance: 0.1mm; side: Below;
+    method: Caliper; stage: FirstArticle; where: "Jaws outside both pegs. Gage BG-1 watches it after that" }
+  Dimension HousingLength { number: 11; view: RowSection; along: X; from: [-9.7mm, -1.6mm, 9.99mm]; to: [9.7mm, -1.6mm, 9.99mm]; value: 19.4mm; tolerance: 0.15mm; side: Above;
+    method: Caliper; stage: FirstArticle; where: "At the rim" }
+
+  // ---- the pins
+  Bundle PinGrip { records: [PinHole]; purpose: "THE CORNERS OF THE SQUARE PIN BITE ENOUGH TO HOLD AND NOT SO MUCH THAT THE BOSS CRACKS. WHERE THE PINS END UP IS CHECKED ON THE FINISHED HEADER, PH10-00." }
+  // The small end of the hole faces the board, so a pin gage from that side reads the tightest place directly.
+  Dimension PinHole { number: 12; view: Bottom; along: X; from: [-6.38mm, 1.5mm, 0.55mm]; to: [-5.62mm, 1.5mm, 0.55mm]; value: 0.76mm; plus: 0.03mm; minus: 0.02mm; diameter: true; count: 10; label: [4mm, -30mm];
+    method: PinGage; stage: Sample; where: "From the board side: 0.74 goes in, 0.79 does not" }
+
+  // ---- everything without a number
+  // A general tolerance that nobody measures is no requirement. This one is measured, once, on the parts that approve the tool.
+  Bundle Shape { records: [ModelShape]; purpose: "WHAT HAS NO NUMBER STILL HAS TO BE THE PART WE DESIGNED. ONE SCAN FOR EACH CAVITY ANSWERS FOR ALL OF IT." }
+  Check ModelShape { number: 13; text: "ALL FACES WITHIN 0.15 OF THE 3D MODEL"; method: Optical; stage: FirstArticle; where: "Scan one part from each cavity, best fit to the model. Again after any work on the tool" }
+
+  // ---- for information: nobody inspects these
+  Reference HolePitch { view: RowSection; along: X; from: [-6mm, -1.5mm, 0.5mm]; to: [-3mm, -1.5mm, 0.5mm]; centers: true; value: 3mm; side: Below }
+  Reference RowPitch { view: Bottom; along: Y; from: [-6mm, -1.5mm, 0.5mm]; to: [-6mm, 1.5mm, 0.5mm]; centers: true; value: 3mm; side: Right }
+  Reference PegOffset { view: Bottom; along: Y; from: [8.3mm, 0mm, -1.6mm]; to: [8.3mm, 1mm, -1.6mm]; centers: true; value: 1mm; side: Left }
+  Reference BossGap { view: RowSection; along: Z; from: [-8.3mm, -1.6mm, 0mm]; to: [-7.2mm, -1.6mm, 0.5mm]; centers: true; value: 0.5mm; side: Left }
+  Reference WallThickness { view: RowSection; along: X; from: [8.665mm, -1.6mm, 8mm]; to: [9.665mm, -1.6mm, 8mm]; value: 1mm; label: [12mm, -4mm] }
+  Callout GateMark { view: Bottom; at: [0mm, 0mm, 2mm]; label: [-22mm, 38mm]; text: "GATE, NOTE 7" }
+  Callout Ejectors { view: Top; at: [1.5mm, 0mm, 3mm]; label: [26mm, 36mm]; text: "4X EJECTOR MARK, NOTE 7" }
+
+  Note State { text: "MEASURE DRY AS MOLDED, AT LEAST 24 H AFTER MOLDING, AT 23 ±2 °C. THIS NYLON GROWS AS IT TAKES UP WATER." }
+  Note Cavities { text: "MEASURE EVERY CAVITY. CAVITY NUMBER ON THE UNDERSIDE, 0.1 HIGH AT MOST." }
+  Note Draft { text: "WALLS LEAN 1°, PIN HOLES 0.5°. A SIZE ON A LEANING WALL HOLDS ONLY WHERE SHEET 2 SAYS TO MEASURE IT." }
+  Note Model { text: "SHAPE NOT DIMENSIONED HERE FOLLOWS THE 3D MODEL, NO. 13. THERE IS NO OTHER GENERAL TOLERANCE. SIZES IN ( ) ARE FOR INFORMATION AND ARE NOT INSPECTED." }
+  Note Critical { text: "A TRIANGLE MARKS A CRITICAL DIMENSION: 30 PARTS FROM EACH CAVITY BEFORE RELEASE, PPK 1.33 OR MORE." }
+  Note Flash { text: "FLASH 0.05 AT MOST ON THE INNER EDGE OF THE RIM, 0.10 ELSEWHERE. NONE LOOSE." }
+  Note Marks { text: "GATE MARK 0.3 HIGH AT MOST; IT STAYS 1.2 CLEAR OF THE BOSS ENDS. EJECTOR MARKS FLUSH TO 0.10 DEEP." }
+  Note Cracks { text: "NO CRACK, SHORT SHOT OR SINK AT THE BOSSES, SEEN AT 10X." }
+  Note Resin { text: "NO REGRIND AND NO CHANGE OF RESIN GRADE, TOOL OR PLACE OF MANUFACTURE WITHOUT WRITTEN APPROVAL." }
+}

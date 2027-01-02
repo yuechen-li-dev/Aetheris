@@ -1,0 +1,18 @@
+// The piece of circuit board under the header, for the recommended hole layout on its drawing.
+Struct HeaderBoard {
+  Concept Struct Holes { Points<Point2> Pins { Grid { center: [0mm, 0mm]; pitch: [3mm, 3mm]; columns: 5; rows: 2 } } }
+  Profile Outline = Rect2 { center: [0mm, 0mm]; size: [24mm, 14mm] }
+  Profile PegL = Circle2 { center: [-8.3mm, 0mm]; radius: 0.525mm }
+  Profile PegR = Circle2 { center: [8.3mm, 1mm]; radius: 0.525mm }
+  Compose Board {
+    Base Sheet { profile: Outline; from: -1.6mm; to: 0mm; role: Stock }
+    Remove LeftPeg { profile: PegL; from: -1.6mm; to: 0mm }
+    Remove RightPeg { profile: PegR; from: -1.6mm; to: 0mm }
+    Pattern Pins over Holes.Pins { site => SolderHole(center: site) }
+  }
+}
+Feature SolderHole(center: Point2) -> Remove {
+  Circle2 outline { center: center; radius: 0.6mm }
+  Profile section { Loop Outer { outline |> TraceLoop } }
+  return Remove { profile: section; from: -1.6mm; to: 0mm }
+}

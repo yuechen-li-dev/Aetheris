@@ -53,6 +53,7 @@ public static partial class FirmamentDrawingCompiler
         if (!File.Exists(fullSourcePath)) return Failure($"drawing-source-file-missing: {fullSourcePath}");
         Directory.CreateDirectory(output);
         var source = File.ReadAllText(fullSourcePath, Encoding.UTF8);
+        if (IsPartDrawing(source)) return PartSheets(fullSourcePath, source, output, signoff);
         var reviewScan = FirmamentReviewCompiler.Compile(source, fullSourcePath);
         var drawingSourceText = FirmamentReviewCompiler.EraseDeclarations(source, reviewScan.SourceRanges);
         var dataBinding=new FirmamentDataBinding(drawingSourceText);
